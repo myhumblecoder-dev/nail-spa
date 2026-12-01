@@ -58,6 +58,9 @@ export function BottomNav({ showInvite }: Props) {
                 className={
                   'flex min-h-tap flex-col items-center justify-center gap-0.5 px-3 py-1.5 text-caption no-underline ' +
                   'md:flex-row md:gap-2 md:text-body ' +
+                  // Deliberate deviation from ux §7's 2px *outer* offset: the bar is
+                  // edge-to-edge, so an outer ring would be clipped by the screen
+                  // edge; the ring sits 2px inside the tab instead.
                   'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ' +
                   (current ? 'font-semibold text-accent' : 'text-secondary')
                 }

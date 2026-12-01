@@ -1,5 +1,8 @@
 import type { Metadata } from 'next'
 
+/** The schema default for Settings.studioName, used when Settings can't be read. */
+export const DEFAULT_STUDIO_NAME = 'Nail Spa'
+
 /** Site-wide metadata from the studio name in Settings. */
 export function studioMetadata(studioName: string): Metadata {
   return {

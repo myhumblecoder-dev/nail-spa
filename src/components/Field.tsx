@@ -1,17 +1,19 @@
 import { useId, type InputHTMLAttributes } from 'react'
 
-type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'id'> & {
+// aria-invalid comes from `error` only, so the two can never disagree.
+type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-invalid'> & {
   /** Always visible: never rely on a placeholder as the label (ux §7). */
   label: string
   hint?: string
   error?: string
 }
 
-export function Field({ label, hint, error, className, ...input }: Props) {
+export function Field({ label, hint, error, className, 'aria-describedby': extraDescribedBy, ...input }: Props) {
   const id = useId()
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
-  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined
+  const describedBy =
+    [extraDescribedBy, hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined
 
   return (
     <div className={['flex flex-col gap-1', className].filter(Boolean).join(' ')}>
@@ -24,6 +26,9 @@ export function Field({ label, hint, error, className, ...input }: Props) {
         </p>
       )}
       <input
+        // Spread first: the id and ARIA wiring below must win over anything
+        // passed through.
+        {...input}
         id={id}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
@@ -35,7 +40,6 @@ export function Field({ label, hint, error, className, ...input }: Props) {
           'disabled:cursor-not-allowed disabled:text-faint ' +
           (error ? 'border-danger' : 'border-secondary')
         }
-        {...input}
       />
       {error && (
         <p id={errorId} role="alert" className="text-caption text-danger">

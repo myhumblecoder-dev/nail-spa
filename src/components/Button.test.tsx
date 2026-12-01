@@ -44,6 +44,11 @@ describe('Button', () => {
     expect(cls).not.toMatch(/\bbg-accent\b/)
   })
 
+  it('text variant is at least 44px wide too, so a short label is still easy to tap', () => {
+    render(<Button variant="text">OK</Button>)
+    expect(screen.getByRole('button').className).toMatch(/\bmin-w-tap\b/)
+  })
+
   it('passes disabled through so it is announced and not clickable', () => {
     render(<Button disabled>Book</Button>)
     expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled()

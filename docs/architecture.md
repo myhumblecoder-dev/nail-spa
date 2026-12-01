@@ -88,8 +88,11 @@ What exists (S5.1):
   prices. `globals.test.ts` checks every value and contrast pair.
 - **Layout** (`src/app/layout.tsx`): one centred 480px column with a 16px
   gutter. The title comes from `Settings.studioName`, read per request
-  (`connection()`), so every page renders dynamically and the build needs no
-  database.
+  (`connection()`, `getSettingsCached`, so pages reuse the same read), so every
+  page renders dynamically and the build needs no database. If Settings can't
+  be read, the title falls back to "Nail Spa" rather than failing the page.
+  Turning on `cacheComponents` means revisiting this runtime metadata read.
+- **404s** use `src/app/not-found.tsx` (a `Screen`, so one `h1`).
 - **Components** (`src/components/`): `Button` (primary / secondary / text /
   danger; `buttonClasses()` for links), `Field` (label, hint, error wired with
   `aria-describedby`/`aria-invalid`), `Card`, `Banner` (info / error / offline),

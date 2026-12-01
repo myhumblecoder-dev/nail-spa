@@ -14,7 +14,8 @@ const variants: Record<ButtonVariant, string> = {
   // The one main action on a screen: full width, 50px (ux §2.3).
   primary: 'w-full min-h-button bg-accent text-on-accent',
   secondary: 'w-full min-h-button border border-accent bg-card text-accent',
-  text: 'text-accent underline-offset-2 hover:underline',
+  // Not full width, so it also needs the 44px minimum across (ux §7).
+  text: 'min-w-tap text-accent underline-offset-2 hover:underline',
   // Filled so a destructive action never reads as colour alone: the label
   // says what it does ("Cancel visit"), the fill says it's serious.
   danger: 'w-full min-h-button bg-danger text-on-accent',
