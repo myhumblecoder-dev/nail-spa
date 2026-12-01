@@ -994,6 +994,13 @@ Feature: Invites
     When I POST /api/v1/invites
     Then I get 403 {"error":"cannot_invite"}
 
+  Scenario: An active member redeeming an invite sent to their number changes nothing
+    Given Mia is ACTIVE at depth 2 and Yoyo created an invite to Mia's number
+    When Mia POSTs /api/v1/invites/redeem with that code
+    Then the response is 200 with her current stage "active"
+    And Mia's depth, invitedById, joinedVia and admittedAt are unchanged
+    And the invite is still unused
+
   Scenario: Nina redeems the dev invite
     Given Nina verified +15555550104 and accepted terms
     When she POSTs /api/v1/invites/redeem {"code":"DEVINVITE0000000000000"}
@@ -1026,7 +1033,7 @@ Feature: Invites
 ```
 
 **Acceptance criteria**
-- [ ] `src/lib/invites.ts`: `createInvite(inviter, {name, phone}, now)` (uses `canInvite`, `newCode`, `hashCode`, `expiresAt = now + inviteTtlDays`), `redeemInvite(user, code, now)` (one conditional `updateMany`; depth from `inviteeDepth()`; `toPhone` must equal verified phone; phone + terms required), `inviteListState(invite, now)` → `sent|joined|expired|revoked` built on `membership.inviteState` (extend that function for `revokedAt` rather than re-implementing).
+- [ ] `src/lib/invites.ts`: `createInvite(inviter, {name, phone}, now)` (uses `canInvite`, `newCode`, `hashCode`, `expiresAt = now + inviteTtlDays`), `redeemInvite(user, code, now)` (one conditional `updateMany`; depth from `inviteeDepth()`; `toPhone` must equal verified phone; phone + terms required; the conditional update also requires the redeemer `status = PENDING` — an ACTIVE redeemer gets a no-op `200 {stage}`, the invite stays unused, and depth/`invitedById`/`joinedVia`/`admittedAt` are untouched), `inviteListState(invite, now)` → `sent|joined|expired|revoked` built on `membership.inviteState` (extend that function for `revokedAt` rather than re-implementing).
 - [ ] Routes: `POST/GET /api/v1/invites` (C), `DELETE /api/v1/invites/[id]` (C, own unused only; other → 404), `POST /api/v1/invites/preview` (—, rate `invite-preview:ip` 30/h), `POST /api/v1/invites/redeem` (S).
 - [ ] Body schema is `{name, phone}`; phone required, US E.164 (owner decision: no email invites).
 - [ ] Preview returns only `{valid: boolean, inviterFirstName?}` (ADR 0037): `inviterFirstName` only when `valid`; expired, used, revoked and unknown codes are all `{valid:false}` with identical bodies (test compares them byte-for-byte). No `state` field.

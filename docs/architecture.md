@@ -285,7 +285,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked and unknown codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs |
-| `POST /api/v1/invites/redeem` | S | `{code}` → admit at inviter depth + 1. Needs phone = `toPhone`, terms accepted. Any failure (expired, used, revoked, unknown, or sent to a different number) is one `403 {error: "invite_not_valid"}`, shown as the same generic copy |
+| `POST /api/v1/invites/redeem` | S | `{code}` → admit at inviter depth + 1. Needs a **PENDING** redeemer, phone = `toPhone`, terms accepted. An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change (otherwise an invite sent to an existing client's number could rewrite their place in the tree). Any failure (expired, used, revoked, unknown, or sent to a different number) is one `403 {error: "invite_not_valid"}`, shown as the same generic copy |
 | `GET /api/v1/invites` | C | My invites and their state (sent / joined / expired) |
 | `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → texts the link; returns the link once for the share sheet. If the number already belongs to a client, the answer is the same "Invite sent" and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md)) |
 | `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite |
