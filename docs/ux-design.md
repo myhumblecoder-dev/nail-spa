@@ -431,6 +431,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Request declined | `Yoyo's: thanks for your interest. Yoyo isn't able to take new clients right now.` |
 | Removed | `Yoyo's: your account has been closed and upcoming visits cancelled. Thanks for coming in.` |
 | Booking paused (after 2nd no-show) | `Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out.` |
+| New sign-in linked by phone (ADR 0086) | `Yoyo's: a new sign-in was added to your Yoyo's account. If this wasn't you, message Yoyo.` |
 
 Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens.
 
@@ -445,6 +446,7 @@ Address appears **only** in the day-before reminder. Never in confirmations, cal
 | Message (owner) | Jamie Ortiz | first 100 chars of message |
 | Briefing (owner, ~7pm) | Tomorrow | `Jamie at 10:30am — Gel manicure. 1 note.` / `No one booked tomorrow.` |
 | Unpaid nudge (owner, 6pm) | Payment | `Did Jamie pay today? Tap to mark it.` |
+| New sign-in linked by phone (owner, ADR 0086) | New sign-in | `A new sign-in was added to your Yoyo's account.` |
 | Reminder (client) | See you tomorrow | `10:30am · Gel manicure. The address is in your texts.` |
 | Message from Yoyo (client) | Yoyo | first 100 chars |
 | Member ask (client) | Quick question | `Does Kara Lee know you? Tap to answer.` |

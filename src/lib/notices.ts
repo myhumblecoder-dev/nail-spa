@@ -32,6 +32,9 @@ export const noticeKey = {
   /** A member is removed at most once. */
   removed: (userId: string) => `removed:${userId}`,
   requestDeclined: (requestId: string) => `request-declined:${requestId}`,
+  /** `linkId` is the id of the empty user merged away: each link happens once. */
+  signInAdded: (linkId: string) => `sign-in-added:${linkId}`,
+  ownerSignInAdded: (linkId: string) => `owner-sign-in-added:${linkId}`,
 } as const
 
 function isUniqueViolation(error: unknown): boolean {
