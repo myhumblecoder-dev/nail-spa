@@ -45,10 +45,11 @@ describe('claim', () => {
 
     await expect(claim('booking-confirm:b1', 'sms+push')).resolves.toEqual({ ...row, attempts: 1 })
     // Conditional on status and attempts in one statement: two retries racing
-    // for the same failed row cannot both win it.
+    // for the same failed row cannot both win it. The stored channel is kept:
+    // it is what is still owed, and the caller sends only that.
     expect(db.notice.updateMany).toHaveBeenCalledWith({
       where: { key: 'booking-confirm:b1', status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
-      data: { status: 'claimed', channel: 'sms+push' },
+      data: { status: 'claimed' },
     })
   })
 
@@ -69,14 +70,6 @@ describe('markSent / markFailed', () => {
     })
   })
 
-  it('markSent keeps a partial failure as evidence', async () => {
-    await markSent('n1', 'sms: boom')
-
-    expect(db.notice.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: 'sent', lastError: 'sms: boom' }) })
-    )
-  })
-
   it('markFailed records the attempt and the error, trimmed to fit a log line', async () => {
     await markFailed('n1', 'x'.repeat(2000))
 
@@ -85,10 +78,19 @@ describe('markSent / markFailed', () => {
       data: { status: 'failed', attempts: { increment: 1 }, lastError: 'x'.repeat(500) },
     })
   })
+
+  it('markFailed narrows the channel to what is still owed after a partial delivery', async () => {
+    await markFailed('n1', 'sms: boom', 'sms')
+
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { status: 'failed', attempts: { increment: 1 }, lastError: 'sms: boom', channel: 'sms' },
+    })
+  })
 })
 
 describe('retryable', () => {
-  it('lists failed rows with fewer than 3 attempts', async () => {
+  it('lists failed rows with fewer than 3 attempts (for monitoring)', async () => {
     db.notice.findMany.mockResolvedValue([row] as never)
 
     await expect(retryable()).resolves.toEqual([row])

@@ -566,11 +566,13 @@ after the confirmation (or on the next tick at the latest).
 
 **Idempotency:** a send first inserts `Notice{key, status: "claimed"}`. A unique
 violation means another run owns it: skip. After sending: `sent`, or `failed`
-with `lastError`; the tick retries `failed` rows up to 3 attempts by calling
-`notify` again with the same key, which takes back only a `failed` row with
-attempts left (`src/lib/notices.ts`; [ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md):
-a notice with one channel delivered is `sent`, so a failed text never causes a
-second push). Two
+with `lastError`. Scheduled jobs retry a `failed` notice (up to 3 attempts) by
+re-running their due job, which calls `notify` again with the same key; that
+takes back only a `failed` row with attempts left. After a partial delivery
+the row's `channel` is narrowed to what did not get through, so a retry sends
+only that ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
+Inline sends are attempted once; a failure stays visible in the ledger, and
+`retryable()` lists failed rows for the health check. Two
 overlapping ticks therefore cannot double-text anyone, and a crashed tick leaves
 evidence instead of silence. Immediate sends (booking confirmation, invite text,
 "X says she knows you") go out inline in the request with a key too.
@@ -707,7 +709,8 @@ or rename needs a written plan and the owner's OK.
   `notify(userId | {phone}, event, {key, data})` → push to each device token
   (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
   null. Owner alerts are push (and text only for the request card and the
-  briefing if she has no device), and none is sent about the demo account. The
+  briefing if she has no device), and none is sent about the demo account; the
+  demo account itself is never texted. The
   channel table is in the file's header; the words are in `src/lib/copy.ts`,
   routes and links in `src/lib/links.ts` ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
 - **Every push carries a route**, so a tap opens the right screen:
@@ -726,8 +729,8 @@ or rename needs a written plan and the owner's OK.
   handles universal links (§10.4). Routes are app paths, not URLs, and unknown
   routes open the landing tab (owner: Today; client: Visit).
 - Route table: `/owner/requests/<id>`, `/owner/calendar/<date>`,
-  `/owner/threads/<clientId>`, `/owner/briefing/<date>`, `/bookings/<id>`,
-  `/messages`, `/confirmations/<id>`.
+  `/owner/threads/<clientId>`, `/owner/briefing/<date>`, `/owner/today`,
+  `/bookings/<id>`, `/messages`, `/confirmations/<id>`.
 - Texts that need a tap link to the website path with the same shape
   (`https://<domain>/m/<confirmationId>`; the id is not a credential — answering requires being signed in as the matched member), which is a universal link on iPhone.
 - Messages: the web polls the open thread every 15 s; iOS refreshes on open and

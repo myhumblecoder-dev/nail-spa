@@ -1,9 +1,9 @@
-# 0075. `notify()` owns channels; a retry re-claims a failed key; one delivered channel counts as sent
+# 0075. `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed
 
 - Status: Accepted
 - Date: 2026-11-30
 - Deciders: server-engineer (S2.5), orchestrator (accepted with the copy decisions)
-- Related: [0055](0055-idempotent-sends-via-notice.md) (elaborates), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0051](0051-push-payloads-carry-route.md), [0068](0068-address-never-shown-in-app.md), [architecture §9](../architecture.md#9-notifications), [ux-design §6](../ux-design.md#6-copy)
+- Related: [0055](0055-idempotent-sends-via-notice.md) (amends its retry scope), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0051](0051-push-payloads-carry-route.md), [0068](0068-address-never-shown-in-app.md), [architecture §9](../architecture.md#9-notifications), [ux-design §6](../ux-design.md#6-copy)
 
 ## Context
 
@@ -25,32 +25,52 @@ unwritten or in tension with [0049](0049-twilio-verify-and-messaging-a2p-10dlc.m
   unique violation it takes the row back only if it is `failed` with
   `attempts < 3`, in one conditional update (so two racing retries cannot both
   win). A `claimed` row is never taken back (it may have been sent before a
-  crash). The tick retries by re-running its due job, which calls `notify`
-  with the same key; `retryable()` lists what is pending.
-- **One delivered channel makes the notice `sent`.** If the push got through
-  and the text failed (or the reverse), the row is `sent` with the other
-  channel's error in `lastError`; it is not retried, because retrying would
-  repeat the channel that worked. Only when no channel delivered is it `failed`.
+  crash).
+- **A notice is `sent` only when every channel it owes got through.** If one
+  channel delivered and the other did not, the row is marked `failed` and its
+  `channel` is narrowed to the channels that did *not* get through. A re-claim
+  keeps that stored channel and sends only it, so a retry never repeats the
+  channel that worked and never loses the one that failed (the reminder push
+  says "the address is in your texts": the text must still arrive). An owed
+  channel that is no longer possible (opted out, no device) fails again
+  instead of being swapped for another. No schema change: `channel` already
+  holds `sms`, `push` or `sms+push`.
+- **Who retries.** Scheduled jobs (reminder, briefing, unpaid nudge, request
+  deadlines) retry by re-running their due job on the next tick, which calls
+  `notify` with the same key. Inline sends (`booking_confirmed`, `invite`,
+  `member_confirmation_ask`, `request_approved`, `request_declined`) are
+  attempted once, in the request; a failure stays visible in the ledger
+  (`failed`, `lastError`) and is not resent automatically.
+- **`retryable()` is a monitoring list**, not a resend queue: the `failed` rows
+  with attempts left, for the S11 health check. A row holds no message, so
+  nothing can be resent from it.
 - **No channel, no claim.** A notice with nothing to send (opted out and no
-  device; owner alert about the demo account; unknown user) returns `skipped`
-  without claiming the key.
+  device; owner alert about the demo account; unknown user or a phone that
+  does not normalise) returns `skipped` without claiming the key. The App
+  Review demo account is never texted (its number is fictional and must
+  never reach Twilio); pushes to its devices are fine.
 - **Copy decisions made here:** the invite text starts with the studio name
   (0049 wins over the ux-design §6.1 draft, which led with the inviter); the
   "cancelled by Yoyo" push, which §4.10 routes but §6.2 has no words for, reads
   "Visit cancelled / {Owner} has had to cancel your visit on {date}. Tap to pick
   another day."; the owner's text fallback (request card and briefing, when she
   has no device) is the push's title and body behind the studio name. "Message
-  from Yoyo" stays push-only, as §6.1 has no text for it.
+  from Yoyo" stays push-only for now, as §6.1 has no text for it (S10.1 adds a
+  text fallback for clients without the app).
 
 ## Consequences
 
-- Positive: retries need no stored payload; a failed text can never cause a
-  second push; nothing in business code chooses channels or writes copy.
-- Negative: a notice whose text failed but whose push worked never gets the
-  text (accepted, as in 0055: missing beats duplicate). A web-only client gets
-  no signal for a message from Yoyo until a text for it is agreed.
-- Follow-ups: S11.x (cron) retries by re-running due jobs. The copy decisions
-  above were accepted with this ADR.
+- Positive: retries need no stored payload; a retry sends only what is owed,
+  so a failed text is retried without a second push (and the reverse);
+  nothing in business code chooses channels or writes copy.
+- Negative: an inline send that fails is not resent by itself; it shows in
+  the ledger and the S11 health check. A notice row's `channel` after a
+  partial delivery names what is owed, not everything that was attempted
+  (`lastError` keeps the reason). A web-only client gets no signal for a
+  message from Yoyo until S10.1.
+- Follow-ups: S11 (cron) retries scheduled jobs by re-running them and reports
+  `retryable()` in its health check. The copy decisions above were accepted
+  with this ADR.
 
 ## Alternatives considered
 

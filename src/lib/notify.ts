@@ -27,17 +27,26 @@
 // | owner_unpaid_nudge           | owner  | -          | yes  | /owner/today              |
 //
 // A text goes only to a phone that has not replied STOP (`smsOptedOutAt`); a
-// push goes to every device token the user has. Owner alerts about the App
-// Review demo account are skipped. A notice that has no channel left is
-// skipped without claiming its key, so it can still go out later.
+// push goes to every device token the user has. The App Review demo account
+// is never texted, and owner alerts about it are skipped. A notice that has no
+// channel left is skipped without claiming its key, so it can still go out
+// later.
+//
+// Retries (ADR 0075): a notice is `sent` only when every channel it owes got
+// through. Otherwise it is `failed` and its channel narrowed to what is still
+// owed, so calling notify again with the same key sends only that. Inline
+// sends (confirmation, invite, member ask, request approved/declined) are
+// attempted once and a failure stays visible in the ledger; scheduled jobs
+// retry by re-running their due job.
 
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { getSettings } from '@/lib/settings'
 import { claim, markFailed, markSent, type NoticeChannel } from '@/lib/notices'
-import { getProviders } from '@/lib/providers'
+import { getProviders, type PushMessage } from '@/lib/providers'
 import { appRoute, isAppRoute, link, webPath } from '@/lib/links'
 import * as copy from '@/lib/copy'
+import { normalizePhone } from '@/lib/membership'
 import type { BriefingVisit, PushCopy, StudioWithAddress } from '@/lib/copy'
 
 export type EventData = {
@@ -179,8 +188,9 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
 export type Channel = 'sms' | 'push'
 export type SkipReason = 'duplicate' | 'no_channel' | 'no_recipient' | 'demo'
 export type NotifyResult =
-  | { status: 'sent'; channels: Channel[]; error?: string }
-  | { status: 'failed'; channels: Channel[]; error: string }
+  | { status: 'sent'; channels: Channel[] }
+  /** `delivered`: channels that got through; the Notice now owes only the rest. */
+  | { status: 'failed'; channels: Channel[]; delivered: Channel[]; error: string }
   | { status: 'skipped'; reason: SkipReason }
 
 /** A user id, or a phone that may not belong to anyone yet (an invite). */
@@ -190,6 +200,7 @@ const recipientSelect = {
   id: true,
   phone: true,
   smsOptedOutAt: true,
+  isDemo: true,
   deviceTokens: { select: { token: true, apnsEnv: true } },
 } as const
 
@@ -197,20 +208,34 @@ type Target = {
   userId: string | null
   phone: string | null
   smsOptedOutAt: Date | null
+  isDemo: boolean
   devices: { token: string; apnsEnv: string }[]
 }
 
 async function resolve(to: Recipient): Promise<Target | null> {
   if (typeof to === 'string') {
     const user = await prisma.user.findUnique({ where: { id: to }, select: recipientSelect })
-    return user && { userId: user.id, phone: user.phone, smsOptedOutAt: user.smsOptedOutAt, devices: user.deviceTokens }
+    return (
+      user && {
+        userId: user.id,
+        phone: user.phone,
+        smsOptedOutAt: user.smsOptedOutAt,
+        isDemo: user.isDemo,
+        devices: user.deviceTokens,
+      }
+    )
   }
-  // A member's opt-out still holds when they are texted by number.
-  const user = await prisma.user.findUnique({ where: { phone: to.phone }, select: recipientSelect })
+  // Stored phones are E.164; compare and text in that form only.
+  const phone = normalizePhone(to.phone)
+  if (!phone) return null
+  // A member's opt-out (and the demo account's no-text rule) still holds when
+  // they are texted by number.
+  const user = await prisma.user.findUnique({ where: { phone }, select: recipientSelect })
   return {
     userId: user?.id ?? null,
-    phone: to.phone,
+    phone,
     smsOptedOutAt: user?.smsOptedOutAt ?? null,
+    isDemo: user?.isDemo ?? false,
     devices: user?.deviceTokens ?? [],
   }
 }
@@ -220,9 +245,9 @@ function errorText(error: unknown): string {
 }
 
 /**
- * Sends `event` to `to` at most once per `key`. Keys name the event, not the
- * attempt (`noticeKey` in notices.ts): calling again with a key that failed
- * earlier is the retry.
+ * Sends `event` to `to` at most once per channel per `key`. Keys name the
+ * event, not the attempt (`noticeKey` in notices.ts): calling again with a key
+ * that failed earlier sends only the channels it still owes.
  */
 export async function notify<E extends NotifyEvent>(
   to: Recipient,
@@ -241,11 +266,12 @@ export async function notify<E extends NotifyEvent>(
   const target = await resolve(to)
   if (!target) return { status: 'skipped', reason: 'no_recipient' }
 
-  const canText = target.phone !== null && target.smsOptedOutAt === null
+  // The App Review account's number is never texted; its pushes are fine.
+  const canText = target.phone !== null && target.smsOptedOutAt === null && !target.isDemo
   const push = spec.push && target.devices.length > 0
   const text = canText && (spec.sms === true || (spec.sms === 'fallback' && !push))
   const channels: Channel[] = [...(text ? (['sms'] as const) : []), ...(push ? (['push'] as const) : [])]
-  if (channels.length === 0) return { status: 'skipped', reason: 'no_channel' }
+  if (channels.length === 0) return { status: 'skipped', reason: target.isDemo ? 'demo' : 'no_channel' }
 
   // Words and route are built before the claim, so a bug here throws without
   // stranding a claimed key that would block the real send.
@@ -259,45 +285,65 @@ export async function notify<E extends NotifyEvent>(
   const notice = await claim(key, channels.join('+') as NoticeChannel)
   if (!notice) return { status: 'skipped', reason: 'duplicate' }
 
-  const providers = getProviders()
+  // A fresh claim owes every channel above. A re-claimed failed row owes only
+  // the channels that did not get through last time (ADR 0075), so a retry
+  // never repeats the one that worked.
+  const owed = notice.channel.split('+') as Channel[]
   const errors: string[] = []
-  let delivered = false
+  const delivered: Channel[] = []
+  const undelivered: Channel[] = []
 
-  if (body !== null) {
-    try {
-      const result = await providers.sms.sendText(target.phone!, body, key)
-      if (result.ok) delivered = true
-      else errors.push(`sms: ${result.error ?? 'failed'}`)
-      if (result.optedOut && target.userId) {
-        await prisma.user.update({ where: { id: target.userId }, data: { smsOptedOutAt: now() } })
-      }
-    } catch (error) {
-      errors.push(`sms: ${errorText(error)}`)
+  for (const channel of owed) {
+    if (!channels.includes(channel)) {
+      // Owed, but no longer possible (opted out, device gone): never send a
+      // different channel instead.
+      errors.push(`${channel}: no longer reachable`)
+      undelivered.push(channel)
+      continue
     }
+    const ok = channel === 'sms' ? await sendSms(target, body!, key, errors) : await sendPushes(target, pushMessage!, errors)
+    ;(ok ? delivered : undelivered).push(channel)
   }
 
-  if (pushMessage) {
-    for (const device of target.devices) {
-      try {
-        const result = await providers.push.sendPush(device, pushMessage)
-        if (result.ok) delivered = true
-        else errors.push(`push: ${result.error ?? 'failed'}`)
-        if (result.unregistered) await prisma.deviceToken.deleteMany({ where: { token: device.token } })
-      } catch (error) {
-        errors.push(`push: ${errorText(error)}`)
-      }
-    }
+  if (undelivered.length === 0) {
+    await markSent(notice.id)
+    return { status: 'sent', channels: delivered }
   }
-
   const error = errors.join('; ')
-  if (delivered) {
-    // One channel got through: retrying would repeat it, and a missing text
-    // beats a duplicate (ADR 0055). The other channel's error is kept.
-    await markSent(notice.id, error || undefined)
-    return error ? { status: 'sent', channels, error } : { status: 'sent', channels }
+  await markFailed(notice.id, error, undelivered.join('+') as NoticeChannel)
+  return { status: 'failed', channels: owed, delivered, error }
+}
+
+async function sendSms(target: Target, body: string, key: string, errors: string[]): Promise<boolean> {
+  try {
+    const result = await getProviders().sms.sendText(target.phone!, body, key)
+    if (result.optedOut && target.userId) {
+      await prisma.user.update({ where: { id: target.userId }, data: { smsOptedOutAt: now() } })
+    }
+    if (result.ok) return true
+    errors.push(`sms: ${result.error ?? 'failed'}`)
+  } catch (error) {
+    errors.push(`sms: ${errorText(error)}`)
   }
-  await markFailed(notice.id, error)
-  return { status: 'failed', channels, error }
+  return false
+}
+
+/** Delivered when any of the user's devices took it. */
+async function sendPushes(target: Target, message: PushMessage, errors: string[]): Promise<boolean> {
+  const failures: string[] = []
+  let ok = false
+  for (const device of target.devices) {
+    try {
+      const result = await getProviders().push.sendPush(device, message)
+      if (result.ok) ok = true
+      else failures.push(`push: ${result.error ?? 'failed'}`)
+      if (result.unregistered) await prisma.deviceToken.deleteMany({ where: { token: device.token } })
+    } catch (error) {
+      failures.push(`push: ${errorText(error)}`)
+    }
+  }
+  if (!ok) errors.push(...failures)
+  return ok
 }
 
 /** notify() to the studio owner. Skipped while no owner exists yet. */

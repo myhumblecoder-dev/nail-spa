@@ -63,6 +63,14 @@ describe('claim (Postgres)', () => {
     expect((await notices.retryable()).map((n) => n.key)).not.toContain(key('retry'))
   })
 
+  it('after a partial delivery the re-claim owes only the undelivered channel', async () => {
+    const first = await notices.claim(key('partial'), 'sms+push')
+    await notices.markFailed(first!.id, 'sms: boom', 'sms')
+
+    const retry = await notices.claim(key('partial'), 'sms+push')
+    expect(retry).toMatchObject({ status: 'claimed', channel: 'sms', attempts: 1 })
+  })
+
   it('a claimed (possibly sent) key is never taken back', async () => {
     await notices.claim(key('crashed'), 'sms')
     expect(await notices.claim(key('crashed'), 'sms')).toBeNull()

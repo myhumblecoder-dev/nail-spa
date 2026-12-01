@@ -1,4 +1,4 @@
-// The send ledger (architecture §6.2, ADR 0055). Every text and push has a key
+// The send ledger (architecture §6.2, ADRs 0055 and 0075). Every text and push has a key
 // naming the *event*; a send first claims that key by inserting a Notice row,
 // and the unique index on `key` is what stops two runs texting anyone twice.
 
@@ -43,35 +43,46 @@ export async function claim(key: string, channel: NoticeChannel): Promise<Notice
   } catch (error) {
     if (!isUniqueViolation(error)) throw error
   }
+  // The stored channel is kept: after a partial delivery it names only what is
+  // still owed, and the caller sends only that (ADR 0075).
   const retaken = await prisma.notice.updateMany({
     where: { key, status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
-    data: { status: 'claimed', channel },
+    data: { status: 'claimed' },
   })
   if (retaken.count === 0) return null
   return prisma.notice.findUnique({ where: { key } })
 }
 
-/** `partialError`: a channel that failed while another got through. */
-export async function markSent(id: string, partialError?: string): Promise<void> {
+export async function markSent(id: string): Promise<void> {
+  await prisma.notice.update({
+    where: { id },
+    data: { status: 'sent', attempts: { increment: 1 }, sentAt: now(), lastError: null },
+  })
+}
+
+/**
+ * `owed`: the channels that did not get through. After a partial delivery the
+ * row is narrowed to them, so a retry sends only those and never repeats the
+ * channel that worked (ADR 0075).
+ */
+export async function markFailed(id: string, error: string, owed?: NoticeChannel): Promise<void> {
   await prisma.notice.update({
     where: { id },
     data: {
-      status: 'sent',
+      status: 'failed',
       attempts: { increment: 1 },
-      sentAt: now(),
-      lastError: partialError ? partialError.slice(0, ERROR_CHARS) : null,
+      lastError: error.slice(0, ERROR_CHARS),
+      ...(owed ? { channel: owed } : {}),
     },
   })
 }
 
-export async function markFailed(id: string, error: string): Promise<void> {
-  await prisma.notice.update({
-    where: { id },
-    data: { status: 'failed', attempts: { increment: 1 }, lastError: error.slice(0, ERROR_CHARS) },
-  })
-}
-
-/** Failed notices the tick should try again, oldest first. */
+/**
+ * Failed notices that still have attempts left, oldest first: a monitoring
+ * list for the S11 health check, not a resend queue. A row holds no message,
+ * so it cannot be resent from here; scheduled jobs retry by re-running their
+ * due job, which calls notify() with the same key (ADR 0075).
+ */
 export function retryable(): Promise<Notice[]> {
   return prisma.notice.findMany({
     where: { status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
