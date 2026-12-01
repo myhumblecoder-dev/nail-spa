@@ -91,4 +91,6 @@ link to it.
 | [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted | Integrations |
 | [0076](0076-ui-tests-seed-without-reset.md) | The iOS UI-test harness seeds without a reset and runs its own server on a chosen port | Accepted | Process |
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md) | Data & time |
+| [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
+| [0080](0080-dev-jwks-override-with-committed-test-key.md) | Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE` | Accepted | Auth & security |
 | [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted | Data & time |

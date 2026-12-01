@@ -78,6 +78,27 @@ export function studioDto(settings: StudioDto): StudioDto {
   }
 }
 
+/**
+ * `GET /api/v1/terms`: what a client shows on the terms step (ADR 0034).
+ * Yoyo's studio terms live in Settings; BotGuild's platform terms and privacy
+ * policy are website pages, so both clients link to the same text.
+ */
+export type TermsDto = {
+  version: number
+  studioTerms: string
+  platformTermsUrl: '/terms'
+  privacyUrl: '/privacy'
+}
+
+export function termsDto(settings: Pick<Settings, 'termsVersion' | 'studioTerms'>): TermsDto {
+  return {
+    version: settings.termsVersion,
+    studioTerms: settings.studioTerms,
+    platformTermsUrl: '/terms',
+    privacyUrl: '/privacy',
+  }
+}
+
 /** One menu item as a client sees it: no `active` or `sortOrder` (the list is already both). */
 export const SERVICE_SELECT = {
   id: true,
