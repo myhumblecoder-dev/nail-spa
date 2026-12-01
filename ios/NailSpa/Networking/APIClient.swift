@@ -47,6 +47,11 @@ final class APIClient {
         try await send("/api/v1/me")
     }
 
+    /// Revokes this session on the server only; other devices stay signed in.
+    func signOut() async throws {
+        let _: Ack = try await send("/api/v1/auth/signout", method: "POST")
+    }
+
     // MARK: - Transport
 
     /// Every call goes through here, so the 401 and error-body rules hold for
