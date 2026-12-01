@@ -159,6 +159,38 @@ export function undoneNoShowState(): { status: 'COMPLETED'; dayHold: null } {
   return { status: 'COMPLETED', dayHold: null }
 }
 
+/**
+ * Yoyo's clear-pause: a fresh start, so the count goes back to 0 as well as the
+ * pause (ADR 0006). `pauseClearedAt` records when, so undoing a no-show marked
+ * before this clear can't take a later miss off the count (ADR 0088).
+ */
+export function clearPause(at: Date): { noShowCount: 0; bookingPaused: false; pauseClearedAt: Date } {
+  return { noShowCount: 0, bookingPaused: false, pauseClearedAt: at }
+}
+
+/**
+ * Whether a no-show is still in the client's count, so undoing it should take
+ * it off (ADR 0088). A clear-pause already forgave every miss marked before it.
+ * `noShowAt` is null only on misses marked before the column existed, and
+ * every recorded clear is newer than those.
+ */
+export function missCountsSinceClear(noShowAt: Date | null, pauseClearedAt: Date | null): boolean {
+  if (pauseClearedAt === null) return true
+  return noShowAt !== null && noShowAt > pauseClearedAt
+}
+
+/**
+ * The visits a removal cancels: booked and not yet started. One that has
+ * started or passed stays for Yoyo to mark done or missed, as any other visit.
+ */
+export function cancelledOnRemoval(
+  booking: { status: BookingStatus; date: string; startMinute: number },
+  at: { today: string; minute: number },
+): boolean {
+  if (booking.status !== 'BOOKED') return false
+  return booking.date > at.today || (booking.date === at.today && booking.startMinute > at.minute)
+}
+
 // Same-day visits are excluded for the same reason same-day booking is: Yoyo plans the
 // day the evening before, so on the day itself the client messages her instead.
 // Any longer cancellation cut-off is a possible later setting, not v1.

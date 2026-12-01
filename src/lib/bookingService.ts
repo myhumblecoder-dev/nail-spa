@@ -30,9 +30,11 @@ import { studioDateAndMinute } from '@/lib/studioTime'
 import {
   applyNoShow,
   canBook,
+  cancelledOnRemoval,
   canClientChange,
   formatTime,
   holdState,
+  missCountsSinceClear,
   ownerTransition,
   type BookingRefusal,
   type OwnerAction,
@@ -66,6 +68,7 @@ type Client = {
   status: MemberStatus
   bookingPaused: boolean
   noShowCount: number
+  pauseClearedAt: Date | null
   isDemo: boolean
 }
 type Clock = { today: string; minute: number }
@@ -130,7 +133,15 @@ async function asClient<T>(clientId: string, fn: (tx: Tx, client: Client) => Pro
       // Read after the lock, so a pause set a moment ago is seen.
       const client = await tx.user.findUniqueOrThrow({
         where: { id: clientId },
-        select: { id: true, name: true, status: true, bookingPaused: true, noShowCount: true, isDemo: true },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          bookingPaused: true,
+          noShowCount: true,
+          pauseClearedAt: true,
+          isDemo: true,
+        },
       })
       return fn(tx, client)
     })
@@ -245,6 +256,10 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
   if ('ok' in result) return result
 
   const { client, booking } = result
+  // The sends run after the commit, so a removal (or a cancel) can commit in
+  // between: its own text tells the story, and "you're booked" must not follow
+  // "your account has been closed" (ADR 0088). Same check as isLatestChange.
+  if (!(await stillBooked(booking.id))) return { ok: true, booking: bookingDto(booking, clock) }
   // A booking for tomorrow made after 17:00 gets its reminder from the next
   // cron tick, which sends every due reminder not yet sent (architecture §6.2).
   await announce([
@@ -356,6 +371,11 @@ export async function changeBooking(
  * cancelled (by either side) before this change's sends ran: its cancel
  * notices tell the story, and "moved" must never follow "cancelled" (ADR 0083).
  */
+async function stillBooked(bookingId: string): Promise<boolean> {
+  const latest = await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true } })
+  return latest?.status === 'BOOKED'
+}
+
 async function isLatestChange(bookingId: string, n: number): Promise<boolean> {
   const latest = await prisma.booking.findUnique({ where: { id: bookingId }, select: { changeCount: true, status: true } })
   return latest?.changeCount === n && latest.status === 'BOOKED'
@@ -437,7 +457,7 @@ export async function ownerUpdateBooking(bookingId: string, action: OwnerAction)
   const result = await asClient(found.clientId, async (tx, client) => {
     const current = await tx.booking.findFirst({
       where: { id: bookingId, clientId: client.id },
-      select: OWNER_BOOKING_SELECT,
+      select: { ...OWNER_BOOKING_SELECT, noShowAt: true },
     })
     if (!current) return notFound()
 
@@ -468,7 +488,11 @@ export async function ownerUpdateBooking(bookingId: string, action: OwnerAction)
         data: undoneNoShowState(),
         select: OWNER_BOOKING_SELECT,
       })
-      await tx.user.update({ where: { id: client.id }, data: undoNoShow(client, settings.noShowLimit) })
+      // A miss from before Yoyo's last clear-pause is no longer in the count, so
+      // taking it off again would erase a later miss instead (ADR 0088).
+      if (missCountsSinceClear(current.noShowAt, client.pauseClearedAt)) {
+        await tx.user.update({ where: { id: client.id }, data: undoNoShow(client, settings.noShowLimit) })
+      }
       return { client, booking, paused: false, cancelled: false }
     }
 
@@ -477,6 +501,7 @@ export async function ownerUpdateBooking(bookingId: string, action: OwnerAction)
       data: {
         ...holdState(step.to, current.date, { demo: client.isDemo }),
         ...(step.to === 'CANCELLED' ? { cancelledBy: 'OWNER' as const, cancelledAt: now() } : {}),
+        ...(step.to === 'NO_SHOW' ? { noShowAt: now() } : {}),
       },
       select: OWNER_BOOKING_SELECT,
     })
@@ -506,6 +531,36 @@ export async function ownerUpdateBooking(bookingId: string, action: OwnerAction)
   }
   await announce(sends)
   return { ok: true, booking: ownerBookingDto(booking) }
+}
+
+// ---- Removal ------------------------------------------------------------------------
+
+/**
+ * Removal's cancellations (architecture §5.5), inside the removal's own
+ * transaction, which already holds the client's row lock: every BOOKED visit
+ * not yet started becomes CANCELLED by SYSTEM, its day freed through
+ * holdState like any other cancel. Sends nothing: the removal sends the one
+ * neutral text after it commits ("…upcoming visits cancelled").
+ */
+export async function cancelForRemoval(
+  tx: Tx,
+  client: { id: string; isDemo: boolean },
+  at: Date,
+  timezone: string,
+): Promise<{ id: string; date: string }[]> {
+  const clock = studioDateAndMinute(at, timezone)
+  const rows = await tx.booking.findMany({
+    where: { clientId: client.id, status: 'BOOKED', date: { gte: clock.date } },
+    select: { id: true, date: true, startMinute: true, status: true },
+  })
+  const upcoming = rows.filter((b) => cancelledOnRemoval(b, { today: clock.date, minute: clock.minute }))
+  for (const b of upcoming) {
+    await tx.booking.update({
+      where: { id: b.id },
+      data: { ...holdState('CANCELLED', b.date, { demo: client.isDemo }), cancelledBy: 'SYSTEM', cancelledAt: at },
+    })
+  }
+  return upcoming.map((b) => ({ id: b.id, date: b.date }))
 }
 
 // ---- Reading -----------------------------------------------------------------------

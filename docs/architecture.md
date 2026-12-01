@@ -419,7 +419,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
-| `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false |
+| `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false, and records `pauseClearedAt` ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)) |
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
 | `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
 | `POST owner/requests/[id]/decision` | `{decision: approve\|decline}`; only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)), else 409 |
@@ -529,6 +529,10 @@ The invariants that matter:
   count drops by one (not below 0), the pause lifts once below the limit, and
   the visit is `COMPLETED` without re-holding its day (the one `COMPLETED`
   visit with `dayHold = null`, [ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
+  Clear-pause records `User.pauseClearedAt` and a no-show records
+  `Booking.noShowAt`; undoing a miss marked before the last clear leaves the
+  count alone, since the clear already forgave it
+  ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)).
 
 ### 5.3 Invites
 
@@ -589,10 +593,15 @@ The invariants that matter:
 
 ### 5.5 Removal and the block list
 
-Removal (owner) in one transaction: `status = REMOVED`, `removedAt`, cancel
-upcoming bookings (`cancelledBy SYSTEM`), delete sessions and device tokens,
-write `BlockedIdentity` rows for the phone, every account email, and every
-`apple:`/`google:` `sub`. Then a neutral text.
+Removal (owner, `src/lib/removal.ts`) in one transaction under the client's
+row lock: `status = REMOVED`, `removedAt`, cancel every `BOOKED` visit not yet
+started (`cancelledBy SYSTEM`, through `bookingService.cancelForRemoval`),
+delete sessions and device tokens, write `BlockedIdentity` rows for the phone,
+the profile email, every account email, and every `apple:`/`google:` `sub`.
+Then one neutral text (`removed:<userId>`) that covers the cancellations. The
+inviter and the member's invitees are untouched. Only an `ACTIVE` client can
+be removed; the owner gets `400 cannot_remove_owner`, and removing someone
+already removed changes nothing ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)).
 
 `BlockedIdentity` stores `HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value)`,
 not the value: we can recognise a returning identity without keeping one. Name
