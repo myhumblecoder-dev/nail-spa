@@ -1,19 +1,24 @@
 import type { Metadata, Viewport } from 'next'
 import { connection } from 'next/server'
-import { cache } from 'react'
-import { getSettings } from '@/lib/settings'
-import { studioMetadata } from '@/lib/siteMetadata'
+import { getSettingsCached } from '@/lib/settings'
+import { DEFAULT_STUDIO_NAME, studioMetadata } from '@/lib/siteMetadata'
 import './globals.css'
-
-// One settings read per request, shared by metadata and any page that wants it.
-const settings = cache(getSettings)
 
 export async function generateMetadata(): Promise<Metadata> {
   // Read Settings per request, not at build time: the studio name can change,
-  // and the build has no database.
+  // and the build has no database. Pages that call getSettingsCached in the
+  // same request reuse this read. If cacheComponents is ever turned on, this
+  // runtime read needs revisiting (see architecture › Website UI).
   await connection()
-  const { studioName } = await settings()
-  return studioMetadata(studioName)
+  try {
+    const { studioName } = await getSettingsCached()
+    return studioMetadata(studioName)
+  } catch (error) {
+    // A title is not worth a 500: a preview database without the schema, or
+    // the database briefly down, still gets a page with the default name.
+    console.error('root layout: could not read Settings for metadata', error)
+    return studioMetadata(DEFAULT_STUDIO_NAME)
+  }
 }
 
 export const viewport: Viewport = {

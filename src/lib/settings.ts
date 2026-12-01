@@ -1,4 +1,5 @@
 import type { Settings } from '@prisma/client'
+import { cache } from 'react'
 import { prisma } from '@/lib/db'
 
 export type { Settings }
@@ -13,3 +14,11 @@ export type { Settings }
 export function getSettings(): Promise<Settings> {
   return prisma.settings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })
 }
+
+/**
+ * getSettings, read at most once per server request: the root layout's
+ * metadata and the page it wraps share one query. Use this from server
+ * components; route handlers and jobs keep getSettings (outside a request
+ * React's cache() doesn't memoise).
+ */
+export const getSettingsCached = cache(getSettings)

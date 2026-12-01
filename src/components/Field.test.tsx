@@ -52,4 +52,32 @@ describe('Field', () => {
     expect(cls).toMatch(/\bmin-h-tap\b/)
     expect(cls).toMatch(/\bfocus-visible:outline-accent\b/)
   })
+
+  it('keeps a caller’s aria-describedby alongside its own hint and error', () => {
+    render(
+      <>
+        <p id="terms-note">See the studio terms.</p>
+        <Field label="Code" aria-describedby="terms-note" hint="We texted it to you." error="Too short." />
+      </>
+    )
+    expect(screen.getByRole('textbox', { name: 'Code' })).toHaveAccessibleDescription(
+      'See the studio terms. We texted it to you. Too short.'
+    )
+  })
+
+  it('uses a caller’s aria-describedby on its own when there is no hint or error', () => {
+    render(
+      <>
+        <p id="note">Only Yoyo sees this.</p>
+        <Field label="Name" aria-describedby="note" />
+      </>
+    )
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveAccessibleDescription('Only Yoyo sees this.')
+  })
+
+  it('reports invalid from its error, whatever aria-invalid the caller spreads in', () => {
+    const stray = { 'aria-invalid': false } as object
+    render(<Field label="Code" error="Too short." {...stray} />)
+    expect(screen.getByRole('textbox', { name: 'Code' })).toHaveAttribute('aria-invalid', 'true')
+  })
 })
