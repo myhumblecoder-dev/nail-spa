@@ -87,7 +87,13 @@ struct BookView: View {
                             }
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.bg)
+                            // Opaque edge to edge (past the gutter), with a
+                            // hairline, so weeks scrolled up vanish beneath it
+                            // rather than peeking out half-cut.
+                            .background(Theme.bg.padding(.horizontal, -Theme.gutter))
+                            .overlay(alignment: .bottom) {
+                                Theme.border.frame(height: 1).padding(.horizontal, -Theme.gutter)
+                            }
                         }
                     }
                     if model.draft.date != nil {
