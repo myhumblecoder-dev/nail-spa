@@ -13,6 +13,7 @@ import {
   isBlocked,
   nameSimilarity,
   matchMember,
+  admissionStage,
 } from './membership'
 
 describe('canInvite', () => {
@@ -258,5 +259,55 @@ describe('matchMember', () => {
 
   it('returns null on a tie rather than ask the wrong person about the requester', () => {
     expect(matchMember('Jon Park', members)).toBeNull()
+  })
+})
+
+describe('admissionStage', () => {
+  const verified = new Date('2026-11-01T12:00:00Z')
+  const base = { status: 'PENDING' as const, phoneVerifiedAt: verified, termsVersion: 1 }
+  const stage = (over: Partial<Parameters<typeof admissionStage>[0]> = {}, request: Parameters<typeof admissionStage>[1] = null, current = 1) =>
+    admissionStage({ ...base, ...over }, request, current)
+
+  it('is needs_phone before the phone is verified, whatever else is true', () => {
+    expect(stage({ phoneVerifiedAt: null, termsVersion: null })).toBe('needs_phone')
+    expect(stage({ status: 'ACTIVE', phoneVerifiedAt: null })).toBe('needs_phone')
+  })
+
+  it('is needs_terms after the phone until the current version is accepted', () => {
+    expect(stage({ termsVersion: null })).toBe('needs_terms')
+    expect(stage({ termsVersion: 1 }, null, 2)).toBe('needs_terms')
+  })
+
+  it('moves an ACTIVE member back to needs_terms when the terms change (ADR 0034)', () => {
+    expect(stage({ status: 'ACTIVE', termsVersion: 1 }, null, 2)).toBe('needs_terms')
+  })
+
+  it('is active for an ACTIVE member on the current terms', () => {
+    expect(stage({ status: 'ACTIVE' })).toBe('active')
+    expect(stage({ status: 'ACTIVE', termsVersion: 3 }, null, 2)).toBe('active')
+  })
+
+  it('is needs_door for a PENDING person with no join request', () => {
+    expect(stage()).toBe('needs_door')
+  })
+
+  it.each([
+    ['CONFIRMING', 'request_pending'],
+    ['WITH_OWNER', 'request_pending'],
+    // A filtered request must look exactly like a live one until it is declined (ADR 0069).
+    ['FILTERED', 'request_pending'],
+    ['DECLINED', 'request_declined'],
+  ] as const)('maps a %s request to %s', (status, expected) => {
+    expect(stage({}, { status })).toBe(expected)
+  })
+
+  it('never admits on an APPROVED request alone: only status ACTIVE is admission', () => {
+    expect(stage({}, { status: 'APPROVED' })).toBe('request_pending')
+  })
+
+  it('is removed for a REMOVED or DELETED person, before every other gate', () => {
+    expect(stage({ status: 'REMOVED' })).toBe('removed')
+    expect(stage({ status: 'REMOVED', phoneVerifiedAt: null, termsVersion: null })).toBe('removed')
+    expect(stage({ status: 'DELETED' })).toBe('removed')
   })
 })

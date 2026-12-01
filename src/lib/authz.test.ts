@@ -1,0 +1,161 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { requireSignedIn, requireMember, requireOwner } from './authz'
+import { authenticate } from '@/lib/apiAuth'
+import { getSettings } from '@/lib/settings'
+
+vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
+vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
+
+const mockAuthenticate = vi.mocked(authenticate)
+const mockSettings = vi.mocked(getSettings)
+
+const APP_URL = 'http://localhost:3000'
+const verified = new Date('2026-11-01T12:00:00Z')
+const kara = {
+  id: 'persona_l1',
+  role: 'CLIENT',
+  status: 'ACTIVE',
+  phoneVerifiedAt: verified,
+  termsVersion: 1,
+  depth: 1,
+}
+const yoyo = { ...kara, id: 'persona_owner', role: 'OWNER', depth: 0 }
+const nina = { ...kara, id: 'persona_newcomer', status: 'PENDING', phoneVerifiedAt: null, termsVersion: null }
+
+const signedIn = (user: object, via: 'bearer' | 'cookie' = 'bearer') =>
+  mockAuthenticate.mockResolvedValue({ user, via } as never)
+
+const req = (method = 'GET', headers: Record<string, string> = {}) =>
+  new Request(`${APP_URL}/api/v1/thing`, { method, headers })
+
+async function expectError(result: unknown, status: number, error: string) {
+  expect(result).toBeInstanceOf(Response)
+  const res = result as Response
+  expect(res.status).toBe(status)
+  await expect(res.json()).resolves.toEqual({ error })
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.stubEnv('APP_URL', APP_URL)
+  mockSettings.mockResolvedValue({ termsVersion: 1 } as never)
+})
+
+afterEach(() => vi.unstubAllEnvs())
+
+describe('requireSignedIn', () => {
+  it('is 401 signed_out without a session', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+    await expectError(await requireSignedIn(req()), 401, 'signed_out')
+  })
+
+  it('returns the user at any stage', async () => {
+    signedIn(nina)
+    await expect(requireSignedIn(req())).resolves.toBe(nina)
+  })
+
+  describe('CSRF: cookie-authenticated mutations (ADR 0029)', () => {
+    it.each(['POST', 'PUT', 'PATCH', 'DELETE'])('refuses %s without an Origin', async (method) => {
+      signedIn(kara, 'cookie')
+      await expectError(await requireSignedIn(req(method)), 403, 'bad_origin')
+    })
+
+    it('refuses a mutation from another origin', async () => {
+      signedIn(kara, 'cookie')
+      await expectError(await requireSignedIn(req('POST', { origin: 'https://evil.example' })), 403, 'bad_origin')
+    })
+
+    it('refuses a look-alike origin (a prefix of APP_URL is not APP_URL)', async () => {
+      signedIn(kara, 'cookie')
+      await expectError(
+        await requireSignedIn(req('POST', { origin: 'http://localhost:3000.evil.example' })),
+        403,
+        'bad_origin'
+      )
+    })
+
+    it('accepts a mutation whose Origin is APP_URL', async () => {
+      signedIn(kara, 'cookie')
+      await expect(requireSignedIn(req('POST', { origin: APP_URL }))).resolves.toBe(kara)
+    })
+
+    it('compares origins, so a trailing slash on APP_URL does not lock the website out', async () => {
+      vi.stubEnv('APP_URL', `${APP_URL}/`)
+      signedIn(kara, 'cookie')
+      await expect(requireSignedIn(req('POST', { origin: APP_URL }))).resolves.toBe(kara)
+    })
+
+    it('fails closed when APP_URL is unset', async () => {
+      vi.stubEnv('APP_URL', '')
+      signedIn(kara, 'cookie')
+      await expectError(await requireSignedIn(req('POST', { origin: APP_URL })), 403, 'bad_origin')
+    })
+
+    it('does not check reads', async () => {
+      signedIn(kara, 'cookie')
+      await expect(requireSignedIn(req('GET'))).resolves.toBe(kara)
+      await expect(requireSignedIn(req('HEAD'))).resolves.toBe(kara)
+    })
+
+    it('exempts bearer-authenticated mutations: a browser cannot attach the header on its own', async () => {
+      signedIn(kara, 'bearer')
+      await expect(requireSignedIn(req('POST'))).resolves.toBe(kara)
+    })
+  })
+})
+
+describe('requireMember', () => {
+  it('is 401 signed_out without a session', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+    await expectError(await requireMember(req()), 401, 'signed_out')
+  })
+
+  it('returns an active member', async () => {
+    signedIn(kara)
+    await expect(requireMember(req())).resolves.toBe(kara)
+  })
+
+  it('is 403 forbidden before admission', async () => {
+    signedIn(nina)
+    await expectError(await requireMember(req()), 403, 'forbidden')
+  })
+
+  it('is 403 forbidden for a removed member', async () => {
+    signedIn({ ...kara, status: 'REMOVED' })
+    await expectError(await requireMember(req()), 403, 'forbidden')
+  })
+
+  it('checks the stage, not just status: new terms lock an ACTIVE member out until accepted', async () => {
+    mockSettings.mockResolvedValue({ termsVersion: 2 } as never)
+    signedIn(kara)
+    await expectError(await requireMember(req()), 403, 'forbidden')
+  })
+
+  it('still applies the Origin check', async () => {
+    signedIn(kara, 'cookie')
+    await expectError(await requireMember(req('POST')), 403, 'bad_origin')
+  })
+})
+
+describe('requireOwner', () => {
+  it('returns the owner', async () => {
+    signedIn(yoyo)
+    await expect(requireOwner(req())).resolves.toBe(yoyo)
+  })
+
+  it('is 403 forbidden for an active client', async () => {
+    signedIn(kara)
+    await expectError(await requireOwner(req()), 403, 'forbidden')
+  })
+
+  it('is 401 signed_out without a session', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+    await expectError(await requireOwner(req()), 401, 'signed_out')
+  })
+
+  it('is 403 forbidden for an owner row that is not active (e.g. on old terms)', async () => {
+    mockSettings.mockResolvedValue({ termsVersion: 2 } as never)
+    signedIn(yoyo)
+    await expectError(await requireOwner(req()), 403, 'forbidden')
+  })
+})
