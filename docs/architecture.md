@@ -364,8 +364,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
 | `POST /api/v1/phone/start` | S | `{phone}` → Twilio Verify send. Same response for every number |
 | `POST /api/v1/phone/check` | S | `{phone, code, name}` → sets phone; may link accounts (§2.4) |
-| `GET /api/v1/terms` | S | Current version, studio terms text, platform terms/privacy URLs |
-| `POST /api/v1/terms/accept` | S | `{version}`; must equal current |
+| `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
+| `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
 ### Getting in
 

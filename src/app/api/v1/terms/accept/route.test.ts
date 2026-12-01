@@ -1,0 +1,218 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { POST } from './route'
+import { prisma } from '@/lib/db'
+import { authenticate } from '@/lib/apiAuth'
+import { now } from '@/lib/clock'
+import { ME_SELECT } from '@/lib/dto'
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    user: { update: vi.fn(), findUnique: vi.fn() },
+    settings: { upsert: vi.fn() },
+  },
+}))
+vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
+vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
+
+const mockPrisma = vi.mocked(prisma, true)
+const mockAuthenticate = vi.mocked(authenticate)
+const mockNow = vi.mocked(now)
+
+const APP_URL = 'http://localhost:3000'
+const NOW = new Date('2026-12-01T15:00:00Z')
+const verified = new Date('2026-11-01T12:00:00Z')
+
+type Row = {
+  id: string
+  name: string
+  role: string
+  status: string
+  phone: string
+  phoneVerifiedAt: Date | null
+  termsVersion: number | null
+  termsAcceptedAt: Date | null
+  depth: number | null
+  isDemo: boolean
+}
+
+// Nina after the phone check: PENDING, verified, no terms yet, no join request.
+const nina: Row = {
+  id: 'persona_newcomer',
+  name: 'Nina',
+  role: 'CLIENT',
+  status: 'PENDING',
+  phone: '+15555550104',
+  phoneVerifiedAt: verified,
+  termsVersion: null,
+  termsAcceptedAt: null,
+  depth: null,
+  isDemo: false,
+}
+const kara: Row = { ...nina, id: 'persona_l1', name: 'Kara', status: 'ACTIVE', depth: 1, termsVersion: 1, termsAcceptedAt: verified }
+const yoyo: Row = { ...kara, id: 'persona_owner', name: 'Yoyo', role: 'OWNER', depth: 0 }
+
+// What the route reads back through ME_SELECT after the write.
+const meRow = (user: Row, termsVersion: number) => ({
+  id: user.id,
+  name: user.name,
+  role: user.role,
+  status: user.status,
+  phone: user.phone,
+  phoneVerifiedAt: user.phoneVerifiedAt,
+  termsVersion,
+  depth: user.depth,
+  isDemo: user.isDemo,
+  joinRequest: null,
+})
+
+const signedIn = (user: object, via: 'bearer' | 'cookie' = 'bearer') =>
+  mockAuthenticate.mockResolvedValue({ user, via } as never)
+
+const post = (body: unknown, headers: Record<string, string> = { authorization: 'Bearer t' }) =>
+  POST(
+    new Request(`${APP_URL}/api/v1/terms/accept`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    }),
+  )
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.stubEnv('APP_URL', APP_URL)
+  mockNow.mockReturnValue(NOW)
+  mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1, studioTerms: 'terms' } as never)
+})
+
+afterEach(() => vi.unstubAllEnvs())
+
+describe('POST /api/v1/terms/accept', () => {
+  it('is 401 signed_out without a session', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
+  })
+
+  it('stores the version and the time, and answers with /me: Nina moves on to needs_door', async () => {
+    signedIn(nina)
+    mockPrisma.user.update.mockResolvedValue(meRow(nina, 1) as never)
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(200)
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'persona_newcomer' },
+      data: { termsVersion: 1, termsAcceptedAt: NOW },
+      select: ME_SELECT,
+    })
+    const body = await res.json()
+    expect(body.stage).toBe('needs_door')
+    expect(body.termsVersionRequired).toBe(1)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  it('is 409 terms_changed with the current version when the client accepted an older one', async () => {
+    signedIn(nina)
+    mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 2 } as never)
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(409)
+    await expect(res.json()).resolves.toEqual({ error: 'terms_changed', version: 2 })
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+  })
+
+  it('is 409 terms_changed for a version that is not the current one in either direction', async () => {
+    signedIn(nina)
+
+    const res = await post({ version: 0 })
+    expect(res.status).toBe(409)
+    await expect(res.json()).resolves.toEqual({ error: 'terms_changed', version: 1 })
+
+    expect((await post({ version: 7 })).status).toBe(409)
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+  })
+
+  it('needs a verified phone first: 409 needs_phone and nothing stored', async () => {
+    signedIn({ ...nina, phoneVerifiedAt: null })
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(409)
+    await expect(res.json()).resolves.toEqual({ error: 'needs_phone' })
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['no body', ''],
+    ['not JSON', '{version'],
+    ['no version', {}],
+    ['a string version', { version: '1' }],
+    ['a fractional version', { version: 1.5 }],
+  ])('is 400 invalid_version for %s', async (_label, body) => {
+    signedIn(nina)
+
+    const res = await post(body)
+    expect(res.status).toBe(400)
+    expect((await res.json()).error).toBe('invalid_version')
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+  })
+
+  it('brings an active member back from needs_terms to active on the new version', async () => {
+    mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 2 } as never)
+    signedIn(kara)
+    mockPrisma.user.update.mockResolvedValue(meRow(kara, 2) as never)
+
+    const res = await post({ version: 2 })
+    expect(res.status).toBe(200)
+    expect((await res.json()).stage).toBe('active')
+  })
+
+  it('treats the owner like everyone else: Yoyo re-accepts a new version too', async () => {
+    mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 2 } as never)
+    signedIn(yoyo)
+    mockPrisma.user.update.mockResolvedValue(meRow(yoyo, 2) as never)
+
+    expect((await post({ version: 1 })).status).toBe(409)
+    expect((await post({ version: 2 })).status).toBe(200)
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { termsVersion: 2, termsAcceptedAt: NOW } }),
+    )
+  })
+
+  it('keeps the first acceptance time when the same version is accepted again (a double tap)', async () => {
+    signedIn(kara)
+    mockPrisma.user.findUnique.mockResolvedValue(meRow(kara, 1) as never)
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(200)
+    expect((await res.json()).stage).toBe('active')
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_l1' }, select: ME_SELECT })
+  })
+
+  it('refuses a removed member: 403 forbidden and nothing stored (ADR 0074)', async () => {
+    signedIn({ ...kara, status: 'REMOVED' })
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(403)
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+  })
+
+  describe('CSRF (ADR 0029)', () => {
+    it('refuses a website post without our Origin', async () => {
+      signedIn(nina, 'cookie')
+
+      const res = await post({ version: 1 }, {})
+      expect(res.status).toBe(403)
+      await expect(res.json()).resolves.toEqual({ error: 'bad_origin' })
+      expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    })
+
+    it('accepts a website post from our Origin', async () => {
+      signedIn(nina, 'cookie')
+      mockPrisma.user.update.mockResolvedValue(meRow(nina, 1) as never)
+
+      expect((await post({ version: 1 }, { origin: APP_URL })).status).toBe(200)
+    })
+  })
+})
