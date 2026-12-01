@@ -225,8 +225,11 @@ onto the existing member, deletes the empty user, and re-issues the session for
 the member. Proof of the phone (a fresh Twilio code) is the proof of identity.
 
 - Only an empty user may be merged away (no request, no bookings, no messages,
-  no invites, notes or vouch questions); its accounts and device tokens move,
-  the member keeps their name. Anyone else gets `409 phone_in_use`.
+  no invites, notes or vouch questions); its accounts move, its sessions and
+  device tokens go with it, the member keeps their name. Anyone else gets
+  `409 phone_in_use`.
+- Every link texts the number ("a new sign-in was added to your … account"),
+  and the owner's existing devices also get a push, via `notify()`.
 - If the phone belongs to a `REMOVED`/blocked identity: refuse, neutrally. A
   `PENDING` caller becomes `REMOVED` (the number is not stored), so `/me`
   shows `removed`; an admitted member gets `403 phone_unavailable` and nothing
@@ -743,10 +746,9 @@ future, only later.
 | Key | Limit | Response when hit |
 |---|---|---|
 | `phone-start:user:<id>:hour` / `:day` | 5 / hour, 10 / day | 429 `too_many_codes` |
-| `phone-start:phone:<hmac>` | 5 / day | same 429 (does not reveal whose number) |
+| `phone-start:phone:<hmac>` | 3 / 10 min (short: anyone can fill it) | same 429 (does not reveal whose number) |
 | `phone-start:ip:<ip>` | 20 / day | same |
-| `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429 ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
-| `phone-check:phone:<hmac>` | 10 / hour | same |
+| `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `phone-check:ip:<ip>` | 50 / day | same |
 | `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour | 429 |

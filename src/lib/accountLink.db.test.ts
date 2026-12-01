@@ -25,6 +25,7 @@ const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { identityHmac } = await import('@/lib/blocklist')
 const { hashToken } = await import('@/lib/apiAuth')
 const { claimVerifiedPhone } = await import('@/lib/accountLink')
+const { list: outbox } = await import('@/lib/outbox')
 
 const RUN = `dbtest-link-${process.pid}-${Date.now()}`
 const NOW = new Date('2026-12-01T15:00:00Z')
@@ -43,6 +44,7 @@ function freshPhone() {
 }
 
 const userIds: string[] = []
+const noticeKeys: string[] = []
 async function makeUser(data: Parameters<typeof prisma.user.create>[0]['data']) {
   const user = await prisma.user.create({ data: { name: RUN, ...data }, select: { id: true } })
   userIds.push(user.id)
@@ -55,6 +57,7 @@ beforeAll(() => {
 afterAll(async () => {
   await prisma.user.deleteMany({ where: { OR: [{ id: { in: userIds } }, { name: RUN }] } })
   await prisma.blockedIdentity.deleteMany({ where: { name: RUN } })
+  await prisma.notice.deleteMany({ where: { key: { in: noticeKeys } } })
   await prisma.$disconnect()
 })
 
@@ -71,7 +74,7 @@ describe('claimVerifiedPhone (database)', () => {
     expect(user).toMatchObject({ phone, phoneVerifiedAt: NOW, name: 'Nina Park', status: 'PENDING', role: 'CLIENT' })
   })
 
-  it("moves an empty user's sign-ins and devices onto the member, deletes it and re-issues the session", async () => {
+  it("moves an empty user's sign-ins onto the member, deletes it and re-issues the session", async () => {
     const phone = freshPhone()
     const member = await makeUser({ status: 'ACTIVE', phone, phoneVerifiedAt: new Date('2026-01-01T00:00:00Z'), depth: 1, joinedVia: 'INVITE' })
     const empty = await makeUser({
@@ -90,7 +93,9 @@ describe('claimVerifiedPhone (database)', () => {
       where: { provider_providerAccountId: { provider: 'google', providerAccountId: `${RUN}-google` } },
     })
     expect(account.userId).toBe(member)
-    expect((await prisma.deviceToken.findUniqueOrThrow({ where: { token: `${RUN}-device` } })).userId).toBe(member)
+    // The new device registers again under the new session; until then the
+    // member's own devices are the only ones that hear about the new sign-in.
+    expect(await prisma.deviceToken.findUnique({ where: { token: `${RUN}-device` } })).toBeNull()
     // The old session died with the empty user; the new one is the member's.
     expect(await prisma.session.findUnique({ where: { tokenHash: hashToken(`${RUN}-old-token`) } })).toBeNull()
     const session = await prisma.session.findUniqueOrThrow({ where: { tokenHash: hashToken(result.token) } })
@@ -99,6 +104,61 @@ describe('claimVerifiedPhone (database)', () => {
     // The member keeps their own name; the fresh code re-proves the number.
     const after = await prisma.user.findUniqueOrThrow({ where: { id: member } })
     expect(after).toMatchObject({ name: RUN, phone, phoneVerifiedAt: NOW, status: 'ACTIVE' })
+  })
+
+  it('texts the number about every new sign-in, once per link', async () => {
+    const phone = freshPhone()
+    const member = await makeUser({ status: 'ACTIVE', phone, phoneVerifiedAt: NOW, depth: 1, joinedVia: 'INVITE' })
+    const empty = await makeUser({ status: 'PENDING' })
+    noticeKeys.push(`sign-in-added:${empty}`)
+
+    await claimVerifiedPhone({ userId: empty, phone, name: 'X', now: NOW, ownerPhone: null })
+
+    const texts = outbox({ to: phone }).filter((e) => e.kind === 'sms')
+    expect(texts).toHaveLength(1)
+    expect(texts[0].body).toMatch(/: a new sign-in was added to your .+ account\. If this wasn't you, message /)
+    expect(texts[0].key).toBe(`sign-in-added:${empty}`)
+    expect(await prisma.notice.findUnique({ where: { key: `sign-in-added:${empty}` } })).toMatchObject({ status: 'sent' })
+    expect(member).toBeTruthy()
+  })
+
+  it("also pushes to the owner's existing devices when the link is to her", async () => {
+    const phone = freshPhone()
+    const owner = await makeUser({
+      role: 'OWNER',
+      status: 'ACTIVE',
+      phone,
+      phoneVerifiedAt: NOW,
+      depth: 0,
+      joinedVia: 'OWNER_BOOTSTRAP',
+      deviceTokens: { create: { token: `${RUN}-owner-device`, apnsEnv: 'sandbox' } },
+    })
+    const empty = await makeUser({ status: 'PENDING', deviceTokens: { create: { token: `${RUN}-new-device`, apnsEnv: 'sandbox' } } })
+    noticeKeys.push(`sign-in-added:${empty}`, `owner-sign-in-added:${empty}`)
+
+    await expect(claimVerifiedPhone({ userId: empty, phone, name: 'X', now: NOW, ownerPhone: null })).resolves.toMatchObject({
+      kind: 'linked',
+      userId: owner,
+    })
+
+    expect(outbox({ to: phone }).filter((e) => e.kind === 'sms')).toHaveLength(1)
+    const pushes = outbox({ to: `${RUN}-owner-device` })
+    expect(pushes).toHaveLength(1)
+    expect(pushes[0].body).toMatch(/new sign-in/i)
+    // Never to the device that just signed in.
+    expect(outbox({ to: `${RUN}-new-device` })).toHaveLength(0)
+    await prisma.user.update({ where: { id: owner }, data: { role: 'CLIENT' } })
+  })
+
+  it('keeps the name when someone re-verifies their own number', async () => {
+    const phone = freshPhone()
+    const id = await makeUser({ status: 'ACTIVE', name: 'Kara Lee', phone, phoneVerifiedAt: new Date('2026-01-01T00:00:00Z'), depth: 1, joinedVia: 'INVITE' })
+
+    await expect(claimVerifiedPhone({ userId: id, phone, name: 'K', now: NOW, ownerPhone: null })).resolves.toEqual({
+      kind: 'verified',
+      userId: id,
+    })
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ name: 'Kara Lee', phoneVerifiedAt: NOW })
   })
 
   it('refuses to merge away a user with history: phone in use, nothing moves', async () => {

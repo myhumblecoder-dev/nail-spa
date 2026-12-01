@@ -33,17 +33,26 @@ const post = (body: unknown, headers: Record<string, string> = { authorization: 
     })
   )
 
-// Every bucket's count, by key; `over` names keys already at their limit.
+// A RateLimit table in memory: one row per (key, windowStart), like Postgres.
+// `counts` totals hits by key; `over` names keys already at their limit.
 let counts: Map<string, number>
 function rateLimitTable(over: string[] = []) {
   counts = new Map()
-  mockPrisma.rateLimit.upsert.mockImplementation((async (args: { where: { key_windowStart: { key: string } } }) => {
-    const key = args.where.key_windowStart.key
-    const count = (counts.get(key) ?? 0) + 1 + (over.some((o) => key.startsWith(o)) ? 1000 : 0)
-    counts.set(key, count)
+  const rows = new Map<string, number>()
+  mockPrisma.rateLimit.upsert.mockImplementation((async (args: {
+    where: { key_windowStart: { key: string; windowStart: Date } }
+  }) => {
+    const { key, windowStart } = args.where.key_windowStart
+    const row = `${key}@${windowStart.toISOString()}`
+    const count = (rows.get(row) ?? 0) + 1 + (over.some((o) => key.startsWith(o)) ? 1000 : 0)
+    rows.set(row, count)
+    counts.set(key, (counts.get(key) ?? 0) + 1)
     return { count }
   }) as never)
 }
+
+const as = (id: string) => mockAuthenticate.mockResolvedValue({ user: { ...nina, id }, via: 'bearer' } as never)
+const from = (ip: string) => ({ authorization: 'Bearer t', 'x-forwarded-for': ip })
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -146,5 +155,26 @@ describe('POST /api/v1/phone/start', () => {
     }
     expect(new Set(bodies).size).toBe(1)
     expect(startVerification).not.toHaveBeenCalled()
+  })
+
+  describe('a stranger cannot lock someone out of their own number (ADR 0086)', () => {
+    const victim = { phone: '+15555550101' }
+
+    it('a fourth send to one number within ten minutes is refused, whoever asks', async () => {
+      as('attacker')
+      for (let i = 0; i < 3; i++) expect((await post(victim, from('6.6.6.6'))).status).toBe(200)
+      as('persona_l1')
+      expect((await post(victim, from('203.0.113.1'))).status).toBe(429)
+    })
+
+    it('the real owner can send again in the next ten-minute window', async () => {
+      as('attacker')
+      for (let i = 0; i < 6; i++) await post(victim, from('6.6.6.6'))
+      vi.mocked(now).mockReturnValue(new Date(NOW.getTime() + 10 * 60 * 1000))
+      as('persona_l1')
+      const res = await post(victim, from('203.0.113.1'))
+      expect(res.status).toBe(200)
+      expect(startVerification).toHaveBeenLastCalledWith('+15555550101')
+    })
   })
 })

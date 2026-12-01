@@ -4,6 +4,8 @@ import { prisma } from '@/lib/db'
 import { hashToken, SESSION_TTL_MS } from '@/lib/apiAuth'
 import { candidatesFor, findBlocked } from '@/lib/blocklist'
 import { isBlocked, normalizePhone, OWNER_DEPTH, type MemberStatus } from '@/lib/membership'
+import { notify } from '@/lib/notify'
+import { noticeKey } from '@/lib/notices'
 
 // What a proven phone number does to the person who proved it (architecture
 // §2.4–2.5). The Twilio code has already been checked by the caller; from here
@@ -90,14 +92,57 @@ export async function claimVerifiedPhone(input: {
   const candidates = candidatesFor({ phone })
   const blocked = isBlocked(candidates, await findBlocked(candidates))
 
+  const result = await claimInLock({ userId, phone, name, now, ownerPhone, blocked })
+  if (result.kind !== 'linked') return result
+  const { linkId, role, ...linked } = result
+  await tellMember(linked.userId, linkId, role)
+  return linked
+}
+
+type Linked = Extract<ClaimResult, { kind: 'linked' }>
+/** Inside this file a link also carries the merged-away user's id and the member's role, for the notice. */
+type InLockResult = Exclude<ClaimResult, Linked> | (Linked & { linkId: string; role: Role })
+
+/**
+ * Proof of the phone is proof of the person, but a stolen code would be too:
+ * every link texts the number, and the owner's existing devices hear of it as
+ * well (ADR 0086). After the commit, never inside the lock; a failed send is
+ * in the Notice ledger and never undoes the link.
+ */
+async function tellMember(memberId: string, linkId: string, role: Role) {
+  try {
+    await notify(memberId, 'sign_in_added', { key: noticeKey.signInAdded(linkId), data: {} })
+    if (role === 'OWNER') {
+      await notify(memberId, 'owner_sign_in_added', { key: noticeKey.ownerSignInAdded(linkId), data: {} })
+    }
+  } catch (error) {
+    console.error(`[phone/check] link notice failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+async function claimInLock({
+  userId,
+  phone,
+  name,
+  now,
+  ownerPhone,
+  blocked,
+}: {
+  userId: string
+  phone: string
+  name: string
+  now: Date
+  ownerPhone: string | null
+  blocked: boolean
+}): Promise<InLockResult> {
   try {
     return await prisma.$transaction(
-      async (tx) => {
+      async (tx): Promise<InLockResult> => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CLAIM_LOCK})`
 
         const [caller, holder, ownerCount] = await Promise.all([
           tx.user.findUnique({ where: { id: userId }, select: { id: true, role: true, status: true, ...EMPTY_USER_SELECT } }),
-          tx.user.findUnique({ where: { phone }, select: { id: true, status: true, name: true } }),
+          tx.user.findUnique({ where: { phone }, select: { id: true, status: true, name: true, role: true } }),
           tx.user.count({ where: { role: 'OWNER' } }),
         ])
         if (!caller || caller.status === 'DELETED') return { kind: 'signed_out' } as const
@@ -111,9 +156,13 @@ export async function claimVerifiedPhone(input: {
         })
 
         switch (decision) {
-          case 'verify':
-            await tx.user.update({ where: { id: userId }, data: { phone, phoneVerifiedAt: now, name } })
+          case 'verify': {
+            // Re-proving one's own number keeps the name already on record,
+            // as a link does; a new number takes the name typed with it.
+            const keepName = holder?.id === userId && holder.name
+            await tx.user.update({ where: { id: userId }, data: { phone, phoneVerifiedAt: now, ...(keepName ? {} : { name }) } })
             return { kind: 'verified', userId } as const
+          }
 
           case 'bootstrap':
             await tx.user.update({
@@ -134,10 +183,11 @@ export async function claimVerifiedPhone(input: {
 
           case 'link': {
             const memberId = holder!.id
-            // The new sign-in and this device now belong to the member; the
-            // empty user goes, taking its sessions with it (cascade).
+            // The new sign-in now belongs to the member; the empty user goes,
+            // taking its sessions and device tokens with it (cascade). The app
+            // registers its device again under the new session, so the
+            // "new sign-in" push reaches only the member's existing devices.
             await tx.account.updateMany({ where: { userId }, data: { userId: memberId } })
-            await tx.deviceToken.updateMany({ where: { userId }, data: { userId: memberId } })
             await tx.user.delete({ where: { id: userId } })
             // The member keeps the name Yoyo knows them by; the fresh code
             // re-proves the number.
@@ -148,7 +198,7 @@ export async function claimVerifiedPhone(input: {
             const token = randomBytes(32).toString('hex')
             const expires = new Date(now.getTime() + SESSION_TTL_MS)
             await tx.session.create({ data: { tokenHash: hashToken(token), userId: memberId, expires } })
-            return { kind: 'linked', userId: memberId, token, expires } as const
+            return { kind: 'linked', userId: memberId, token, expires, linkId: userId, role: holder!.role } as const
           }
 
           case 'removed':

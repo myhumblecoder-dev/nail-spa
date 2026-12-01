@@ -52,27 +52,30 @@ const DAY = 24 * HOUR
  * RateLimit row is (key, windowStart), and at midnight UTC both windows start
  * at the same instant. The number is keyed by its HMAC, so the table never
  * holds a phone number.
+ *
+ * The per-number bucket is the one a stranger can fill for someone else's
+ * number, so it is short (ADR 0086): a lockout lasts at most ten minutes.
  */
 export function phoneStartLimits({ userId, phoneHmac, ip }: LimitIds): Limit[] {
   return [
     { key: `phone-start:user:${userId}:hour`, limit: 5, windowMs: HOUR },
     { key: `phone-start:user:${userId}:day`, limit: 10, windowMs: DAY },
-    { key: `phone-start:phone:${phoneHmac}`, limit: 5, windowMs: DAY },
+    { key: `phone-start:phone:${phoneHmac}`, limit: 3, windowMs: 10 * MINUTE },
     { key: `phone-start:ip:${ip}`, limit: 20, windowMs: DAY },
   ]
 }
 
 /**
- * Code attempts (ADR 0086). Twilio caps guesses per verification, but the
- * fake does not and we should not lean on one vendor setting alone. Five
- * guesses per user and number per ten minutes (a code's life) stands in for
- * "attempts per code"; the per-number and per-IP buckets stop guessing spread
- * across accounts.
+ * Code attempts (ADR 0086). Five guesses per user and number per ten minutes
+ * (a code's life) stands in for "attempts per code"; the per-IP bucket slows
+ * guessing spread across accounts. There is deliberately no bucket keyed by
+ * the number alone: anyone could fill it and lock the owner of the number
+ * out. Guessing across accounts at one live code is capped by Twilio Verify's
+ * own max attempts per verification (5, set on the service, S11.6).
  */
 export function phoneCheckLimits({ userId, phoneHmac, ip }: LimitIds): Limit[] {
   return [
     { key: `phone-check:user:${userId}:phone:${phoneHmac}`, limit: 5, windowMs: 10 * MINUTE },
-    { key: `phone-check:phone:${phoneHmac}`, limit: 10, windowMs: HOUR },
     { key: `phone-check:ip:${ip}`, limit: 50, windowMs: DAY },
   ]
 }

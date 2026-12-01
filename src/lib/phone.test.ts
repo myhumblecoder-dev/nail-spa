@@ -85,21 +85,32 @@ describe('codeShaped', () => {
 })
 
 describe('phone limits (architecture §8.1)', () => {
-  it('limits sends per user (5/hour, 10/day), per number (5/day) and per IP (20/day)', () => {
+  it('limits sends per user (5/hour, 10/day), per number (3 per 10 minutes) and per IP (20/day)', () => {
     expect(phoneStartLimits({ userId: 'u1', phoneHmac: 'h1', ip: '1.2.3.4' })).toEqual([
       { key: 'phone-start:user:u1:hour', limit: 5, windowMs: HOUR },
       { key: 'phone-start:user:u1:day', limit: 10, windowMs: DAY },
-      { key: 'phone-start:phone:h1', limit: 5, windowMs: DAY },
+      { key: 'phone-start:phone:h1', limit: 3, windowMs: 10 * 60 * 1000 },
       { key: 'phone-start:ip:1.2.3.4', limit: 20, windowMs: DAY },
     ])
   })
 
-  it('limits code attempts per user and number (a code lives 10 minutes), per number and per IP', () => {
+  it('limits code attempts per user and number (a code lives 10 minutes) and per IP', () => {
     expect(phoneCheckLimits({ userId: 'u1', phoneHmac: 'h1', ip: '1.2.3.4' })).toEqual([
       { key: 'phone-check:user:u1:phone:h1', limit: 5, windowMs: 10 * 60 * 1000 },
-      { key: 'phone-check:phone:h1', limit: 10, windowMs: HOUR },
       { key: 'phone-check:ip:1.2.3.4', limit: 50, windowMs: DAY },
     ])
+  })
+
+  // ADR 0086: a bucket keyed by the number alone is one anybody can fill. A
+  // stranger who fills it locks the real owner out, so it may last at most one
+  // code's life, and guesses are never counted by number alone.
+  it('never lets a stranger lock a number for longer than ten minutes', () => {
+    const ids = { userId: 'attacker', phoneHmac: 'victim', ip: '6.6.6.6' }
+    const byNumberOnly = [...phoneStartLimits(ids), ...phoneCheckLimits(ids)].filter(
+      (l) => l.key.includes('victim') && !l.key.includes('attacker')
+    )
+    expect(byNumberOnly.map((l) => l.key)).toEqual(['phone-start:phone:victim'])
+    for (const l of byNumberOnly) expect(l.windowMs).toBeLessThanOrEqual(10 * 60 * 1000)
   })
 })
 

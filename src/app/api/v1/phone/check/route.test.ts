@@ -238,12 +238,23 @@ describe('POST /api/v1/phone/check', () => {
     expect(checkVerification).not.toHaveBeenCalled()
   })
 
-  it('counts attempts per user and number, per number (by HMAC) and per IP', async () => {
+  it('counts attempts per user and number and per IP, never by number alone (ADR 0086)', async () => {
     await post(good)
     const hmac = identityHmac('phone', '+15555550104')
     expect([...counts.keys()].sort()).toEqual(
-      [`phone-check:user:persona_newcomer:phone:${hmac}`, `phone-check:phone:${hmac}`, 'phone-check:ip:203.0.113.9'].sort()
+      [`phone-check:user:persona_newcomer:phone:${hmac}`, 'phone-check:ip:203.0.113.9'].sort()
     )
+  })
+
+  it('lets the real owner verify however many guesses a stranger made at their number', async () => {
+    checkVerification.mockImplementation(async (_phone: string, code: string) => ({ approved: code === '000000' }))
+    mockAuthenticate.mockResolvedValue({ user: { ...nina, id: 'attacker' }, via: 'bearer' } as never)
+    for (let i = 0; i < 20; i++) {
+      await post({ ...good, code: '11111' + (i % 10) }, { authorization: 'Bearer a', 'x-forwarded-for': '6.6.6.6' })
+    }
+    mockAuthenticate.mockResolvedValue({ user: nina, via: 'bearer' } as never)
+    const res = await post(good, { authorization: 'Bearer t', 'x-forwarded-for': '203.0.113.1' })
+    expect(res.status).toBe(200)
   })
 
   it('gives the 6th guess at one number 429 too_many_codes without asking the provider', async () => {
@@ -257,7 +268,7 @@ describe('POST /api/v1/phone/check', () => {
 
   it('answers the same 429 whichever bucket is full', async () => {
     const bodies = new Set<string>()
-    for (const over of ['phone-check:user', 'phone-check:phone', 'phone-check:ip']) {
+    for (const over of ['phone-check:user', 'phone-check:ip']) {
       rateLimitTable([over])
       const res = await post(good)
       bodies.add(`${res.status} ${await res.text()}`)
