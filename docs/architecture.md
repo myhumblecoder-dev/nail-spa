@@ -388,10 +388,10 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/v1/services` | C | Active menu in `sortOrder`: `{services: [{id, name, priceCents, durationMinutes}]}` (`serviceDto`) |
 | `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. A day where no active service fits at any start (empty menu, or every service longer than the day) is `closed` too: no dead-end days. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
 | `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, nothing on the menu fits, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}`. Error responses are `private, no-store` like the successes |
-| `GET /api/v1/bookings` | C | My upcoming + past. Never the address |
-| `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}`; 409 `day_taken` on the unique index |
-| `PATCH /api/v1/bookings/[id]` | C | Change day/time/service |
-| `DELETE /api/v1/bookings/[id]` | C | Cancel |
+| `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). Never the address |
+| `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
+| `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
+| `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages` / `POST` | C | My thread with Yoyo |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
 
@@ -473,6 +473,10 @@ The invariants that matter:
 - **Per-client rules** (max upcoming, paused, window) are checked in an
   interactive transaction that first takes `SELECT ... FOR UPDATE` on the
   client's `User` row, so a double-tap cannot create two upcoming bookings.
+  This lives in `src/lib/bookingService.ts`; texts and pushes go out only
+  after the commit. Upcoming means `BOOKED` from today on. Each client change
+  bumps `Booking.changeCount`, which names its notices
+  (`booking-change:<id>:<n>`, [ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)).
 - **The service must end by `dayEndMinute`:** `startMinute + durationMinutes ≤
   dayEndMinute`, `startMinute ≥ dayStartMinute`,
   `(startMinute − dayStartMinute) % slotStepMinutes == 0`. Pure function,
@@ -1166,6 +1170,11 @@ a seed from last month is not stale. It creates:
   `src/lib/blocklist.ts`), and an apple `Account` row linking that sub to her.
 - The App Review account (`persona_demo`) is depth 2 (`joinedVia REQUEST`), so it
   can never invite and text a number a reviewer types.
+- A fake device for Yoyo (`DeviceToken` `dev-owner-device`, `sandbox`), so
+  owner pushes reach `/dev/outbox`.
+- It deletes the `Notice` rows whose keys name a seeded booking id, because
+  those ids are reused on every seed; otherwise a re-seeded booking's change or
+  cancel text would be skipped as a duplicate.
 
 Every `dayHold` comes from `booking.dayHoldFor`. `prisma db seed` runs the same
 script (`migrations.seed` in `prisma.config.ts`).
@@ -1266,7 +1275,7 @@ second run reports everything `skipped` (the `Notice` keys exist).
 | Target | Runs | Needs backend |
 |---|---|---|
 | `NailSpaTests` (XCTest) | Pure logic, `APIClient` against a stub `URLProtocol`, `Router` parsing | No — runs in CI |
-| `NailSpaUITests` (XCUITest) | One smoke test per flow (below), launched with `-UITestPersona <id> -APIBaseURL http://localhost:3000`; signs in through the dev route, no UI taps on Apple/Google | Yes — local stack, run by `scripts/ios-test.sh` |
+| `NailSpaUITests` (XCUITest) | One smoke test per flow (below), launched with `-UITestPersona <id> -APIBaseURL <the harness's server>`; signs in through the dev route, no UI taps on Apple/Google | Yes — local stack, run by `scripts/ios-test.sh` |
 
 Smoke flows: newcomer onboarding (phone `000000` → terms → redeem invite →
 client home); client books, reschedules and cancels; level-1 creates an invite;
@@ -1275,15 +1284,20 @@ marks completed/paid/no-show; client ↔ owner message; removed user sees the
 neutral screen; tapping a push routes to the right screen (the test sends the
 push with `simctl` from the script before launching).
 
-`scripts/ios-test.sh [unit|ui|all]`:
+`scripts/ios-test.sh [unit|ui [--reset]]`:
 
 1. Unit only: `xcodegen generate`, resolve the first available iPhone
    simulator by UDID (Roughly's method), `xcodebuild test -only-testing:NailSpaTests`.
-2. UI/all: also ensures Docker Postgres is up, runs `pnpm db:reset` (localhost
-   guard), starts `pnpm dev` with `DEV_AUTH=1` and fakes in the background,
-   waits for `GET /api/health`, runs `xcodebuild test -only-testing:NailSpaUITests`,
-   then stops the server — the seed is reset first so each run starts from the
-   same data.
+2. UI ([ADR 0076](adrs/0076-ui-tests-seed-without-reset.md)): starts Docker
+   Postgres only if nothing listens on `:5433`; runs `pnpm db:push && pnpm
+   db:seed` against `DATABASE_URL` (localhost guard; the idempotent seed puts
+   every persona back, so each run starts from the same data), or `pnpm
+   db:reset` with `--reset`, which Prisma lets only a person run; starts
+   `next dev` with `DEV_AUTH=1` and fakes on `NAILSPA_UI_PORT` (default 3000),
+   refusing up front if that port is taken; waits for
+   `GET /api/health`; runs `xcodebuild test -only-testing:NailSpaUITests` with
+   that URL (the tests pass it as `-APIBaseURL`); then stops the server it
+   started, and only that.
 
 CI (`ios.yml`) runs `unit` only: GitHub's macOS runners have no Docker for the
 local Postgres. The UI smoke run is part of the Definition of Done for any

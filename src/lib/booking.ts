@@ -113,6 +113,19 @@ export function dayHoldFor(status: BookingStatus, date: string, opts: { demo: bo
   return status === 'BOOKED' || status === 'COMPLETED' ? date : null
 }
 
+/**
+ * What a booking write sets for its status: the status and its dayHold, always together.
+ * bookingService spreads this into every create and update, so no write can set one
+ * without the other (ADR 0045).
+ */
+export function holdState<S extends BookingStatus>(
+  status: S,
+  date: string,
+  opts: { demo: boolean },
+): { status: S; dayHold: string | null } {
+  return { status, dayHold: dayHoldFor(status, date, opts) }
+}
+
 export function applyNoShow(
   client: { noShowCount: number; bookingPaused: boolean },
   limit: number,

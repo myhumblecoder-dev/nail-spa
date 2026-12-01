@@ -55,4 +55,15 @@ final class StageDecodingTests: XCTestCase {
         XCTAssertNil(me.phoneMasked)
         XCTAssertEqual(me.stage, .needsPhone)
     }
+
+    /// `meDto` always sends `termsVersionRequired` (src/lib/dto.ts), so the
+    /// model does not make every reader handle a nil that never comes.
+    func testTermsVersionRequiredIsAlwaysANumber() throws {
+        let me = try decode(Me.self, """
+        {"id":"u_new","name":null,"role":"CLIENT","stage":"needs_terms","canInvite":false,
+         "termsVersionRequired":3,"phoneMasked":"•••• 0104","isDemo":false}
+        """)
+        let version: Int = me.termsVersionRequired
+        XCTAssertEqual(version, 3)
+    }
 }

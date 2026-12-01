@@ -89,9 +89,9 @@ The sign-in screen shows Apple and Google as usual and, in Debug only, a
 | Yoyo (owner) | Owner mode: Today, Calendar, People (Clients \| Requests), Messages, Settings |
 | Kara (level 1) | Client mode (Visit, Messages, Invite, Account); one upcoming visit tomorrow, one past visit, and a vouch question |
 | Mia (level 2) | Client mode (Visit, Messages, Account; no Invite tab); two no-shows (booking paused) |
-| Priya (requester) | "Your request is with Yoyo" |
-| Nina (newcomer) | Phone step — the start of onboarding |
-| Rae (removed) | The neutral "can't join" screen |
+| Priya (requester) | "Thanks, Priya." — the request-sent screen |
+| Nina (newcomer) | Verify your phone — the start of onboarding |
+| Rae (removed) | The neutral screen: "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." |
 | Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (it could otherwise text a number a reviewer types) |
 
 Rae is blocked by phone (`+15555550105`), email (`rae@example.com`) and Apple
@@ -126,7 +126,7 @@ shares `signin:ip:unknown`); the 31st is `429 {"error":"too_many_attempts"}`.
 Clear it with `DELETE FROM "RateLimit"` in your database, or move the dev clock
 an hour on.
 
-Switch persona from Account → Developer → Sign out and choose again. The website
+Switch persona from Account → Developer → Sign out (owner: Settings → Developer) and choose again. The website
 has the same list at `http://localhost:3000/dev`.
 
 ## 3. Exercise each flow
@@ -223,6 +223,12 @@ Every fake text, push and code lands in the **outbox**:
 - `http://localhost:3000/dev/outbox` — a live table.
 - `curl -s 'localhost:3000/api/dev/outbox?to=%2B15555550101' | jq` — JSON.
 
+The seed gives Yoyo a fake device (`dev-owner-device`, sandbox), so owner
+pushes ("New booking", "Booking moved", "Cancelled") show up in the outbox. The
+seed also deletes Notice rows that name seeded bookings (`bk_kara_tomorrow`
+and the rest), so after a re-seed changing or cancelling Kara's visit texts
+again instead of being skipped as a duplicate.
+
 To make the **server** send something, through the real `notify()` (Notice
 ledger, copy, channels), post to the dev-only notify route. A `pnpm tsx` script
 calling `notify()` records in its own process's outbox, not the dev server's,
@@ -257,13 +263,28 @@ check Roughly never had.
 ```bash
 pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run   # server
 scripts/ios-test.sh unit     # XCTest, no server needed (what CI runs)
-scripts/ios-test.sh ui       # resets + seeds the DB, starts pnpm dev with fakes,
+scripts/ios-test.sh ui       # db:push + db:seed, starts next dev with fakes,
                              # runs the XCUITest smoke flows, stops the server
+scripts/ios-test.sh ui --reset   # the same with pnpm db:reset (a person only)
 ```
 
 Both iOS modes use the first available iPhone simulator, so they work on any
 runtime. UI tests sign in through the dev route with
 `-UITestPersona <id>`, never through Apple or Google.
+
+`ui` seeds whatever `DATABASE_URL` points at (environment, then `.env.local`).
+When several people or agents test at once, give each checkout its own
+database on the shared Postgres:
+`docker exec nail-spa-db-1 createdb -U postgres nail_spa_<you>` and point
+`.env.local`'s `DATABASE_URL` at it. It starts its own `next dev` on
+`NAILSPA_UI_PORT` (default 3000) and passes that URL to the app as
+`-APIBaseURL`. If the port is taken (your own `pnpm dev`, or another
+checkout's) it stops before seeding; run
+`NAILSPA_UI_PORT=3100 scripts/ios-test.sh ui`. It stops only the server it started
+([ADR 0076](adrs/0076-ui-tests-seed-without-reset.md)).
+
+You can launch the app as a persona by hand too: add
+`-UITestPersona persona_l1` to the scheme's launch arguments (Debug only).
 
 ## 7. Real providers, one at a time
 

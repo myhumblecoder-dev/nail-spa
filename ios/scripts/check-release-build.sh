@@ -3,7 +3,8 @@
 # (architecture §14.2, ADR 0058):
 #   - NSAppTransportSecurity (the localhost exception) in Info.plist;
 #   - the `nailspa` URL scheme in Info.plist;
-#   - the string "/api/dev/" anywhere in the bundle (dev sign-in, dev clock…).
+#   - the string "/api/dev/" anywhere in the bundle (dev sign-in, dev clock…);
+#   - the persona picker's "Developer: sign in as" heading (epics S4.2).
 #
 #   ios/scripts/check-release-build.sh path/to/NailSpa.app
 #
@@ -41,5 +42,13 @@ if grep -rla -- "/api/dev/" "$APP" >/dev/null; then
   failed=1
 fi
 
+# The Release scenario of S4.2: the sign-in screen has no persona picker.
+# PersonaPickerView lives in NailSpa/Dev/, so its heading must be absent.
+if grep -rla -- "Developer: sign in as" "$APP" >/dev/null; then
+  echo "FAIL: the bundle contains the persona picker (\"Developer: sign in as\"):" >&2
+  grep -rla -- "Developer: sign in as" "$APP" >&2
+  failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then exit 1; fi
-echo "OK: $APP carries no Debug-only keys, scheme or /api/dev/ strings."
+echo "OK: $APP carries no Debug-only keys, scheme, /api/dev/ strings or persona picker."

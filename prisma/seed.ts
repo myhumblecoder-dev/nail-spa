@@ -178,6 +178,16 @@ async function main() {
           await tx.user.upsert({ where: { id: u.id }, create: data, update: data })
         }
 
+        // A fake phone for Yoyo, so owner pushes (new booking, moved, cancelled)
+        // land in /dev/outbox instead of being skipped for want of a device. The
+        // fake push provider never contacts APNs.
+        const ownerDevice = { userId: P.owner, platform: 'ios', apnsEnv: 'sandbox' }
+        await tx.deviceToken.upsert({
+          where: { token: 'dev-owner-device' },
+          create: { token: 'dev-owner-device', ...ownerDevice },
+          update: ownerDevice,
+        })
+
         // ---- Bookings: dayHold only ever from booking.dayHoldFor ----
         const service = (id: string) => SERVICES.find((s) => s.id === id)!
         const isDemo = (id: string) => users.some((u) => u.id === id && 'isDemo' in u && u.isDemo)
@@ -203,6 +213,16 @@ async function main() {
           const list = clash.map((c) => `booking ${c.id} (client ${c.clientId}) holds ${c.dayHold}`).join('; ')
           throw new Error(`db:seed: ${list}, a day the seed needs. Cancel or delete it, then seed again. Nothing was changed.`)
         }
+        // Seeded bookings keep their ids across seeds, but the Notice ledger
+        // outlives them: without this, a re-seeded bk_kara_tomorrow's change or
+        // cancel text would be skipped as a duplicate of last session's. Keys
+        // put the booking id between colons (`booking-change:<id>:<n>`,
+        // `reminder:<id>:<date>`) or at the end (`booking-cancel:<id>`).
+        await tx.notice.deleteMany({
+          where: {
+            OR: bookings.flatMap((b) => [{ key: { endsWith: `:${b.id}` } }, { key: { contains: `:${b.id}:` } }]),
+          },
+        })
         for (const b of bookings) {
           const s = service(b.svc)
           await tx.booking.create({
