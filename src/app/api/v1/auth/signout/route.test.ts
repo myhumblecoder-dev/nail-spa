@@ -3,7 +3,9 @@ import { POST } from './route'
 import { authenticate, revokeSession, clearSessionCookie } from '@/lib/apiAuth'
 
 vi.mock('@/lib/db', () => ({ prisma: { settings: { upsert: vi.fn() } } }))
-vi.mock('@/lib/apiAuth', () => ({
+// hasSessionCookie stays real: whether a cookie was sent is the point here.
+vi.mock('@/lib/apiAuth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/apiAuth')>()),
   authenticate: vi.fn(),
   revokeSession: vi.fn(),
   clearSessionCookie: vi.fn(),
@@ -62,6 +64,59 @@ describe('POST /api/v1/auth/signout', () => {
 
     const res = await post({})
     expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
     expect(mockRevoke).not.toHaveBeenCalled()
+  })
+
+  it('clears a dead cookie (unknown or expired) on the 401 from our own site, so the browser stops sending it', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+
+    const res = await post({ cookie: 'ns_session=expired', origin: APP_URL })
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBe('ns_session=; Max-Age=0')
+  })
+
+  // A cross-site Lax form POST arrives without the cookie, gets 401, and the
+  // browser would apply a clearing Set-Cookie to the visitor's live session.
+  it('sends no Set-Cookie on a 401 that carried no session cookie', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+
+    const res = await post({ origin: APP_URL })
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+
+  it.each([
+    ['a foreign Origin', { origin: 'https://evil.example' }],
+    ['no Origin', {}],
+  ])('sends no Set-Cookie for a dead cookie with %s', async (_label, headers) => {
+    mockAuthenticate.mockResolvedValue(null)
+
+    const res = await post({ cookie: 'ns_session=expired', ...headers })
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('sends no Set-Cookie for a bearer-only 401', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+
+    const res = await post({ authorization: 'Bearer dead', origin: APP_URL })
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('lets a removed member sign out', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_removed', status: 'REMOVED' }, via: 'bearer' } as never)
+
+    expect((await post({ authorization: 'Bearer t' })).status).toBe(200)
+    expect(mockRevoke).toHaveBeenCalled()
+  })
+
+  it('does not clear the cookie on a cross-site attempt', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_l1' }, via: 'cookie' } as never)
+
+    const res = await post({ cookie: 'ns_session=c', origin: 'https://evil.example' })
+    expect(res.status).toBe(403)
+    expect(res.headers.get('set-cookie')).toBeNull()
   })
 })

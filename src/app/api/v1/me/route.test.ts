@@ -74,6 +74,21 @@ describe('GET /api/v1/me', () => {
     expect((await get()).headers.get('cache-control')).toBe('private, no-store')
   })
 
+  it('answers a removed member with stage removed, not 403: the app needs it to show the neutral screen', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_removed', status: 'REMOVED' }, via: 'bearer' } as never)
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...priyaRow,
+      id: 'persona_removed',
+      status: 'REMOVED',
+      depth: 2,
+      joinRequest: null,
+    } as never)
+
+    const res = await get()
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ id: 'persona_removed', stage: 'removed' })
+  })
+
   it('is 401 if the user row vanished between the session read and this one', async () => {
     mockAuthenticate.mockResolvedValue({ user: { id: 'gone' }, via: 'bearer' } as never)
     mockPrisma.user.findUnique.mockResolvedValue(null)
