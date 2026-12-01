@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { now, setNow, resetNow } from './clock'
+import { now, setNow, resetNow, parseInstant } from './clock'
 
 const DEV_INSTANT = '2026-12-01T22:05:00.000Z'
 
@@ -48,6 +48,18 @@ describe('DEV_NOW', () => {
     expect(now().toISOString()).toBe('2030-01-01T00:00:00.000Z')
   })
 
+  it('fails loudly on an instant without a zone, which would depend on the host zone', () => {
+    devTools(true)
+    vi.stubEnv('DEV_NOW', '2026-12-01T17:05:00')
+    expect(() => now()).toThrow(/DEV_NOW is not a valid instant/)
+  })
+
+  it('accepts Z as the zone', () => {
+    devTools(true)
+    vi.stubEnv('DEV_NOW', '2026-12-01T22:05:00Z')
+    expect(now().toISOString()).toBe(DEV_INSTANT)
+  })
+
   it('fails loudly when unparseable, rather than silently using the real time', () => {
     devTools(true)
     vi.stubEnv('DEV_NOW', 'tomorrow')
@@ -88,4 +100,21 @@ describe('runtime override', () => {
     devTools(true)
     expect(() => setNow(new Date('nope'))).toThrow()
   })
+})
+
+describe('parseInstant', () => {
+  it.each([
+    ['2026-12-01T17:05:00-05:00', '2026-12-01T22:05:00.000Z'],
+    ['2026-12-01T22:05Z', '2026-12-01T22:05:00.000Z'],
+    ['2026-12-01T22:05:00.250+00:00', '2026-12-01T22:05:00.250Z'],
+  ])('parses %s', (input, iso) => {
+    expect(parseInstant(input)?.toISOString()).toBe(iso)
+  })
+
+  it.each(['2026-12-01T17:05:00', '2026-12-01', 'tomorrow', '2026-13-45T99:99Z', ''])(
+    'rejects %j',
+    (input) => {
+      expect(parseInstant(input)).toBeNull()
+    }
+  )
 })

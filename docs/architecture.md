@@ -1054,9 +1054,10 @@ expiry signs it out ([ADR 0044](adrs/0044-clock-is-only-source-of-now.md)).
 Precedence: the runtime override (`POST /api/dev/clock`, kept on `globalThis`
 so hot reload keeps it), then `DEV_NOW`, then the real time; outside
 `devToolsEnabled()` both overrides are ignored. An unparseable `DEV_NOW` throws
-rather than silently falling back to the real time. `POST /api/dev/clock`
-requires an explicit offset or `Z` (`"2026-12-01T17:05:00-05:00"`): a bare local
-time would be read in the dev machine's zone. It answers `200 {now}`,
+rather than silently falling back to the real time. Both `DEV_NOW` and
+`POST /api/dev/clock` require an explicit offset or `Z`
+(`"2026-12-01T17:05:00-05:00"`; one parser, `clock.parseInstant`): a bare local
+time would be read in the dev machine's zone. The route answers `200 {now}`,
 `400 {error: "invalid_now"}`, or `404` outside local dev.
 
 **Dev outbox:** an in-memory ring buffer (last 500 entries, on `globalThis` so
