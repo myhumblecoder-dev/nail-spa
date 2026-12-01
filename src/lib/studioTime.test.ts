@@ -1,0 +1,116 @@
+import { describe, it, expect } from 'vitest'
+import * as booking from './booking'
+import {
+  todayInStudio,
+  studioInstant,
+  studioDateAndMinute,
+  formatStudioDate,
+  addDays,
+  formatTime,
+} from './studioTime'
+
+const NY = 'America/New_York'
+
+describe('studioInstant', () => {
+  it('keeps 10:00 at 10:00 across the March 2026 spring-forward', () => {
+    // Clocks jump 02:00 → 03:00 on 8 Mar 2026; 10:00 that day is EDT (-04:00).
+    expect(studioInstant('2026-03-07', 600, NY).toISOString()).toBe('2026-03-07T15:00:00.000Z')
+    expect(studioInstant('2026-03-08', 600, NY).toISOString()).toBe('2026-03-08T14:00:00.000Z')
+  })
+
+  it('keeps 10:00 at 10:00 across the November 2026 fall-back', () => {
+    // Clocks fall 02:00 → 01:00 on 1 Nov 2026; 10:00 that day is EST (-05:00).
+    expect(studioInstant('2026-10-31', 600, NY).toISOString()).toBe('2026-10-31T14:00:00.000Z')
+    expect(studioInstant('2026-11-01', 600, NY).toISOString()).toBe('2026-11-01T15:00:00.000Z')
+  })
+
+  it('handles midnight and the last minute of the day', () => {
+    expect(studioInstant('2026-12-01', 0, NY).toISOString()).toBe('2026-12-01T05:00:00.000Z')
+    expect(studioInstant('2026-12-01', 1439, NY).toISOString()).toBe('2026-12-02T04:59:00.000Z')
+  })
+
+  it('uses the zone it is given', () => {
+    expect(studioInstant('2026-07-01', 540, 'Europe/London').toISOString()).toBe(
+      '2026-07-01T08:00:00.000Z'
+    )
+  })
+
+  it('rejects a malformed date or an out-of-range minute', () => {
+    expect(() => studioInstant('2026-3-8', 600, NY)).toThrow()
+    expect(() => studioInstant('2026-03-08', 1440, NY)).toThrow()
+    expect(() => studioInstant('2026-03-08', -1, NY)).toThrow()
+    expect(() => studioInstant('2026-03-08', 1.5, NY)).toThrow()
+  })
+})
+
+describe('studioDateAndMinute', () => {
+  it('is the inverse of studioInstant on both DST days', () => {
+    for (const date of ['2026-03-08', '2026-11-01']) {
+      expect(studioDateAndMinute(studioInstant(date, 600, NY), NY)).toEqual({ date, minute: 600 })
+    }
+  })
+
+  it('maps the instants either side of studio midnight to different days', () => {
+    expect(studioDateAndMinute(new Date('2026-12-02T04:59:59Z'), NY)).toEqual({
+      date: '2026-12-01',
+      minute: 1439,
+    })
+    expect(studioDateAndMinute(new Date('2026-12-02T05:00:00Z'), NY)).toEqual({
+      date: '2026-12-02',
+      minute: 0,
+    })
+  })
+
+  it('reads the wall clock straight through the DST jumps', () => {
+    // 06:59Z on 8 Mar is 01:59 EST; one minute later is 03:00 EDT.
+    expect(studioDateAndMinute(new Date('2026-03-08T06:59:00Z'), NY)).toEqual({
+      date: '2026-03-08',
+      minute: 119,
+    })
+    expect(studioDateAndMinute(new Date('2026-03-08T07:00:00Z'), NY)).toEqual({
+      date: '2026-03-08',
+      minute: 180,
+    })
+  })
+})
+
+describe('todayInStudio', () => {
+  it('is still yesterday in the studio just after midnight UTC', () => {
+    expect(todayInStudio(new Date('2026-12-02T03:30:00Z'), NY)).toBe('2026-12-01')
+  })
+
+  it('turns over at studio midnight, not UTC midnight', () => {
+    expect(todayInStudio(new Date('2026-12-02T04:59:59Z'), NY)).toBe('2026-12-01')
+    expect(todayInStudio(new Date('2026-12-02T05:00:00Z'), NY)).toBe('2026-12-02')
+  })
+
+  it('turns over at studio midnight in summer time too', () => {
+    expect(todayInStudio(new Date('2026-07-02T03:59:59Z'), NY)).toBe('2026-07-01')
+    expect(todayInStudio(new Date('2026-07-02T04:00:00Z'), NY)).toBe('2026-07-02')
+  })
+})
+
+describe('formatStudioDate', () => {
+  it('reads as weekday, day, month', () => {
+    expect(formatStudioDate('2025-12-04')).toBe('Thu 4 Dec')
+    expect(formatStudioDate('2026-12-04')).toBe('Fri 4 Dec')
+    expect(formatStudioDate('2026-03-08')).toBe('Sun 8 Mar')
+  })
+
+  it('does not depend on the host zone (the date is already studio-local)', () => {
+    // A date string has no instant; formatting it must never shift it a day.
+    expect(formatStudioDate('2026-01-01')).toBe('Thu 1 Jan')
+    expect(formatStudioDate('2026-12-31')).toBe('Thu 31 Dec')
+  })
+
+  it('rejects a malformed date', () => {
+    expect(() => formatStudioDate('Dec 4')).toThrow()
+  })
+})
+
+describe('re-exports', () => {
+  it('shares addDays and formatTime with booking.ts rather than duplicating them', () => {
+    expect(addDays).toBe(booking.addDays)
+    expect(formatTime).toBe(booking.formatTime)
+  })
+})

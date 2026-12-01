@@ -496,8 +496,11 @@ the seed/first read.
   their own" bugs) inverted: here there is exactly one day, the studio's.
 - `src/lib/studioTime.ts` is the only place that converts between instants and
   studio dates/minutes (`Intl.DateTimeFormat` with `timeZone`; no date
-  library). `todayInStudio(now)`, `studioInstant(date, minute)`,
-  `addDays(date, n)`. Tested across both DST transitions.
+  library). `todayInStudio(now, tz)`, `studioInstant(date, minute, tz)`,
+  `studioDateAndMinute(instant, tz)`, `formatStudioDate(date)` (`"Thu 4 Dec"`),
+  and `addDays(date, n)` / `formatTime(minute)` re-exported from `booking.ts`.
+  The zone is an argument (callers pass `getSettings().timezone`), so the rules
+  stay pure. Tested across both DST transitions and under several host zones.
 - Clients display what the server sends (`date`, `startMinute`) and do no zone
   math. The iOS app formats a studio date with a `Calendar` pinned to the
   studio zone from `/studio`, never `.current`.
@@ -1044,11 +1047,17 @@ sees the reminder — without waiting a day. The dev clock override is guarded
 exactly like dev sign-in, and the override is per process (restart
 resets it).
 
-**Known follow-up (M1 clock story):** `src/lib/apiAuth.ts`, copied from
-Roughly, checks session expiry with `new Date()`/`Date.now()`. When
-`src/lib/clock.ts` lands, the same story must switch `apiAuth.ts` to take "now"
-from it ([ADR 0044](adrs/0044-clock-is-only-source-of-now.md)), or sessions
-ignore the dev clock.
+Session expiry in `src/lib/apiAuth.ts` (copied from Roughly) also reads
+`clock.now()`, on create and on read, so moving the dev clock past a session's
+expiry signs it out ([ADR 0044](adrs/0044-clock-is-only-source-of-now.md)).
+
+Precedence: the runtime override (`POST /api/dev/clock`, kept on `globalThis`
+so hot reload keeps it), then `DEV_NOW`, then the real time; outside
+`devToolsEnabled()` both overrides are ignored. An unparseable `DEV_NOW` throws
+rather than silently falling back to the real time. `POST /api/dev/clock`
+requires an explicit offset or `Z` (`"2026-12-01T17:05:00-05:00"`): a bare local
+time would be read in the dev machine's zone. It answers `200 {now}`,
+`400 {error: "invalid_now"}`, or `404` outside local dev.
 
 **Dev outbox:** an in-memory ring buffer (last 500 entries, on `globalThis` so
 it survives hot reload) of every fake text, push and verification. Read it at
