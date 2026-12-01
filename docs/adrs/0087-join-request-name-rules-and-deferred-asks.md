@@ -1,4 +1,4 @@
-# 0087. Join requests: initial, nickname and first-name rules; filtered rows attach no member; member asks go out after the response
+# 0087. Join requests: initial, nickname and first-name rules; a 20-a-day IP limit; filtered rows attach no member; member asks go out after the response
 
 - Status: Accepted
 - Date: 2026-12-01
@@ -38,8 +38,15 @@ over a first-name hit on someone else, and two members fitting one rule tie.
 Only `ACTIVE` clients are candidates; never the owner or the App Review
 account. A tie is stored exactly like no candidate (`memberId = null`).
 
+**The IP limit is `join-request:ip:<ip>` 20 a day** (owner ruling on PR
+#100), not the 5 architecture §8.1 first proposed. With one request per
+account, an attempt over the limit burns that account for good, and a shared
+home or office IP reaches five honest requests far more easily than twenty.
+Guessing the phrase still costs a verified phone number per attempt; the IP
+limit only slows someone who holds many numbers.
+
 **Filtered requests** (wrong phrase, blocked identity, over
-`join-request:ip` 5/day) are stored `FILTERED` with **every** confirmation's
+`join-request:ip` 20/day) are stored `FILTERED` with **every** confirmation's
 `memberId = null`, so no member-scoped query can ever surface them. Every
 needs_door submission makes the same queries in the same order (settings,
 existing request, rate-limit hit, members, accounts, block list, one nested
@@ -65,9 +72,19 @@ unmatched). Each ask is `notify(member, 'member_confirmation_ask', {key:
   runs in the same function invocation, so a platform that held the response
   until it finished would undo the deferral; Vercel and `next start` flush
   first.
-- Negative: an honest requester behind an IP that already sent five requests
-  today is filtered for good (one request per account). Accepted per ADR 0037.
-- Follow-ups: grow `nicknames.ts` only from real misses Yoyo reports.
+- Negative (residual risk, accepted by the owner): an honest requester behind
+  an IP that already sent twenty requests today is still filtered for good,
+  since an account gets one request ever and nothing tells them (ADR 0037).
+  Twenty a day makes that rare for a home or office; it is not impossible
+  (carrier-grade NAT, a busy venue's Wi-Fi). The higher limit also lets
+  someone holding many verified numbers make 20 phrase guesses a day per IP
+  instead of 5; each still costs a phone number and never reaches a member.
+- Follow-ups: grow `nicknames.ts` only from real misses Yoyo reports. A future
+  owner action, **"allow to request again"**, would let Yoyo clear a
+  requester's FILTERED or DECLINED request (e.g. after they tell her in person
+  they got no reply) so they can submit once more; it needs its own story, an
+  owner-only route and a decision on whether it also resets `phraseOk` history.
+  Revisit the limit if Yoyo sees filtered requests she wanted.
 
 ## Alternatives considered
 

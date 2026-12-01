@@ -120,7 +120,7 @@ describe('POST /api/v1/join-request', () => {
         return post(RIGHT)
       },
       'rate limited': () => {
-        rateCount = 6
+        rateCount = 21
         return post(RIGHT)
       },
       'unmatched names': () => post({ ...RIGHT, knownMembers: ['Sar Smith', 'Jen S.'] }),

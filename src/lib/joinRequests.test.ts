@@ -227,9 +227,11 @@ describe('submitJoinRequest: filtered outcomes', () => {
     expect(data.phraseOk).toBe(true)
   })
 
-  it('counts every attempt on join-request:ip:<ip>, 5 a day', async () => {
+  it('counts every attempt on join-request:ip:<ip>, 20 a day (owner ruling on #100)', async () => {
     await submitJoinRequest(nina, body(), NOW, IP)
-    expect(JOIN_REQUEST_LIMIT.limit).toBe(5)
+    // High enough that a shared home or office IP does not lock out honest
+    // requesters for good (ADR 0087); one request per account still caps guessing.
+    expect(JOIN_REQUEST_LIMIT.limit).toBe(20)
     expect(JOIN_REQUEST_LIMIT.windowMs).toBe(24 * HOUR)
     expect(mockPrisma.rateLimit.upsert).toHaveBeenCalledWith(
       expect.objectContaining({

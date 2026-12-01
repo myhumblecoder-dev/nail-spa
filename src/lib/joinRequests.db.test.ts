@@ -110,14 +110,14 @@ describe('submitJoinRequest (Postgres)', () => {
     expect(result).toEqual({ stage: 'request_pending', asks: [] })
   })
 
-  it('the sixth attempt from one IP in a day is FILTERED, right phrase or not', async () => {
+  it('the 21st attempt from one IP in a day is FILTERED, right phrase or not', async () => {
     const statuses: string[] = []
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 21; i++) {
       const u = await requester()
       await submitJoinRequest(u, body(), NOW, ip(4))
       statuses.push((await prisma.joinRequest.findUniqueOrThrow({ where: { requesterId: u.id } })).status)
     }
-    expect(statuses).toEqual(['CONFIRMING', 'CONFIRMING', 'CONFIRMING', 'CONFIRMING', 'CONFIRMING', 'FILTERED'])
+    expect(statuses).toEqual([...Array(20).fill('CONFIRMING'), 'FILTERED'])
   })
 
   it('one request per account, ever: a later submission changes nothing', async () => {

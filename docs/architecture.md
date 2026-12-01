@@ -749,7 +749,7 @@ future, only later.
 | `phone-start:user:<id>` | 5 / hour, 10 / day | 429 `too_many_codes` |
 | `phone-start:phone:<hmac>` | 5 / day | same 429 (does not reveal whose number) |
 | `phone-start:ip:<ip>` | 20 / day | same |
-| `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
+| `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour | 429 |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
