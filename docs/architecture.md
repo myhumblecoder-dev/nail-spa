@@ -373,10 +373,10 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 
 | Method & path | Caller | Purpose |
 |---|---|---|
-| `GET /api/v1/studio` | C | Public studio facts: name, owner name, timezone, window, step, Venmo handle. No address, no phrase |
-| `GET /api/v1/services` | C | Active menu |
-| `GET /api/v1/availability?from&to` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` clamped to that range). Never who holds a day |
-| `GET /api/v1/availability/[date]` | C | Start times for that date, each listing the active `serviceIds` that fit (end by close). Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, today, outside the window) → `404 {error: "not_bookable"}` |
+| `GET /api/v1/studio` | C | `{studioName, ownerName, timezone, dayStartMinute, dayEndMinute, slotStepMinutes, bookingWindowDays, venmoHandle}` (`studioDto`). No address, no phrase |
+| `GET /api/v1/services` | C | Active menu in `sortOrder`: `{services: [{id, name, priceCents, durationMinutes}]}` (`serviceDto`) |
+| `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. A day where no active service fits at any start (empty menu, or every service longer than the day) is `closed` too: no dead-end days. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
+| `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, nothing on the menu fits, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}`. Error responses are `private, no-store` like the successes |
 | `GET /api/v1/bookings` | C | My upcoming + past. Never the address |
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}`; 409 `day_taken` on the unique index |
 | `PATCH /api/v1/bookings/[id]` | C | Change day/time/service |
@@ -602,7 +602,13 @@ after the confirmation (or on the next tick at the latest).
 
 **Idempotency:** a send first inserts `Notice{key, status: "claimed"}`. A unique
 violation means another run owns it: skip. After sending: `sent`, or `failed`
-with `lastError`; the tick retries `failed` rows up to 3 attempts. Two
+with `lastError`. Scheduled jobs retry a `failed` notice (up to 3 attempts) by
+re-running their due job, which calls `notify` again with the same key; that
+takes back only a `failed` row with attempts left. After a partial delivery
+the row's `channel` is narrowed to what did not get through, so a retry sends
+only that ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
+Inline sends are attempted once; a failure stays visible in the ledger, and
+`retryable()` lists failed rows for the health check. Two
 overlapping ticks therefore cannot double-text anyone, and a crashed tick leaves
 evidence instead of silence. Immediate sends (booking confirmation, invite text,
 "X says she knows you") go out inline in the request with a key too.
@@ -736,9 +742,13 @@ or rename needs a written plan and the owner's OK.
 ## 9. Notifications
 
 - `src/lib/notify.ts` is the one place that decides channels per event:
-  `notify(user, event)` → push to each device token (APNs env per token), text if
-  the event is text-worthy and `smsOptedOutAt` is null. Owner alerts are push
-  (and text only for the request card and the briefing if she has no device).
+  `notify(userId | {phone}, event, {key, data})` → push to each device token
+  (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
+  null. Owner alerts are push (and text only for the request card and the
+  briefing if she has no device), and none is sent about the demo account; the
+  demo account itself is never texted. The
+  channel table is in the file's header; the words are in `src/lib/copy.ts`,
+  routes and links in `src/lib/links.ts` ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
 - **Every push carries a route**, so a tap opens the right screen:
 
   ```json
@@ -755,8 +765,8 @@ or rename needs a written plan and the owner's OK.
   handles universal links (§10.4). Routes are app paths, not URLs, and unknown
   routes open the landing tab (owner: Today; client: Visit).
 - Route table: `/owner/requests/<id>`, `/owner/calendar/<date>`,
-  `/owner/threads/<clientId>`, `/owner/briefing/<date>`, `/bookings/<id>`,
-  `/messages`, `/confirmations/<id>`.
+  `/owner/threads/<clientId>`, `/owner/briefing/<date>`, `/owner/today`,
+  `/bookings/<id>`, `/messages`, `/confirmations/<id>`.
 - Texts that need a tap link to the website path with the same shape
   (`https://<domain>/m/<confirmationId>`; the id is not a credential — answering requires being signed in as the matched member), which is a universal link on iPhone.
 - Messages: the web polls the open thread every 15 s; iOS refreshes on open and
@@ -960,14 +970,14 @@ nail-spa/
 │   │   └── api/
 │   │       ├── auth/{apple,google}/{start,callback}/route.ts   web sign-in
 │   │       ├── cron/tick/route.ts
-│   │       ├── dev/                signin, personas, outbox, clock (404 in prod)
+│   │       ├── dev/                signin, personas, outbox, clock, notify (404 in prod)
 │   │       └── v1/                 the JSON API (§4); owner/** is owner-only
 │   ├── components/                 our own small UI components (no shadcn)
 │   └── lib/
 │       ├── db.ts  apiAuth.ts  identity.ts  appleToken.ts
 │       ├── membership.ts  invites.ts  joinRequests.ts  nameMatch.ts  blocklist.ts
 │       ├── booking.ts  availability.ts  studioTime.ts  settings.ts
-│       ├── notify.ts  push.ts  sms.ts  devices.ts  notices.ts
+│       ├── notify.ts  notices.ts  copy.ts  links.ts  push.ts  sms.ts  devices.ts
 │       ├── ai.ts  rateLimit.ts  dto.ts  clock.ts  devTools.ts
 │       ├── providers/              sms, verify, push, llm: real + fake (§14.5)
 │       └── *.test.ts               beside the code they test
@@ -1203,7 +1213,9 @@ it survives hot reload) of every fake text, push and verification. Read it at
 `GET /api/dev/outbox?to=+15555550101` (JSON, for scripts and tests);
 `DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`. The
 outbox belongs to the process that sent: a `pnpm tsx` script calling a fake
-records in its own outbox, not the dev server's. An unencoded `+` in `?to=`
+records in its own outbox, not the dev server's; `POST /api/dev/notify
+{to, event, key, data}` runs the real `notify()` inside the dev server, so a
+server send shows on `/dev/outbox`. An unencoded `+` in `?to=`
 (which a query string reads as a space) is read back as `+`.
 
 ### 14.6 Links in the Simulator

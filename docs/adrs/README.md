@@ -68,7 +68,7 @@ link to it.
 | [0052](0052-claude-with-cost-ceiling-and-rates-table.md) | Claude via the SDK, with a monthly cost ceiling and a `RATES` table | Accepted | Integrations |
 | [0053](0053-facts-in-code-model-narrates.md) | Facts are computed in code; the model only narrates them | Accepted | Integrations |
 | [0054](0054-single-hourly-cron-tick.md) | One hourly cron tick runs every job that is due and not yet done | Accepted | Integrations |
-| [0055](0055-idempotent-sends-via-notice.md) | Every send is idempotent through the `Notice` ledger | Accepted; reminder key amended by 0071 | Integrations |
+| [0055](0055-idempotent-sends-via-notice.md) | Every send is idempotent through the `Notice` ledger | Accepted; reminder key amended by 0071; retry scope amended by 0075 | Integrations |
 | [0056](0056-provider-seams-with-fakes.md) | External services only through provider seams with fakes | Accepted | Integrations |
 | [0057](0057-local-first-testing-with-fakes.md) | Local-first testing: every flow runs in the iOS Simulator against a local stack | Accepted | Process |
 | [0058](0058-dev-tools-guarded-dev-only.md) | Dev personas and dev tools exist only in dev builds | Accepted | Process |
@@ -88,3 +88,4 @@ link to it.
 | [0072](0072-web-colours-only-ux-tokens.md) | Website colours come only from the ux tokens; Tailwind's default palette is removed | Accepted | Web UI |
 | [0073](0073-host-prefixed-session-cookie.md) | The web session cookie is `__Host-ns_session` wherever it is Secure | Accepted | Auth & security |
 | [0074](0074-removed-members-refused-by-default.md) | `requireSignedIn` refuses removed members unless a route opts in | Accepted | Auth & security |
+| [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted | Integrations |

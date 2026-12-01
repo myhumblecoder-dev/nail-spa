@@ -1,0 +1,118 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Prisma } from '@prisma/client'
+import { claim, markFailed, markSent, noticeKey, retryable, MAX_ATTEMPTS } from './notices'
+import { prisma } from '@/lib/db'
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    notice: { create: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn() },
+  },
+}))
+
+const db = vi.mocked(prisma, true)
+
+const p2002 = () =>
+  new Prisma.PrismaClientKnownRequestError('Unique constraint failed on the fields: (`key`)', {
+    code: 'P2002',
+    clientVersion: 'test',
+  })
+
+const row = { id: 'n1', key: 'booking-confirm:b1', channel: 'sms', status: 'claimed', attempts: 0 }
+
+beforeEach(() => vi.resetAllMocks())
+
+describe('claim', () => {
+  it('inserts a claimed row and returns it', async () => {
+    db.notice.create.mockResolvedValue(row as never)
+
+    await expect(claim('booking-confirm:b1', 'sms')).resolves.toEqual(row)
+    expect(db.notice.create).toHaveBeenCalledWith({
+      data: { key: 'booking-confirm:b1', channel: 'sms', status: 'claimed' },
+    })
+  })
+
+  it('returns null when another run already owns the key (P2002)', async () => {
+    db.notice.create.mockRejectedValue(p2002())
+    db.notice.updateMany.mockResolvedValue({ count: 0 })
+
+    await expect(claim('booking-confirm:b1', 'sms')).resolves.toBeNull()
+  })
+
+  it('takes back a failed row that still has attempts left, atomically', async () => {
+    db.notice.create.mockRejectedValue(p2002())
+    db.notice.updateMany.mockResolvedValue({ count: 1 })
+    db.notice.findUnique.mockResolvedValue({ ...row, attempts: 1 } as never)
+
+    await expect(claim('booking-confirm:b1', 'sms+push')).resolves.toEqual({ ...row, attempts: 1 })
+    // Conditional on status and attempts in one statement: two retries racing
+    // for the same failed row cannot both win it. The stored channel is kept:
+    // it is what is still owed, and the caller sends only that.
+    expect(db.notice.updateMany).toHaveBeenCalledWith({
+      where: { key: 'booking-confirm:b1', status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
+      data: { status: 'claimed' },
+    })
+  })
+
+  it('rethrows anything that is not a unique violation', async () => {
+    db.notice.create.mockRejectedValue(new Error('connection refused'))
+
+    await expect(claim('k', 'sms')).rejects.toThrow('connection refused')
+  })
+})
+
+describe('markSent / markFailed', () => {
+  it('markSent records the attempt and when it went out', async () => {
+    await markSent('n1')
+
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { status: 'sent', attempts: { increment: 1 }, sentAt: expect.any(Date), lastError: null },
+    })
+  })
+
+  it('markFailed records the attempt and the error, trimmed to fit a log line', async () => {
+    await markFailed('n1', 'x'.repeat(2000))
+
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { status: 'failed', attempts: { increment: 1 }, lastError: 'x'.repeat(500) },
+    })
+  })
+
+  it('markFailed narrows the channel to what is still owed after a partial delivery', async () => {
+    await markFailed('n1', 'sms: boom', 'sms')
+
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { status: 'failed', attempts: { increment: 1 }, lastError: 'sms: boom', channel: 'sms' },
+    })
+  })
+})
+
+describe('retryable', () => {
+  it('lists failed rows with fewer than 3 attempts (for monitoring)', async () => {
+    db.notice.findMany.mockResolvedValue([row] as never)
+
+    await expect(retryable()).resolves.toEqual([row])
+    expect(MAX_ATTEMPTS).toBe(3)
+    expect(db.notice.findMany).toHaveBeenCalledWith({
+      where: { status: 'failed', attempts: { lt: 3 } },
+      orderBy: { createdAt: 'asc' },
+    })
+  })
+})
+
+describe('noticeKey', () => {
+  it('names the event, not the attempt', () => {
+    expect(noticeKey.bookingConfirm('b1')).toBe('booking-confirm:b1')
+    expect(noticeKey.briefing('2026-12-04')).toBe('briefing:2026-12-04')
+    expect(noticeKey.unpaid('2026-12-04')).toBe('unpaid:2026-12-04')
+    expect(noticeKey.requestCard('r1')).toBe('request-card:r1')
+    expect(noticeKey.requestDeclined('r1')).toBe('request-declined:r1')
+  })
+
+  it('the reminder key includes the visit date (ADR 0071)', () => {
+    expect(noticeKey.reminder('b1', '2026-12-04')).toBe('reminder:b1:2026-12-04')
+    expect(noticeKey.reminder('b1', '2026-12-05')).not.toBe(noticeKey.reminder('b1', '2026-12-04'))
+  })
+})

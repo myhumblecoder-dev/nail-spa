@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { meDto, ME_SELECT, type MeUser } from './dto'
+import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT } from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
 const settings = { termsVersion: 1 }
@@ -110,5 +110,58 @@ describe('ME_SELECT', () => {
       expect(keys).not.toContain(key)
     }
     expect(ME_SELECT.joinRequest).toEqual({ select: { status: true } })
+  })
+})
+
+describe('studioDto', () => {
+  const row = {
+    id: 1,
+    studioName: 'Nail Spa',
+    ownerName: 'Yoyo',
+    timezone: 'America/New_York',
+    secretPhrase: 'babycakes',
+    dayStartMinute: 540,
+    dayEndMinute: 840,
+    slotStepMinutes: 30,
+    bookingWindowDays: 28,
+    maxUpcoming: 1,
+    noShowLimit: 2,
+    inviteTtlDays: 7,
+    requestTimeoutHours: 48,
+    termsVersion: 1,
+    studioTerms: 'terms',
+    venmoHandle: 'yoyo-nails',
+    address: '1 Home St',
+    addressNote: 'side door',
+    updatedAt: verified,
+  }
+
+  it('is exactly the public studio facts, from the whole settings row', () => {
+    expect(studioDto(row)).toEqual({
+      studioName: 'Nail Spa',
+      ownerName: 'Yoyo',
+      timezone: 'America/New_York',
+      dayStartMinute: 540,
+      dayEndMinute: 840,
+      slotStepMinutes: 30,
+      bookingWindowDays: 28,
+      venmoHandle: 'yoyo-nails',
+    })
+  })
+
+  it('never carries the address, its note or the phrase (ADR 0068)', () => {
+    const json = JSON.stringify(studioDto(row))
+    for (const value of ['babycakes', '1 Home St', 'side door']) expect(json).not.toContain(value)
+  })
+})
+
+describe('serviceDto', () => {
+  it('is id, name, price and duration only', () => {
+    const row = { id: 'svc_gel', name: 'Gel manicure', priceCents: 4500, durationMinutes: 60, active: true, sortOrder: 0 }
+    expect(serviceDto(row)).toEqual({ id: 'svc_gel', name: 'Gel manicure', priceCents: 4500, durationMinutes: 60 })
+  })
+
+  it('reads with a select of exactly those fields', () => {
+    expect(SERVICE_SELECT).toEqual({ id: true, name: true, priceCents: true, durationMinutes: true })
   })
 })

@@ -31,6 +31,16 @@ If a booking by someone else (a real sign-in) holds a day the seed needs, it
 stops, names the booking and date, and changes nothing: cancel or delete that
 booking and seed again.
 
+**Agents in parallel:** each agent uses its own database in the same container
+so re-seeds never collide (`AGENTS.md` › Definition of done):
+
+```bash
+docker exec nail-spa-db-1 createdb -U postgres nail_spa_s92     # once per worktree
+# .env.local: DATABASE_URL="postgresql://postgres:postgres@localhost:5433/nail_spa_s92?schema=public"
+pnpm db:push && pnpm db:seed
+docker exec nail-spa-db-1 dropdb -U postgres nail_spa_s92       # when done
+```
+
 Seeded service ids: `svc_gel` (Gel manicure, 60 min), `svc_polish` (Classic
 manicure, 45), `svc_pedicure` (Spa pedicure, 60), `svc_fullset` (Gel full set,
 90). The closed Sunday is the first one on or after today+6, plus Monday to
@@ -186,6 +196,24 @@ Every fake text, push and code lands in the **outbox**:
 
 - `http://localhost:3000/dev/outbox` — a live table.
 - `curl -s 'localhost:3000/api/dev/outbox?to=%2B15555550101' | jq` — JSON.
+
+To make the **server** send something, through the real `notify()` (Notice
+ledger, copy, channels), post to the dev-only notify route. A `pnpm tsx` script
+calling `notify()` records in its own process's outbox, not the dev server's,
+so this is the way to see a server send on `/dev/outbox`:
+
+```bash
+curl -s -X POST localhost:3000/api/dev/notify -H 'content-type: application/json' \
+  -d '{"to":"persona_l1","event":"booking_cancelled_by_owner","key":"try-1",
+       "data":{"bookingId":"bk_kara_tomorrow","date":"2026-12-04"}}'
+# → {"status":"sent","channels":["sms"]}     (plus "push" once Kara has a device)
+# The same key again → {"status":"skipped","reason":"duplicate"}: one outbox entry.
+```
+
+`to` is a user id or `{"phone": "+1555…"}`; `event` is any row of the table at
+the top of `src/lib/notify.ts`, and `data` its fields (the `EventData` type).
+The key stays in the `Notice` table, so pick a fresh one per try (or delete
+`Notice` rows with that key prefix afterwards).
 
 To see pushes **in the Simulator**, including what a tap opens:
 
