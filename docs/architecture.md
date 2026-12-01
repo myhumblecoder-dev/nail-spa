@@ -79,7 +79,7 @@ plain components. No shadcn/ui in v1.**
 
 | | Database | `VERCEL_ENV` | Schema push |
 |---|---|---|---|
-| Local | Docker Postgres on `localhost:5433` (`docker-compose.yml`) | unset | `pnpm prisma db push` by hand |
+| Local | Docker Postgres on `localhost:5433` (`docker-compose.yml`) | unset | `pnpm db:reset` (or `pnpm db:push`) by hand |
 | Preview (PR branches) | **Neon dev branch**, its own `DATABASE_URL` scoped to *Preview* in Vercel | `preview` | never |
 | Production (`main`) | Neon main branch | `production` | `scripts/vercel-build.mjs` |
 

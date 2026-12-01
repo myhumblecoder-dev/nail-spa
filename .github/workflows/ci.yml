@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  # ios/** is Swift, XcodeGen spec and store copy: running install/lint/build/
+  # typecheck/test against a change no JavaScript can see is pure cost. The iOS
+  # workflow (ios.yml) mirrors this with the inverse filter (ADR 0062).
+  pull_request:
+    branches: [main, develop]
+    paths-ignore:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  push:
+    branches: [main, develop]
+    paths-ignore:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+
+# A newer push to the same branch/PR makes the in-flight run obsolete; cancel it
+# rather than paying for a result nobody reads.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    # The whole job takes a minute or two; anything past 15 is hung, not slow.
+    timeout-minutes: 15
+    env:
+      # `postinstall: prisma generate` loads prisma.config.ts, which reads
+      # env("DATABASE_URL") at config-load time and throws if it is absent,
+      # even though `generate` never opens a connection. CI has no database:
+      # every test mocks prisma, and *.db.test.ts is excluded from this run.
+      DATABASE_URL: postgresql://user:password@localhost:5432/db
+    steps:
+      - uses: actions/checkout@v4
+      # No `version:` on purpose: package.json's "packageManager" is the single
+      # source of truth. Giving both makes action-setup fail with "Multiple
+      # versions of pnpm specified".
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          # The Node major Vercel runs in production. Testing on a different
+          # major than we ship is how runtime-only breakage hides.
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm run build
+      # AFTER build: tsconfig includes .next/types/**, so the generated route
+      # types only exist once the build has run.
+      - run: pnpm run typecheck
+      # `pnpm exec vitest run`, not `pnpm test -- --run`: a filter matching no
+      # tests would still exit 0 and CI would go green having run nothing.
+      - run: pnpm exec vitest run
