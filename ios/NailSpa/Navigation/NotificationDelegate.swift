@@ -1,0 +1,69 @@
+import UIKit
+import UserNotifications
+
+/// Hands every notification tap to the `Router` (ADR 0051). Roughly has no
+/// delegate at all, so its taps only open the app; here every push carries
+/// a `route` (`src/lib/providers/apnsPayload.ts`) and a tap lands on it.
+///
+/// Set as the notification center's delegate in
+/// `application(_:didFinishLaunchingWithOptions:)`: a tap that cold-launches
+/// the app is delivered only to a delegate that is set by then.
+final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    private let router: Router
+
+    init(router: Router) {
+        self.router = router
+    }
+
+    /// `route` sits beside `aps` in the payload.
+    static func route(from userInfo: [AnyHashable: Any]) -> String? {
+        userInfo["route"] as? String
+    }
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        // A push without a route is a server bug; it still opens the
+        // landing tab rather than wherever the app happened to be.
+        let route = Self.route(from: response.notification.request.content.userInfo) ?? ""
+        let router = router
+        Task { @MainActor in
+            router.open(path: route)
+            completionHandler()
+        }
+    }
+
+    /// Without this, iOS drops a push that arrives while the app is open.
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound])
+    }
+}
+
+/// Owns the Router and the notification delegate, because only the app
+/// delegate runs early enough to catch a cold-launch tap.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    let router: Router = {
+        var schemes: Set<String> = []
+        #if DEBUG
+        // The scheme Debug alone registers (debug-plist.sh, ADR 0058).
+        schemes.insert(DevLinks.scheme)
+        #endif
+        return Router(webHosts: Set([AppConfig.apiBaseURL.host].compactMap { $0 }), schemes: schemes)
+    }()
+
+    private lazy var notifications = NotificationDelegate(router: router)
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = notifications
+        return true
+    }
+}

@@ -1,0 +1,57 @@
+import Foundation
+
+/// What a link or a push asks the app to open (architecture §9, §10.4).
+///
+/// The cases mirror `appRoute` and `webPath` in `src/lib/links.ts`. Route
+/// strings are a contract with every shipped build: the server may add
+/// routes, never rename them, and a route this build does not know is
+/// `.unknown`, which opens the landing tab.
+enum AppRoute: Hashable {
+    /// `/owner/requests/<id>`: People › Requests › that card.
+    case ownerRequest(id: String)
+    /// `/owner/calendar/<YYYY-MM-DD>`: Calendar › that day.
+    case ownerCalendar(date: String)
+    /// `/owner/threads/<clientId>`: Messages › that thread.
+    case ownerThread(clientId: String)
+    /// `/owner/briefing/<YYYY-MM-DD>`: Today, with that day's briefing.
+    case ownerBriefing(date: String)
+    /// `/owner/today`
+    case ownerToday
+    /// `/bookings/<id>`: the client's Visit tab, which shows their one booking.
+    case booking(id: String)
+    /// `/messages`
+    case messages
+    /// `/confirmations/<id>` (push) and `/m/<id>` (text link): "Does Kara
+    /// know you?".
+    case confirmation(id: String)
+    /// `/i/<code>`: an invite, held through sign-in and onboarding (ADR 0024).
+    case invite(code: String)
+    case unknown
+}
+
+/// A screen pushed onto a tab's `NavigationStack`. The detail screens arrive
+/// with their stories (the request card in S7.7, and so on); until then each
+/// shows a placeholder.
+enum Destination: Hashable {
+    case request(id: String)
+    case day(date: String)
+    case thread(clientId: String)
+    case briefing(date: String)
+    case confirmation(id: String)
+
+    /// The one-line banner when the target no longer exists (ux-design §4.10).
+    var goneMessage: String {
+        switch self {
+        case .request: "That request has already been decided."
+        case .confirmation: "That question has already been answered."
+        case .thread: "That conversation is no longer available."
+        case .day, .briefing: "That day is no longer available."
+        }
+    }
+}
+
+/// Where a route lands for the signed-in role: a tab and its stack.
+enum RouteTarget: Equatable {
+    case owner(OwnerTab, [Destination])
+    case client(ClientTab, [Destination])
+}

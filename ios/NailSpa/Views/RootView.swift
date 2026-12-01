@@ -4,6 +4,7 @@ import SwiftUI
 /// §10.3). The mapping itself is `StageScreen`, which is unit-tested.
 struct RootView: View {
     @Environment(AppState.self) private var appState
+    @Environment(Router.self) private var router
 
     var body: some View {
         Group {
@@ -20,6 +21,11 @@ struct RootView: View {
             }
         }
         .tint(Theme.accent)
+        // Held routes (a tap or link while signed out or onboarding) apply
+        // once the screen reaches stage active (architecture §10.4).
+        .onChange(of: appState.screen, initial: true) { _, screen in
+            router.update(screen: screen)
+        }
     }
 
     @ViewBuilder

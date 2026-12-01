@@ -1,15 +1,9 @@
 import XCTest
 
 /// Each persona lands on the root for its stage and role (epics S4.2).
-/// Needs the local stack: run through `scripts/ios-test.sh ui`, which seeds
-/// the database, starts the server and passes its URL in
-/// `NAILSPA_API_BASE_URL` (via xcodebuild's `TEST_RUNNER_` prefix).
+/// Launching goes through UITestApp (UITestSupport.swift).
 final class PersonaLaunchUITests: XCTestCase {
-    private let timeout: TimeInterval = 20
-
-    private var baseURL: String {
-        ProcessInfo.processInfo.environment["NAILSPA_API_BASE_URL"] ?? "http://localhost:3000"
-    }
+    private let timeout = UITestApp.timeout
 
     override func setUp() {
         super.setUp()
@@ -17,10 +11,7 @@ final class PersonaLaunchUITests: XCTestCase {
     }
 
     private func launch(as persona: String) -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-UITestPersona", persona, "-APIBaseURL", baseURL]
-        app.launch()
-        return app
+        UITestApp.launch(as: persona)
     }
 
     private func assertTabs(_ app: XCUIApplication, _ titles: [String], file: StaticString = #filePath, line: UInt = #line) {
