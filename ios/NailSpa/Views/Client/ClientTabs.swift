@@ -4,6 +4,7 @@ import SwiftUI
 /// so Invite is simply not in the list for anyone who cannot invite (ADR 0066).
 struct ClientTabs: View {
     let tabs: [ClientTab]
+    @Environment(AppState.self) private var appState
     @State private var selection: ClientTab = .visit
 
     var body: some View {
@@ -19,7 +20,7 @@ struct ClientTabs: View {
     @ViewBuilder
     private func root(for tab: ClientTab) -> some View {
         switch tab {
-        case .visit: TabPlaceholder(title: "My appointment", detail: "Your upcoming visit and past visits.")
+        case .visit: VisitView(api: appState.api) { selection = .messages }
         case .messages: TabPlaceholder(title: "Messages", detail: "Your thread with Yoyo.")
         case .invite: TabPlaceholder(title: "Invite a friend", detail: "Invite a friend to book with Yoyo.")
         case .account: ClientAccountView()
