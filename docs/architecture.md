@@ -175,10 +175,13 @@ similar reasons. The custom path needs **no provider secrets for sign-in**
 | Web | Apple | Redirect to Apple with `response_type=code id_token`, `response_mode=form_post`; Apple POSTs to `/api/auth/apple/callback` | Services ID `AUTH_APPLE_SERVICES_ID` |
 | Web | Google | Redirect to Google with `response_type=id_token`, `response_mode=form_post`; Google POSTs to `/api/auth/google/callback` | Web client ID `AUTH_GOOGLE_WEB_CLIENT_ID` |
 
-One verifier, `src/lib/identity.ts` (generalising `appleToken.ts`): `jose`
+One verifier, `src/lib/identity.ts` (`verifyIdToken`; it replaced Roughly's `appleToken.ts`): `jose`
 `jwtVerify` against the provider's JWKS, checking signature, `iss`
 (`https://appleid.apple.com`; Google's `https://accounts.google.com` **or**
 `accounts.google.com`), `aud` from the table, `exp`, and on the web, `nonce`.
+Also: RS256 only; `aud` must be exactly our string (no arrays); Google's `azp`,
+when present, must equal it; `iat` no older than an hour and no more than a
+minute in the future. An email is used only when `email_verified` is true.
 Never echo the verification error (Roughly).
 
 Web flow details that bite:
@@ -355,7 +358,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}` |
-| `POST /api/v1/auth/google` | — (iOS) | `{idToken}` → `{token, expires, me}` |
+| `POST /api/v1/auth/google` | — (iOS) | `{idToken, fullName?}` → `{token, expires, me}` |
 | `GET /api/auth/{apple,google}/start` | — (web) | Set state/nonce cookie, redirect to provider |
 | `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set the session cookie (`sessionCookie`), 303 back |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
@@ -565,6 +568,14 @@ your interest in Yoyo's. She isn't able to take new clients right now." + Sign
 out ([ADR 0069](adrs/0069-identical-neutral-responses.md),
 [ux-design §5](ux-design.md#5-states)). Declined, removed and blocked people see
 exactly the same copy.
+
+At sign-in (`src/lib/signIn.ts`), a removed member whose account still exists
+signs into their own removed user. A blocked `sub` or email with no account (or
+on an account that is not removed) creates nothing: the route answers the same
+`200 {token, expires, me}` with `stage "removed"`, but the token is never stored
+and authenticates nothing ([ADR 0078](adrs/0078-blocked-sign-in-gets-unbacked-removed-answer.md)).
+Only a provider-verified email is stored or checked; an unverified one is
+treated as absent.
 
 Declining a request does **not** block anyone; only removal writes
 `BlockedIdentity` rows.
@@ -990,7 +1001,7 @@ nail-spa/
 │   │       └── v1/                 the JSON API (§4); owner/** is owner-only
 │   ├── components/                 our own small UI components (no shadcn)
 │   └── lib/
-│       ├── db.ts  apiAuth.ts  identity.ts  appleToken.ts
+│       ├── db.ts  apiAuth.ts  identity.ts  signIn.ts  nativeSignIn.ts
 │       ├── membership.ts  invites.ts  joinRequests.ts  nameMatch.ts  blocklist.ts
 │       ├── booking.ts  availability.ts  studioTime.ts  settings.ts
 │       ├── notify.ts  notices.ts  copy.ts  links.ts  push.ts  sms.ts  devices.ts

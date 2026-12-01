@@ -53,6 +53,7 @@ DEV_AUTH=1                 # enables /api/dev/* and /dev/* (never works in a pro
 CRON_SECRET=dev-cron-secret
 IDENTITY_HMAC_KEY=dev-only-identity-key
 AUTH_SECRET=dev-only-auth-secret
+AUTH_JWKS_OVERRIDE='{"keys":[…]}'  # testkit key set: native sign-in accepts test tokens (ADR 0080)
 LINK_BASE=nailspa://       # links in texts open the Simulator app
 # SMS_PROVIDER / PUSH_PROVIDER / LLM_PROVIDER default to "fake" outside production;
 # leave them unset (see below).
@@ -94,11 +95,36 @@ The sign-in screen shows Apple and Google as usual and, in Debug only, a
 | Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (it could otherwise text a number a reviewer types) |
 
 Rae is blocked by phone (`+15555550105`), email (`rae@example.com`) and Apple
-`sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). From S3.1,
-sign a token for that sub with `src/lib/identity.testkit.ts` (dev-only
-`AUTH_JWKS_OVERRIDE`) and `curl` `POST /api/v1/auth/apple`: you get
-`me.stage` `"removed"`. Verifying her phone on another account is refused the
-same neutral way.
+`sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). Sign a
+token for that sub with `src/lib/identity.testkit.ts` and `curl`
+`POST /api/v1/auth/apple` (below): you get `me.stage` `"removed"`. Verifying
+her phone on another account is refused the same neutral way.
+
+**Native sign-in with test tokens** (no Apple or Google account needed,
+ADR 0080). `.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's
+public key set, which the server reads only while dev tools are on. For Google
+also set `AUTH_GOOGLE_IOS_CLIENT_ID` to any string (e.g.
+`dev-google-ios-client-id`).
+
+```bash
+kit() { pnpm exec tsx --env-file=.env.local src/lib/identity.testkit.ts "$@"; }
+# A new person: 200 {token, expires, me} with me.stage "needs_phone"
+curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
+  -d "{\"identityToken\":\"$(kit apple 001.newcomer)\",\"fullName\":\"Nina Park\"}"
+# Rae (blocked and removed): 200, me.stage "removed"
+curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
+  -d "{\"identityToken\":\"$(kit apple dev-apple-sub-rae)\"}"
+# Google: same response, body field idToken
+curl -s localhost:3000/api/v1/auth/google -H 'content-type: application/json' \
+  -d "{\"idToken\":\"$(kit google g-1)\"}"
+```
+
+A blocked `sub` with no account gets the same `200` and `"removed"`, with a
+token that authenticates nothing (ADR 0078). Sign-in is limited to 30 attempts
+an hour per IP (`signin:ip:<ip>`; without `x-forwarded-for` every local call
+shares `signin:ip:unknown`); the 31st is `429 {"error":"too_many_attempts"}`.
+Clear it with `DELETE FROM "RateLimit"` in your database, or move the dev clock
+an hour on.
 
 Switch persona from Account → Developer → Sign out (owner: Settings → Developer) and choose again. The website
 has the same list at `http://localhost:3000/dev`.
