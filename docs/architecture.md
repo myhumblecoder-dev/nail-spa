@@ -419,7 +419,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
-| `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false |
+| `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false, and records `pauseClearedAt` ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)) |
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
 | `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
 | `POST owner/requests/[id]/decision` | `{decision: approve\|decline}`; only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)), else 409 |
@@ -529,6 +529,10 @@ The invariants that matter:
   count drops by one (not below 0), the pause lifts once below the limit, and
   the visit is `COMPLETED` without re-holding its day (the one `COMPLETED`
   visit with `dayHold = null`, [ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
+  Clear-pause records `User.pauseClearedAt` and a no-show records
+  `Booking.noShowAt`; undoing a miss marked before the last clear leaves the
+  count alone, since the clear already forgave it
+  ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)).
 
 ### 5.3 Invites
 
@@ -575,7 +579,18 @@ The invariants that matter:
   the max of the Levenshtein ratio and an order-insensitive token ratio
   ("Smith, Sarah" = "Sarah Smith"). The best score ≥ **0.75** wins. A **tie for
   best is no match**: asking the wrong member would show them the requester's
-  name. No model is involved in matching.
+  name. No model is involved in matching. `src/lib/nameMatch.ts` adds three
+  rules on top ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)):
+  a nickname table (`src/lib/nicknames.ts`: "Katie" = Katherine), first name +
+  last initial ("Kara L.", 0.9) and a first name alone (exactly 0.75, so two
+  members with that first name tie). Candidates are `ACTIVE` clients only:
+  never the owner or the App Review account.
+- **Same work on every path.** `submitJoinRequest` (`src/lib/joinRequests.ts`)
+  makes the same queries in the same order whatever the outcome; a `FILTERED`
+  request (wrong phrase, blocked identity, or over `join-request:ip`) stores its
+  confirmations with `memberId = null`, so no member query can surface it.
+  Member asks (`notify` key `vouch-ask:<confirmationId>`) are sent with
+  `after()`, once the `202` has gone, so a send's latency says nothing.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
@@ -588,10 +603,15 @@ The invariants that matter:
 
 ### 5.5 Removal and the block list
 
-Removal (owner) in one transaction: `status = REMOVED`, `removedAt`, cancel
-upcoming bookings (`cancelledBy SYSTEM`), delete sessions and device tokens,
-write `BlockedIdentity` rows for the phone, every account email, and every
-`apple:`/`google:` `sub`. Then a neutral text.
+Removal (owner, `src/lib/removal.ts`) in one transaction under the client's
+row lock: `status = REMOVED`, `removedAt`, cancel every `BOOKED` visit not yet
+started (`cancelledBy SYSTEM`, through `bookingService.cancelForRemoval`),
+delete sessions and device tokens, write `BlockedIdentity` rows for the phone,
+the profile email, every account email, and every `apple:`/`google:` `sub`.
+Then one neutral text (`removed:<userId>`) that covers the cancellations. The
+inviter and the member's invitees are untouched. Only an `ACTIVE` client can
+be removed; the owner gets `400 cannot_remove_owner`, and removing someone
+already removed changes nothing ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)).
 
 `BlockedIdentity` stores `HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value)`,
 not the value: we can recognise a returning identity without keeping one. Name
@@ -761,7 +781,7 @@ future, only later.
 | `phone-start:ip:<ip>` | 20 / day | same |
 | `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `phone-check:ip:<ip>` | 50 / day | same |
-| `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
+| `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour | 429 |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
@@ -915,6 +935,20 @@ first. Session token in the Keychain,
   Next route with `Content-Type: application/json`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
   signed-out holds the code through sign-in, phone and terms, then redeems.
+- `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
+  `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
+  picks the tab and stack per role. A route that arrives before stage
+  `active` (signed out, onboarding, a cold-launch tap) is held and applied
+  once it is; routes for the other role open the landing tab like unknown
+  ones. `https` URLs count only on the API base URL's host; `nailspa://` is
+  handed to the Router only in Debug. `NotificationDelegate` is set in
+  `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
+  app is not lost, and shows banners in the foreground. A detail screen's 404
+  calls `Router.detailFetchFailed`, which pops to the tab root with the
+  ux-design §4.10 banner. Ids in routes must match `[A-Za-z0-9_-]{1,64}`
+  and dates must be real calendar dates, or the route is unknown.
+- **Rule:** a detail story that builds an API path from a routed id
+  percent-encodes it, even though the Router already restricts ids.
 - If the app is not installed, the same URL is a working web page. The website
   can do everything a client needs, so no "install the app" wall.
 
@@ -1348,9 +1382,19 @@ push with `simctl` from the script before launching).
    db:reset` with `--reset`, which Prisma lets only a person run; starts
    `next dev` with `DEV_AUTH=1` and fakes on `NAILSPA_UI_PORT` (default 3000),
    refusing up front if that port is taken; waits for
-   `GET /api/health`; runs `xcodebuild test -only-testing:NailSpaUITests` with
-   that URL (the tests pass it as `-APIBaseURL`); then stops the server it
-   started, and only that.
+   `GET /api/health`; builds once and runs `-only-testing:NailSpaUITests`
+   with that URL (the tests pass it as `-APIBaseURL`) in two passes:
+   everything but the push tap, then `scripts/sim-push.sh` sends a push to
+   the same simulator every 4 s while
+   `PushRouteUITests/testTappingAPushOpensItsRoute` opens the app as the
+   owner and taps the banner of one that arrives while the app is open (a
+   failed send fails the run). Taps from the lock screen or Notification
+   Center and a cold launch from a tap are not automated
+   ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)); then
+   stops the server it started, and only that. `NAILSPA_SIM_UDID` pins the
+   simulator when other checkouts share the first iPhone. A UI test that
+   does not sign in as a persona launches with `-UITestResetSession`, so it
+   never inherits the previous test's Keychain session.
 
 CI (`ios.yml`) runs `unit` only: GitHub's macOS runners have no Docker for the
 local Postgres. The UI smoke run is part of the Definition of Done for any

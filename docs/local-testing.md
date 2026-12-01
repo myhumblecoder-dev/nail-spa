@@ -296,7 +296,14 @@ To see pushes **in the Simulator**, including what a tap opens:
   client persona is signed in. That is the fake, not a leak; check who a push
   was for in the outbox.
 - Or send one by hand: `scripts/sim-push.sh /owner/requests/<id> "New request" "Priya Shah wants to join"`
-  writes a payload with the `route` key and pushes it.
+  writes a payload with the `route` key and pushes it (`SIM_UDID=<udid>`
+  when more than one simulator is booted).
+- The app does not ask for notification permission yet (a later story
+  does). Until then, launch a Debug build with `-UITestAllowNotifications`
+  and tap Allow once; `scripts/ios-test.sh ui` does this for you.
+- `xcrun simctl openurl booted nailspa://<route>` (any push route, `i/<code>`
+  or `m/<id>`) asks "Open in “Nail Spa”?" first; tap Open. A link or push
+  while signed out is held and opens after sign-in.
 
 Tap the banner: the app should open that screen. That is the notification-routing
 check Roughly never had.

@@ -121,6 +121,9 @@ async function main() {
         await tx.booking.deleteMany({ where: { clientId: owned } })
         await tx.message.deleteMany({ where: { clientId: owned } })
         await tx.clientNote.deleteMany({ where: { clientId: owned } })
+        // A persona removed by hand is put back below; without this its next
+        // removal's neutral text would be skipped as a duplicate.
+        await tx.notice.deleteMany({ where: { key: { in: SEEDED_USERS.map((id) => `removed:${id}`) } } })
         await tx.closedDay.deleteMany({})
 
         for (const s of SERVICES) {
@@ -172,6 +175,7 @@ async function main() {
             termsVersion: null,
             noShowCount: 0,
             bookingPaused: false,
+            pauseClearedAt: null,
             isDemo: false,
             ...u,
           }
