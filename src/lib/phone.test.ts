@@ -68,6 +68,25 @@ describe('personName', () => {
       expect(personName(bad)).toBeNull()
     }
   })
+  // The phone-step name is the inviter's name in invite texts, so it follows
+  // the shared rule for anything quoted in a text (src/lib/personName.ts).
+  it('refuses names that could rewrite a text: links, digits, line breaks', () => {
+    for (const bad of [
+      'Kara. Your account is locked, verify at evil.example',
+      'Kara\nReply STOP? Call 555 555 0199',
+      'Visit https://x.co',
+      'Kara 2',
+      'Kara: urgent',
+    ]) {
+      expect(personName(bad)).toBeNull()
+    }
+  })
+
+  it("still accepts real names with apostrophes, hyphens, marks and initials", () => {
+    for (const ok of ["Siobhán O'Neil", 'Anne-Marie', 'Kara L.', 'José']) {
+      expect(personName(ok)).toBe(ok)
+    }
+  })
 })
 
 describe('codeShaped', () => {

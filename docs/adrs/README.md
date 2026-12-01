@@ -99,3 +99,4 @@ link to it.
 | [0086](0086-phone-step-outcomes-and-attempt-limits.md) | The phone step: a blocked number removes a newcomer, links merge under one lock and are announced, limits never lock a number out for long | Accepted | Auth & security |
 | [0087](0087-join-request-name-rules-and-deferred-asks.md) | Join requests: initial, nickname and first-name match rules; 20/day IP limit; filtered rows attach no member; member asks go out after the response | Accepted | Auth & security |
 | [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md) | Clear-pause is timestamped so undoing an older no-show can't erase a newer one; removal and the client list's scope | Accepted | Data & time |
+| [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md) | Invites: redeem in one locked transaction, only while the inviter is a member; no text to removed or blocked numbers | Accepted | Data & time |
