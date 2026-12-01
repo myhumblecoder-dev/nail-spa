@@ -1,0 +1,110 @@
+import XCTest
+
+/// Links and push taps land on their screen, per role (epics S4.3, ux-design
+/// §4.10). The push test needs pushes only the Mac can send:
+/// `scripts/ios-test.sh ui` grants notification permission
+/// (testAllowNotifications), then runs testTappingAPushOpensItsRoute with the
+/// route in `NAILSPA_PUSHED_ROUTE` while `scripts/sim-push.sh` sends it every
+/// few seconds. Without that (run from Xcode, say) the test skips.
+final class PushRouteUITests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    // MARK: - Links
+
+    func testOwnerLinkOpensTheRequestCard() {
+        let app = UITestApp.launch(as: "persona_owner")
+        assertTabSelected(app, "Today")
+
+        UITestApp.open("nailspa://owner/requests/req_priya", in: app)
+
+        assertTabSelected(app, "People")
+        assertShows(app, identifier: "route.request.req_priya")
+        attachScreenshot("owner-request")
+    }
+
+    func testOwnerLinksToCalendarAndThread() {
+        let app = UITestApp.launch(as: "persona_owner")
+        assertTabSelected(app, "Today")
+
+        UITestApp.open("nailspa://owner/calendar/2026-12-04", in: app)
+        assertTabSelected(app, "Calendar")
+        assertShows(app, identifier: "route.day.2026-12-04")
+
+        UITestApp.open("nailspa://owner/threads/persona_l1", in: app)
+        assertTabSelected(app, "Messages")
+        assertShows(app, identifier: "route.thread.persona_l1")
+    }
+
+    func testUnknownRouteOpensHome() {
+        let app = UITestApp.launch(as: "persona_owner")
+        UITestApp.open("nailspa://messages", in: app)
+        assertTabSelected(app, "Messages")
+
+        UITestApp.open("nailspa://nope", in: app)
+
+        assertTabSelected(app, "Today")
+    }
+
+    func testClientMessagesLink() {
+        let app = UITestApp.launch(as: "persona_l1")
+        assertTabSelected(app, "Visit")
+
+        UITestApp.open("nailspa://messages", in: app)
+
+        assertTabSelected(app, "Messages")
+    }
+
+    /// Held while signed out, applied once sign-in reaches stage active.
+    func testALinkWhileSignedOutOpensAfterSignIn() {
+        let app = UITestApp.launch(as: nil)
+        XCTAssertTrue(app.staticTexts["Developer: sign in as…"].waitForExistence(timeout: UITestApp.timeout))
+
+        UITestApp.open("nailspa://messages", in: app)
+        // Still signed out: the route waits.
+        let kara = app.buttons["persona.persona_l1"]
+        XCTAssertTrue(kara.waitForExistence(timeout: UITestApp.timeout))
+        kara.tap()
+
+        assertTabSelected(app, "Messages")
+    }
+
+    // MARK: - Push taps
+
+    /// Grants notification permission so the harness's push shows a banner.
+    /// Runs before the push is sent; harmless once permission is granted.
+    func testAllowNotifications() {
+        let app = UITestApp.launch(as: "persona_owner", extraArguments: ["-UITestAllowNotifications"])
+        let allow = UITestApp.springboard.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        assertTabSelected(app, "Today")
+    }
+
+    func testTappingAPushOpensItsRoute() throws {
+        guard let route = ProcessInfo.processInfo.environment["NAILSPA_PUSHED_ROUTE"], !route.isEmpty else {
+            throw XCTSkip("Nothing is sending pushes: run through scripts/ios-test.sh ui.")
+        }
+        XCTAssertEqual(route, "/owner/requests/req_priya", "the harness and this test disagree on the route")
+
+        let app = UITestApp.launch(as: "persona_owner")
+        assertTabSelected(app, "Today")
+
+        // The harness keeps sending the push while this test runs, so one
+        // arrives while the app is open: NotificationDelegate.willPresent
+        // shows it as a banner, and a tap goes through didReceive like any
+        // other. (Notification Center's cells on the iOS 26 cover sheet take
+        // a synthesized tap as a swipe, so they are not used.)
+        let banner = UITestApp.springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Priya Shah — 1 of 2 confirmed"))
+            .firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 45), "no banner for the pushed notification")
+        attachScreenshot("push-banner")
+        banner.tap()
+
+        assertTabSelected(app, "People")
+        assertShows(app, identifier: "route.request.req_priya")
+        attachScreenshot("push-tap-opened-request")
+    }
+}

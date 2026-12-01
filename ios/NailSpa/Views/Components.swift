@@ -83,22 +83,21 @@ struct SignOutButton: View {
     }
 }
 
-/// A tab root that a later story fills in.
+/// A tab root that a later story fills in. The tab supplies the
+/// `NavigationStack`, whose path the Router drives.
 struct TabPlaceholder: View {
     let title: String
     let detail: String
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                Text(detail)
-                    .font(.body)
-                    .foregroundStyle(Theme.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(Theme.gutter)
-            }
-            .navigationTitle(title)
+        ZStack {
+            Theme.bg.ignoresSafeArea()
+            Text(detail)
+                .font(.body)
+                .foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+                .padding(Theme.gutter)
         }
+        .navigationTitle(title)
     }
 }

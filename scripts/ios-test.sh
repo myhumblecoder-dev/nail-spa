@@ -4,6 +4,7 @@
 #   scripts/ios-test.sh unit           XCTest (NailSpaTests), no server needed; what CI runs
 #   scripts/ios-test.sh ui [--reset]   XCUITest smoke flows against the local stack
 #   NAILSPA_UI_PORT=3100 scripts/ios-test.sh ui   the same, with the server on 3100
+#   NAILSPA_SIM_UDID=<udid> scripts/ios-test.sh …  on that simulator, not the first iPhone
 #
 # `ui` (architecture §14.8, ADR 0076):
 #   1. Postgres: uses whatever already listens on localhost:5433 (the shared
@@ -22,7 +23,10 @@
 #      pass against it would prove nothing. It never stops a process it did
 #      not start.
 #   4. Runs NailSpaUITests; the tests launch the app with
-#      `-APIBaseURL <that server>` (TEST_RUNNER_NAILSPA_API_BASE_URL).
+#      `-APIBaseURL <that server>` (TEST_RUNNER_NAILSPA_API_BASE_URL). Two
+#      passes over one build: everything but the push tap, then
+#      scripts/sim-push.sh delivers a push to the same simulator and the
+#      push-tap test runs (TEST_RUNNER_NAILSPA_PUSHED_ROUTE).
 set -euo pipefail
 
 MODE="${1:-unit}"
@@ -36,7 +40,10 @@ first_iphone() {
 
 generate() {
   (cd "$ROOT/ios" && xcodegen generate --quiet)
-  UDID=$(first_iphone)
+  # NAILSPA_SIM_UDID pins a simulator: agents running in parallel share the
+  # first iPhone, and another checkout installing its build of the same
+  # bundle ID mid-run kills this run's app.
+  UDID="${NAILSPA_SIM_UDID:-$(first_iphone)}"
   if [ -z "$UDID" ]; then
     echo "No available iPhone simulator." >&2
     exit 1
@@ -146,10 +153,39 @@ case "$MODE" in
     # sign-in. Ad hoc needs no team, certificate or profile.
     generate
     cd "$ROOT/ios"
+    XCB=(xcodebuild -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDID"
+      CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=)
+    PUSH_TEST=NailSpaUITests/PushRouteUITests/testTappingAPushOpensItsRoute
+    PUSH_ROUTE=/owner/requests/req_priya
+    "${XCB[@]}" build-for-testing
+
+    # 4a. Everything but the push tap. PushRouteUITests/testAllowNotifications
+    # grants notification permission, so the push below shows a banner.
+    # A failure here still lets 4b run, so one run reports both passes.
+    STATUS=0
     TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" \
-      xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa \
-      -destination "id=$UDID" -only-testing:NailSpaUITests \
-      CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+      "${XCB[@]}" test-without-building -only-testing:NailSpaUITests -skip-testing:"$PUSH_TEST" || STATUS=$?
+
+    # 4b. A push only simctl on this Mac can send (ADR 0082). The test opens
+    # the app and taps the banner of a push that arrives while it is open,
+    # so sim-push.sh repeats every few seconds for as long as the test runs
+    # (bounded). If the first push cannot be sent the test skips.
+    # xcodebuild shuts down a simulator it booted, and simctl push needs it
+    # running: boot it (if needed) and wait until it is ready.
+    PUSHED=""
+    xcrun simctl bootstatus "$UDID" -b >/dev/null || true
+    push() { SIM_UDID="$UDID" "$ROOT/scripts/sim-push.sh" "$PUSH_ROUTE" "New request" "Priya Shah — 1 of 2 confirmed" >/dev/null; }
+    if push; then
+      PUSHED="$PUSH_ROUTE"
+      ( for _ in $(seq 1 45); do sleep 4; push || true; done ) &
+      PUSHER_PID=$!
+    else
+      echo "sim-push.sh failed; $PUSH_TEST will skip." >&2
+    fi
+    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" TEST_RUNNER_NAILSPA_PUSHED_ROUTE="$PUSHED" \
+      "${XCB[@]}" test-without-building -only-testing:"$PUSH_TEST" || STATUS=$?
+    if [ -n "${PUSHER_PID:-}" ]; then kill "$PUSHER_PID" 2>/dev/null || true; fi
+    exit "$STATUS"
     ;;
   *)
     echo "usage: scripts/ios-test.sh [unit|ui [--reset]]" >&2

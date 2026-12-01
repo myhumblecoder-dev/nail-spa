@@ -1,0 +1,250 @@
+import Foundation
+import Observation
+
+/// The one place links and push taps become navigation (architecture §9,
+/// §10.4, ADR 0051). `onOpenURL` and the notification delegate both call
+/// `open`; the tab views bind their selection and stacks to the state here.
+///
+/// Parsing and "where does this land" are static and pure, so they are
+/// unit-tested without a view. The state is per role: the owner's five tabs
+/// and the client's four each keep their own `NavigationStack` path.
+@MainActor
+@Observable
+final class Router {
+    var ownerTab: OwnerTab = .today
+    var clientTab: ClientTab = .visit
+    var ownerPaths: [OwnerTab: [Destination]] = [:]
+    var clientPaths: [ClientTab: [Destination]] = [:]
+    /// One line over the tabs when a routed-to target no longer exists.
+    var banner: String?
+    /// Routes that arrived before stage `active` (signed out, onboarding, or
+    /// a cold-launch tap before `/me` answered), applied in order once it is.
+    private(set) var pending: [AppRoute] = []
+
+    /// The invite code held through sign-in, phone and terms (ADR 0024), for
+    /// the redeem step to read.
+    var pendingInviteCode: String? {
+        for route in pending.reversed() {
+            if case .invite(let code) = route { return code }
+        }
+        return nil
+    }
+
+    @ObservationIgnored private let webHosts: Set<String>
+    @ObservationIgnored private let schemes: Set<String>
+    /// The signed-in, active screen; nil until there is one.
+    @ObservationIgnored private var active: Screen?
+
+    /// - Parameters:
+    ///   - webHosts: hosts whose `https` URLs are universal links to us.
+    ///   - schemes: custom schemes treated like those URLs. Only Debug passes
+    ///     one (`nailspa`, from NailSpa/Dev/), matching the scheme only Debug
+    ///     registers (ADR 0058).
+    init(webHosts: Set<String>, schemes: Set<String> = []) {
+        self.webHosts = Set(webHosts.map { $0.lowercased() })
+        self.schemes = Set(schemes.map { $0.lowercased() })
+    }
+
+    // MARK: - Parsing
+
+    /// An app path (a push `route`, or a link's path) → route. Anything not
+    /// in the table is `.unknown`, never an error: a newer server may send a
+    /// route this build has never heard of.
+    nonisolated static func parse(path: String) -> AppRoute {
+        // Routes are bare paths, but a link may carry a query or fragment.
+        let bare = path.prefix { $0 != "?" && $0 != "#" }
+        // Split before decoding, so an id containing an encoded "/" stays one
+        // segment (links.ts encodes ids with encodeURIComponent).
+        var parts: [String] = []
+        for raw in bare.split(separator: "/") {
+            guard let part = String(raw).removingPercentEncoding, !part.isEmpty else { return .unknown }
+            parts.append(part)
+        }
+
+        switch parts.count {
+        case 1:
+            if parts[0] == "messages" { return .messages }
+        case 2:
+            let (head, value) = (parts[0], parts[1])
+            switch head {
+            case "owner" where value == "today": return .ownerToday
+            case "bookings": return .booking(id: value)
+            case "confirmations", "m": return .confirmation(id: value)
+            case "i": return .invite(code: value)
+            default: break
+            }
+        case 3 where parts[0] == "owner":
+            let value = parts[2]
+            switch parts[1] {
+            case "requests": return .ownerRequest(id: value)
+            case "threads": return .ownerThread(clientId: value)
+            case "calendar" where isStudioDate(value): return .ownerCalendar(date: value)
+            case "briefing" where isStudioDate(value): return .ownerBriefing(date: value)
+            default: break
+            }
+        default:
+            break
+        }
+        return .unknown
+    }
+
+    /// A URL → route, or nil when the URL is not ours (another domain, or
+    /// Google Sign-In's callback), so another handler may take it.
+    ///
+    /// `nailspa://i/<code>` puts the first segment in the host position;
+    /// `https://<domain>/i/<code>` has it in the path. Both become `/i/<code>`.
+    func parse(url: URL) -> AppRoute? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = parts.scheme?.lowercased() else { return nil }
+        let host = parts.percentEncodedHost ?? ""
+        if schemes.contains(scheme) {
+            return Self.parse(path: "/\(host)\(parts.percentEncodedPath)")
+        }
+        if scheme == "https", webHosts.contains(host.lowercased()) {
+            return Self.parse(path: parts.percentEncodedPath)
+        }
+        return nil
+    }
+
+    private nonisolated static func isStudioDate(_ value: String) -> Bool {
+        value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
+    }
+
+    // MARK: - Where a route lands
+
+    /// The tab and stack for a route on the current screen (ux-design §4.10),
+    /// or nil before stage `active`. Unknown routes, and routes for the other
+    /// role, open the landing tab: owner Today, client Visit (architecture §9).
+    nonisolated static func target(for route: AppRoute, on screen: Screen) -> RouteTarget? {
+        switch screen {
+        case .owner:
+            switch route {
+            case .ownerRequest(let id): return .owner(.people, [.request(id: id)])
+            case .ownerCalendar(let date): return .owner(.calendar, [.day(date: date)])
+            case .ownerThread(let clientId): return .owner(.messages, [.thread(clientId: clientId)])
+            case .ownerBriefing(let date): return .owner(.today, [.briefing(date: date)])
+            case .messages: return .owner(.messages, [])
+            case .ownerToday, .booking, .confirmation, .invite, .unknown: return .owner(.today, [])
+            }
+        case .client(let tabs):
+            let target: RouteTarget
+            switch route {
+            case .messages: target = .client(.messages, [])
+            case .confirmation(let id): target = .client(.visit, [.confirmation(id: id)])
+            // Visit is "My appointment": the booking is what it shows, and a
+            // cancelled one leaves its empty state with Book (ux-design §4.10).
+            case .booking: target = .client(.visit, [])
+            // An active member has nothing to redeem.
+            case .invite, .ownerRequest, .ownerCalendar, .ownerThread, .ownerBriefing, .ownerToday, .unknown:
+                target = .client(.visit, [])
+            }
+            if case .client(let tab, _) = target, !tabs.contains(tab) { return .client(.visit, []) }
+            return target
+        case .signIn, .verifyPhone, .terms, .join, .requestSent, .closed:
+            return nil
+        }
+    }
+
+    // MARK: - Opening
+
+    func open(_ route: AppRoute) {
+        guard let active, let target = Self.target(for: route, on: active) else {
+            pending.append(route)
+            return
+        }
+        apply(target)
+    }
+
+    func open(path: String) {
+        open(Self.parse(path: path))
+    }
+
+    /// Returns false for a URL that is not ours.
+    @discardableResult
+    func open(url: URL) -> Bool {
+        guard let route = parse(url: url) else { return false }
+        open(route)
+        return true
+    }
+
+    /// Call whenever the root screen changes. Held routes apply once the
+    /// screen is active; leaving active (sign-out, a stage change) forgets
+    /// where the last person was, so the next one starts on their landing tab.
+    func update(screen: Screen) {
+        guard Self.target(for: .unknown, on: screen) != nil else {
+            if active != nil { reset() }
+            active = nil
+            return
+        }
+        if let active, !Self.sameRole(active, screen) { reset() }
+        active = screen
+        // Invite can disappear (ADR 0066) while it is selected.
+        if case .client(let tabs) = screen, !tabs.contains(clientTab) { clientTab = .visit }
+
+        let held = pending
+        pending = []
+        held.forEach(open)
+    }
+
+    /// The detail fetch for `destination` got a 404: back to the tab root
+    /// with a one-line banner (ux-design §4.10). Ignored if the user has
+    /// already moved on from it.
+    func targetMissing(_ destination: Destination) {
+        if let tab = ownerPaths.first(where: { $0.value.last == destination })?.key {
+            ownerPaths[tab] = []
+        } else if let tab = clientPaths.first(where: { $0.value.last == destination })?.key {
+            clientPaths[tab] = []
+        } else {
+            return
+        }
+        banner = destination.goneMessage
+    }
+
+    /// What a routed-to detail screen calls when its fetch fails. A 404 means
+    /// the target is gone (a decided request, an answered question): back to
+    /// the tab root with the banner, and true. Anything else is the screen's
+    /// own error to show.
+    @discardableResult
+    func detailFetchFailed(_ error: Error, for destination: Destination) -> Bool {
+        guard let error = error as? APIError, error.isNotFound else { return false }
+        targetMissing(destination)
+        return true
+    }
+
+    private func apply(_ target: RouteTarget) {
+        banner = nil
+        switch target {
+        case .owner(let tab, let path):
+            ownerPaths[tab] = path
+            ownerTab = tab
+        case .client(let tab, let path):
+            clientPaths[tab] = path
+            clientTab = tab
+        }
+    }
+
+    private func reset() {
+        ownerTab = .today
+        clientTab = .visit
+        ownerPaths = [:]
+        clientPaths = [:]
+        banner = nil
+    }
+
+    private static func sameRole(_ a: Screen, _ b: Screen) -> Bool {
+        switch (a, b) {
+        case (.owner, .owner), (.client, .client): true
+        default: false
+        }
+    }
+}
+
+extension APIError {
+    /// The routed-to thing is gone (a decided request, a cancelled booking).
+    var isNotFound: Bool {
+        switch self {
+        case .server(let status, _, _), .badStatus(let status): status == 404
+        default: false
+        }
+    }
+}

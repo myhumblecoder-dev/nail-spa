@@ -852,6 +852,17 @@ first. Session token in the Keychain,
   Next route with `Content-Type: application/json`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
   signed-out holds the code through sign-in, phone and terms, then redeems.
+- `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
+  `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
+  picks the tab and stack per role. A route that arrives before stage
+  `active` (signed out, onboarding, a cold-launch tap) is held and applied
+  once it is; routes for the other role open the landing tab like unknown
+  ones. `https` URLs count only on the API base URL's host; `nailspa://` is
+  handed to the Router only in Debug. `NotificationDelegate` is set in
+  `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
+  app is not lost, and shows banners in the foreground. A detail screen's 404
+  calls `Router.detailFetchFailed`, which pops to the tab root with the
+  ux-design §4.10 banner.
 - If the app is not installed, the same URL is a working web page. The website
   can do everything a client needs, so no "install the app" wall.
 
@@ -1280,9 +1291,16 @@ push with `simctl` from the script before launching).
    db:reset` with `--reset`, which Prisma lets only a person run; starts
    `next dev` with `DEV_AUTH=1` and fakes on `NAILSPA_UI_PORT` (default 3000),
    refusing up front if that port is taken; waits for
-   `GET /api/health`; runs `xcodebuild test -only-testing:NailSpaUITests` with
-   that URL (the tests pass it as `-APIBaseURL`); then stops the server it
-   started, and only that.
+   `GET /api/health`; builds once and runs `-only-testing:NailSpaUITests`
+   with that URL (the tests pass it as `-APIBaseURL`) in two passes:
+   everything but the push tap, then `scripts/sim-push.sh` delivers a push
+   to the same simulator and `PushRouteUITests/testTappingAPushOpensItsRoute`
+   taps it in Notification Center
+   ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)); then
+   stops the server it started, and only that. `NAILSPA_SIM_UDID` pins the
+   simulator when other checkouts share the first iPhone. A UI test that
+   does not sign in as a persona launches with `-UITestResetSession`, so it
+   never inherits the previous test's Keychain session.
 
 CI (`ios.yml`) runs `unit` only: GitHub's macOS runners have no Docker for the
 local Postgres. The UI smoke run is part of the Definition of Done for any
