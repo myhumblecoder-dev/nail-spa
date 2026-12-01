@@ -1,5 +1,5 @@
 import type { User } from '@prisma/client'
-import { authenticate } from '@/lib/apiAuth'
+import { authenticate, clearSessionCookie, hasSessionCookie } from '@/lib/apiAuth'
 import { getSettings } from '@/lib/settings'
 import { admissionStage } from '@/lib/membership'
 
@@ -30,6 +30,19 @@ function originOk(request: Request) {
   return expected !== null && request.headers.get('origin') === expected
 }
 
+type SignedInOptions = {
+  /** Let a REMOVED member through: only /me, sign-out and DELETE /me (ADR 0074). */
+  allowRemoved?: boolean
+  /**
+   * Sign-out only: a 401 also clears the session cookie, so a browser stops
+   * sending a dead one. Only when the request carried that cookie AND came
+   * from our own origin: a cross-site Lax form POST arrives without the
+   * cookie, and the browser would apply a clearing Set-Cookie to the
+   * visitor's live session.
+   */
+  clearDeadCookie?: boolean
+}
+
 /**
  * Signed in, before or after admission: phone, terms, invite redeem, join
  * request. A removed member is refused (403 forbidden) unless the route opts
@@ -38,10 +51,15 @@ function originOk(request: Request) {
  */
 export async function requireSignedIn(
   request: Request,
-  { allowRemoved = false }: { allowRemoved?: boolean } = {}
+  { allowRemoved = false, clearDeadCookie = false }: SignedInOptions = {}
 ): Promise<User | Response> {
   const auth = await authenticate(request)
-  if (!auth) return refuse(401, 'signed_out')
+  if (!auth) {
+    if (clearDeadCookie && hasSessionCookie(request) && originOk(request)) {
+      return Response.json({ error: 'signed_out' }, { status: 401, headers: { 'set-cookie': clearSessionCookie() } })
+    }
+    return refuse(401, 'signed_out')
+  }
   if (auth.via === 'cookie' && !SAFE_METHODS.has(request.method) && !originOk(request)) {
     return refuse(403, 'bad_origin')
   }

@@ -7,7 +7,7 @@ const Body = z.object({ persona: z.string() })
 
 /**
  * Dev only: signs in as a seeded persona with an ordinary Session. Answers
- * `{token}` for iOS and sets `ns_session` for the website. Only ids starting
+ * `{token}` for iOS and sets the session cookie (`sessionCookie`) for the website. Only ids starting
  * `persona_` — ids only the seed creates — so this can never sign in as a real
  * user, even locally. 404 outside local dev (ADR 0058).
  */

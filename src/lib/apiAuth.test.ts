@@ -9,6 +9,7 @@ import {
   sessionCookie,
   clearSessionCookie,
   sessionCookieName,
+  hasSessionCookie,
 } from './apiAuth'
 import { prisma } from '@/lib/db'
 import { setNow, resetNow } from '@/lib/clock'
@@ -218,6 +219,22 @@ describe('revokeAllSessions', () => {
 
     await expect(revokeAllSessions('user-1')).resolves.toBe(3)
     expect(mockPrisma.session.deleteMany).toHaveBeenCalledWith({ where: { userId: 'user-1' } })
+  })
+})
+
+describe('hasSessionCookie', () => {
+  it('is true only when the request carries this environment\'s session cookie', () => {
+    expect(hasSessionCookie(withCookie('theme=dark; ns_session=abc'))).toBe(true)
+    expect(hasSessionCookie(withCookie('theme=dark'))).toBe(false)
+    expect(hasSessionCookie(withCookie('ns_session='))).toBe(false)
+    expect(hasSessionCookie(new Request('http://localhost/api'))).toBe(false)
+    expect(hasSessionCookie(withBearer('tok'))).toBe(false)
+  })
+
+  it('looks for __Host-ns_session in production', () => {
+    vi.stubEnv('APP_URL', 'https://nailspa.example')
+    expect(hasSessionCookie(withCookie('ns_session=abc'))).toBe(false)
+    expect(hasSessionCookie(withCookie('__Host-ns_session=abc'))).toBe(true)
   })
 })
 

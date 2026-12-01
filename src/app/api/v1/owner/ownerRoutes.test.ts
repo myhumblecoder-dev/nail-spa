@@ -1,7 +1,7 @@
 /**
  * Layer one of owner-only data (ADR 0036): every handler in every route.ts
  * under this directory opens with the requireOwner idiom. A static read of the
- * source (src/lib/routeGuards.ts), so a new owner route that forgets the guard
+ * TypeScript AST (src/lib/routeGuards.ts), so a new owner route that forgets the guard
  * fails CI before it can leak anything. Passes vacuously until the first owner
  * route exists.
  */
@@ -20,7 +20,7 @@ describe('owner routes', () => {
     '%s: every exported handler opens with requireOwner',
     (_name, file) => {
       if (!file) return
-      expect(unguardedHandlers(readFileSync(file, 'utf8'), ['requireOwner'])).toEqual([])
+      expect(unguardedHandlers(readFileSync(file, 'utf8'), ['requireOwner'], { fileName: file })).toEqual([])
     }
   )
 })

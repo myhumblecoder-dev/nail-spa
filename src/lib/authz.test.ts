@@ -3,7 +3,12 @@ import { requireSignedIn, requireMember, requireOwner } from './authz'
 import { authenticate } from '@/lib/apiAuth'
 import { getSettings } from '@/lib/settings'
 
-vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
+// Only authenticate is faked: the cookie helpers stay real.
+vi.mock('@/lib/apiAuth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/apiAuth')>()),
+  authenticate: vi.fn(),
+}))
+vi.mock('@/lib/db', () => ({ prisma: {} }))
 vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
 
 const mockAuthenticate = vi.mocked(authenticate)
@@ -117,6 +122,36 @@ describe('requireSignedIn', () => {
       signedIn(kara, 'bearer')
       await expect(requireSignedIn(req('POST'))).resolves.toBe(kara)
     })
+  })
+})
+
+describe('requireSignedIn: clearDeadCookie (sign-out only)', () => {
+  const dead = (headers: Record<string, string>) => {
+    mockAuthenticate.mockResolvedValue(null)
+    return requireSignedIn(req('POST', headers), { allowRemoved: true, clearDeadCookie: true })
+  }
+
+  it('clears a dead session cookie sent from our own origin', async () => {
+    const res = (await dead({ cookie: 'ns_session=dead', origin: APP_URL })) as Response
+    expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
+    expect(res.headers.get('set-cookie')).toMatch(/^ns_session=;.*Max-Age=0/)
+  })
+
+  it.each([
+    ['no session cookie (a cross-site Lax POST arrives without it)', { origin: APP_URL }],
+    ['a foreign Origin', { cookie: 'ns_session=dead', origin: 'https://evil.example' }],
+    ['no Origin', { cookie: 'ns_session=dead' }],
+  ])('sends no Set-Cookie with %s', async (_label, headers) => {
+    const res = (await dead(headers)) as Response
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('never clears without the option', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+    const res = (await requireSignedIn(req('POST', { cookie: 'ns_session=dead', origin: APP_URL }))) as Response
+    expect(res.headers.get('set-cookie')).toBeNull()
   })
 })
 

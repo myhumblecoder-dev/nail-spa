@@ -145,7 +145,10 @@ only way in: there is no second, bearer-only path.
   `Secure`, since Safari will not store a `Secure` cookie there (and `__Host-`
   requires `Secure`). The server reads only the name its environment sets.
 - Sign-out with an unknown or expired cookie answers 401 *and* clears the
-  cookie, so a browser stops sending a dead session.
+  cookie, so a browser stops sending a dead session, but only when the
+  request carried the session cookie and its `Origin` is `APP_URL`'s. A
+  cross-site `Lax` form POST arrives without the cookie, and clearing on that
+  401 would sign the visitor out of their live session.
 - A request carrying an `Authorization` header is decided by it alone: an
   invalid bearer does not fall back to the cookie. An expired row is deleted
   when presented; a `DELETED` account's session never authenticates. A
@@ -296,12 +299,18 @@ route passes `{ allowRemoved: true }`: only `GET /me` (so the app can show the
 neutral screen), sign-out and `DELETE /me` do
 ([ADR 0074](adrs/0074-removed-members-refused-by-default.md)).
 
-Two tests read every `route.ts` under `src/app/api/v1` (`src/lib/routeGuards.ts`):
-owner routes must open with `requireOwner`, every other v1 route with one of
-the three guards, except the signed-out routes listed in
-`memberRoutes.test.ts` (sign-in, invite preview). Comments are ignored, a guard
-in a helper does not count for the handler, and a handler exported in a form
-the reader cannot follow (`let`, `export { }`, re-exports) fails.
+Two tests parse every `route.{ts,tsx,js,jsx,mjs,cjs}` under `src/app/api/v1`
+with the TypeScript parser (`src/lib/routeGuards.ts`): owner routes must open
+with `requireOwner`, every other v1 route with one of the three guards, except
+the signed-out handlers listed by file and method in `memberRoutes.test.ts`
+(sign-in, invite preview). The handler's first statement must be
+`const x = await guard(request…)` and its second
+`if (x instanceof Response) return x`; the guard must be imported under its
+own name from `@/lib/authz` and bound nowhere else in the file. Anything else
+fails: work before the guard, a guard that is conditional, in `try`, in a
+helper or a nested function, a wrapped or expression-bodied handler, and any
+HTTP-method export whose body the parser cannot see (`let`/`var`,
+destructuring, `export { }`, re-exports, `export *`).
 
 **Owner data never reaches a client route.** Enforced three ways:
 

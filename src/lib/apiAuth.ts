@@ -62,6 +62,11 @@ function cookieToken(request: Request) {
   return null
 }
 
+/** Whether the request carries this environment's session cookie at all, live or dead. */
+export function hasSessionCookie(request: Request) {
+  return cookieToken(request) !== null
+}
+
 export type Via = 'bearer' | 'cookie'
 
 // A present Authorization header decides on its own: a bad bearer token does
