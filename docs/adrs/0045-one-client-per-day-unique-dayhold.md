@@ -1,6 +1,6 @@
 # 0045. One client per day is enforced by a unique `dayHold` column
 
-- Status: Accepted
+- Status: Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §5.2](../architecture.md#52-booking), [0005](0005-booking-rules-one-client-per-day.md), [0023](0023-app-review-demo-account.md)
