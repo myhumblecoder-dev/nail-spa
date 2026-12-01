@@ -9,6 +9,7 @@ const none = new Set<string>()
 const gel = { id: 'svc_gel', durationMinutes: 60 }
 const polish = { id: 'svc_polish', durationMinutes: 45 }
 const fullset = { id: 'svc_fullset', durationMinutes: 90 }
+const menu = [gel, polish, fullset]
 
 describe('startsFor', () => {
   it('offers a 90-minute service from 9:00 to 12:30 and never at 13:00 (it must end by 14:00)', () => {
@@ -38,7 +39,7 @@ describe('startsFor', () => {
 
 describe('datesFor', () => {
   it('lists every date from tomorrow to the window end, never today', () => {
-    const dates = datesFor({ today, closedDays: none, heldDays: none, settings })
+    const dates = datesFor({ today, services: menu, closedDays: none, heldDays: none, settings })
     expect(dates).toHaveLength(28)
     expect(dates[0]).toEqual({ date: '2026-12-02', state: 'bookable' })
     expect(dates.at(-1)).toEqual({ date: addDays(today, 28), state: 'bookable' })
@@ -50,6 +51,7 @@ describe('datesFor', () => {
     const sunday = '2026-12-06'
     const dates = datesFor({
       today,
+      services: menu,
       closedDays: new Set([sunday, '2026-12-10']),
       heldDays: new Set([tomorrow, '2026-12-10']),
       settings,
@@ -62,41 +64,41 @@ describe('datesFor', () => {
   })
 
   it('clamps from and to to tomorrow → window end', () => {
-    const dates = datesFor({ today, from: addDays(today, -5), to: addDays(today, 60), closedDays: none, heldDays: none, settings })
+    const dates = datesFor({ today, from: addDays(today, -5), to: addDays(today, 60), services: menu, closedDays: none, heldDays: none, settings })
     expect(dates[0].date).toBe(addDays(today, 1))
     expect(dates.at(-1)!.date).toBe(addDays(today, 28))
   })
 
   it('narrows to from..to inside the window', () => {
-    const dates = datesFor({ today, from: '2026-12-05', to: '2026-12-07', closedDays: none, heldDays: none, settings })
+    const dates = datesFor({ today, from: '2026-12-05', to: '2026-12-07', services: menu, closedDays: none, heldDays: none, settings })
     expect(dates.map((d) => d.date)).toEqual(['2026-12-05', '2026-12-06', '2026-12-07'])
   })
 
   it('is empty when from is after to, or the range misses the window', () => {
-    expect(datesFor({ today, from: '2026-12-07', to: '2026-12-05', closedDays: none, heldDays: none, settings })).toEqual([])
-    expect(datesFor({ today, from: '2027-03-01', closedDays: none, heldDays: none, settings })).toEqual([])
+    expect(datesFor({ today, from: '2026-12-07', to: '2026-12-05', services: menu, closedDays: none, heldDays: none, settings })).toEqual([])
+    expect(datesFor({ today, from: '2027-03-01', services: menu, closedDays: none, heldDays: none, settings })).toEqual([])
   })
 
   it('carries only date and state: never who holds a day', () => {
-    const dates = datesFor({ today, closedDays: none, heldDays: new Set([addDays(today, 1)]), settings })
+    const dates = datesFor({ today, services: menu, closedDays: none, heldDays: new Set([addDays(today, 1)]), settings })
     for (const d of dates) expect(Object.keys(d).sort()).toEqual(['date', 'state'])
   })
 
   it('walks a DST change one calendar day at a time (fall back, New York 2026-11-01)', () => {
-    const dates = datesFor({ today: '2026-10-30', closedDays: none, heldDays: none, settings: { ...settings, bookingWindowDays: 4 } })
+    const dates = datesFor({ today: '2026-10-30', services: menu, closedDays: none, heldDays: none, settings: { ...settings, bookingWindowDays: 4 } })
     expect(dates.map((d) => d.date)).toEqual(['2026-10-31', '2026-11-01', '2026-11-02', '2026-11-03'])
   })
 
   it('walks the spring-forward day too, and month and year ends', () => {
-    const spring = datesFor({ today: '2027-03-13', closedDays: none, heldDays: none, settings: { ...settings, bookingWindowDays: 2 } })
+    const spring = datesFor({ today: '2027-03-13', services: menu, closedDays: none, heldDays: none, settings: { ...settings, bookingWindowDays: 2 } })
     expect(spring.map((d) => d.date)).toEqual(['2027-03-14', '2027-03-15'])
-    const year = datesFor({ today: '2026-12-30', closedDays: none, heldDays: none, settings: { ...settings, bookingWindowDays: 3 } })
+    const year = datesFor({ today: '2026-12-30', services: menu, closedDays: none, heldDays: none, settings: { ...settings, bookingWindowDays: 3 } })
     expect(year.map((d) => d.date)).toEqual(['2026-12-31', '2027-01-01', '2027-01-02'])
   })
 })
 
 describe('dayState', () => {
-  const ctx = { today, closedDays: new Set(['2026-12-06']), heldDays: new Set(['2026-12-02']), settings }
+  const ctx = { today, services: menu, closedDays: new Set(['2026-12-06']), heldDays: new Set(['2026-12-02']), settings }
 
   it('is null for today, the past and beyond the window: none of them can be booked', () => {
     expect(dayState(today, ctx)).toBeNull()
@@ -113,5 +115,30 @@ describe('dayState', () => {
 
   it('is the same on a DST day as on any other: dates and minutes are wall clock', () => {
     expect(dayState('2026-11-01', { ...ctx, today: '2026-10-31' })).toBe('bookable')
+  })
+})
+
+describe('no dead-end days (ADR 0067)', () => {
+  const tooLong = [{ id: 'long', durationMinutes: 330 }, { id: 'longer', durationMinutes: 400 }]
+
+  it('reports every open day closed when the menu is empty', () => {
+    const dates = datesFor({ today, services: [], closedDays: none, heldDays: none, settings })
+    expect(dates).toHaveLength(28)
+    expect(new Set(dates.map((d) => d.state))).toEqual(new Set(['closed']))
+  })
+
+  it('reports every open day closed when every service is too long to end by close', () => {
+    const dates = datesFor({ today, services: tooLong, closedDays: none, heldDays: new Set(['2026-12-03']), settings })
+    expect(dates.every((d) => d.state === 'closed')).toBe(true)
+  })
+
+  it('makes dayState not bookable either, so the [date] route 404s', () => {
+    expect(dayState('2026-12-04', { today, services: [], closedDays: none, heldDays: none, settings })).toBe('closed')
+    expect(dayState('2026-12-04', { today, services: tooLong, closedDays: none, heldDays: none, settings })).toBe('closed')
+  })
+
+  it('stays bookable when just one service fits at just one start', () => {
+    const lastOnly = [{ id: 'exact', durationMinutes: 300 }] // 9:00–14:00 exactly
+    expect(dayState('2026-12-04', { today, services: lastOnly, closedDays: none, heldDays: none, settings })).toBe('bookable')
   })
 })

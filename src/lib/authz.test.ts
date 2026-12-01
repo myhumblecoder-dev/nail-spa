@@ -3,7 +3,12 @@ import { requireSignedIn, requireMember, requireOwner } from './authz'
 import { authenticate } from '@/lib/apiAuth'
 import { getSettings } from '@/lib/settings'
 
-vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
+// Only authenticate is faked: the cookie helpers stay real.
+vi.mock('@/lib/apiAuth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/apiAuth')>()),
+  authenticate: vi.fn(),
+}))
+vi.mock('@/lib/db', () => ({ prisma: {} }))
 vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
 
 const mockAuthenticate = vi.mocked(authenticate)
@@ -49,9 +54,25 @@ describe('requireSignedIn', () => {
     await expectError(await requireSignedIn(req()), 401, 'signed_out')
   })
 
-  it('returns the user at any stage', async () => {
+  it('returns the user at any pre-admission stage', async () => {
     signedIn(nina)
     await expect(requireSignedIn(req())).resolves.toBe(nina)
+  })
+
+  it('refuses a removed member by default: phone, terms, redeem and join are not for them', async () => {
+    signedIn({ ...kara, status: 'REMOVED' })
+    await expectError(await requireSignedIn(req('POST', { authorization: 'Bearer t' })), 403, 'forbidden')
+  })
+
+  it('lets a removed member through only where a route opts in (/me, sign-out, delete account)', async () => {
+    const rae = { ...kara, status: 'REMOVED' }
+    signedIn(rae)
+    await expect(requireSignedIn(req(), { allowRemoved: true })).resolves.toBe(rae)
+  })
+
+  it('still applies the Origin check to an opted-in removed member', async () => {
+    signedIn({ ...kara, status: 'REMOVED' }, 'cookie')
+    await expectError(await requireSignedIn(req('POST'), { allowRemoved: true }), 403, 'bad_origin')
   })
 
   describe('CSRF: cookie-authenticated mutations (ADR 0029)', () => {
@@ -101,6 +122,60 @@ describe('requireSignedIn', () => {
       signedIn(kara, 'bearer')
       await expect(requireSignedIn(req('POST'))).resolves.toBe(kara)
     })
+  })
+})
+
+describe('requireSignedIn: clearDeadCookie (sign-out only)', () => {
+  const dead = (headers: Record<string, string>) => {
+    mockAuthenticate.mockResolvedValue(null)
+    return requireSignedIn(req('POST', headers), { allowRemoved: true, clearDeadCookie: true })
+  }
+
+  it('clears a dead session cookie sent from our own origin', async () => {
+    const res = (await dead({ cookie: 'ns_session=dead', origin: APP_URL })) as Response
+    expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
+    expect(res.headers.get('set-cookie')).toMatch(/^ns_session=;.*Max-Age=0/)
+  })
+
+  it.each([
+    ['no session cookie (a cross-site Lax POST arrives without it)', { origin: APP_URL }],
+    ['a foreign Origin', { cookie: 'ns_session=dead', origin: 'https://evil.example' }],
+    ['no Origin', { cookie: 'ns_session=dead' }],
+  ])('sends no Set-Cookie with %s', async (_label, headers) => {
+    const res = (await dead(headers)) as Response
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('sends no Set-Cookie when the request also carries an Authorization header', async () => {
+    const res = (await dead({ cookie: 'ns_session=dead', origin: APP_URL, authorization: 'Bearer dead' })) as Response
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('never clears without the option', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+    const res = (await requireSignedIn(req('POST', { cookie: 'ns_session=dead', origin: APP_URL }))) as Response
+    expect(res.headers.get('set-cookie')).toBeNull()
+  })
+})
+
+describe('refusals are never cached', () => {
+  it.each([
+    ['401 signed_out', () => { mockAuthenticate.mockResolvedValue(null); return requireSignedIn(req()) }],
+    ['401 signed_out that clears a dead cookie', () => {
+      mockAuthenticate.mockResolvedValue(null)
+      return requireSignedIn(req('POST', { cookie: 'ns_session=dead', origin: APP_URL }), { clearDeadCookie: true })
+    }],
+    ['403 bad_origin', () => { signedIn(kara, 'cookie'); return requireSignedIn(req('POST')) }],
+    ['403 forbidden (removed)', () => { signedIn({ ...kara, status: 'REMOVED' }); return requireSignedIn(req()) }],
+    ['403 forbidden (not a member)', () => { signedIn(nina); return requireMember(req()) }],
+    ['403 forbidden (not the owner)', () => { signedIn(kara); return requireOwner(req()) }],
+  ])('%s carries cache-control: private, no-store', async (_label, run) => {
+    const res = (await run()) as Response
+    expect(res).toBeInstanceOf(Response)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
   })
 })
 

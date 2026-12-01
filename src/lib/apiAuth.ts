@@ -33,42 +33,38 @@ export async function createBearerSession(userId: string) {
   return { sessionToken, expires }
 }
 
-/**
- * Resolves the user behind an `Authorization: Bearer <token>` header.
- *
- * Returns null rather than throwing so route handlers decide their own 401
- * shape — the bearer equivalent of the `auth()` call that opens every server
- * action.
- */
-export async function authenticateBearer(request: Request) {
-  const sessionToken = bearerToken(request)
-  if (!sessionToken) return null
-
-  const session = await prisma.session.findUnique({
-    where: { tokenHash: hashToken(sessionToken) },
-    include: { user: true },
-  })
-
-  // Expiry is enforced here, not by a cleanup job: a stale row must not
-  // authenticate anyone even if it is still in the table. "Now" is the clock's,
-  // so moving the dev clock past a session's expiry signs it out (ADR 0044).
-  if (!session || session.expires <= now()) return null
-
-  return session.user
-}
-
 // ---- One session, two carriers (ADR 0027) -----------------------------------
 
-export const SESSION_COOKIE = 'ns_session'
+// Safari will not store a Secure cookie from http://localhost, so local dev
+// drops Secure there, and with it the __Host- prefix (which requires Secure).
+// Everywhere else, including an unset APP_URL, the cookie is Secure and
+// __Host-: the browser then refuses one set by a subdomain or with a Domain,
+// so nothing else on the domain can plant or shadow a session (ADR 0073).
+function localHttp() {
+  return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(process.env.APP_URL ?? '')
+}
 
+/** `ns_session` on local http, `__Host-ns_session` everywhere else. */
+export function sessionCookieName() {
+  return localHttp() ? 'ns_session' : '__Host-ns_session'
+}
+
+// Only the name this environment sets is read: in production a plain
+// ns_session is ignored, since anything could have set it.
 function cookieToken(request: Request) {
+  const name = sessionCookieName()
   const header = request.headers.get('cookie')
   if (!header) return null
   for (const pair of header.split(';')) {
     const eq = pair.indexOf('=')
-    if (eq > 0 && pair.slice(0, eq).trim() === SESSION_COOKIE) return pair.slice(eq + 1).trim() || null
+    if (eq > 0 && pair.slice(0, eq).trim() === name) return pair.slice(eq + 1).trim() || null
   }
   return null
+}
+
+/** Whether the request carries this environment's session cookie at all, live or dead. */
+export function hasSessionCookie(request: Request) {
+  return cookieToken(request) !== null
 }
 
 export type Via = 'bearer' | 'cookie'
@@ -87,7 +83,8 @@ function presentedToken(request: Request): { token: string; via: Via } | null {
 
 /**
  * The user behind the request: `Authorization: Bearer` (iOS) first, then the
- * `ns_session` cookie (web), both resolving the same hashed Session row.
+ * session cookie (web, `sessionCookieName()`), both resolving the same hashed
+ * Session row. The one way any route learns who is calling.
  * `via` tells authz whether the Origin check applies (ADR 0029). Null for no
  * session, an unknown or expired one (whose row is deleted on the way), or a
  * deleted account.
@@ -102,6 +99,8 @@ export async function authenticate(request: Request) {
   })
   if (!session) return null
 
+  // Expiry is enforced here, not by a cleanup job, against the clock's "now",
+  // so moving the dev clock past a session's expiry signs it out (ADR 0044).
   if (session.expires <= now()) {
     // deleteMany by id, not delete: a concurrent request may have removed it.
     await prisma.session.deleteMany({ where: { id: session.id } })
@@ -129,29 +128,17 @@ export async function revokeAllSessions(userId: string) {
   return count
 }
 
-// Safari will not store a Secure cookie from http://localhost, so local dev
-// drops it there. Everywhere else — including an unset APP_URL — keeps it.
+// Path=/ and no Domain are what __Host- demands; keep them for both names.
 function cookieAttributes(maxAgeSeconds: number) {
-  const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/.test(process.env.APP_URL ?? '')
-  return ['HttpOnly', ...(local ? [] : ['Secure']), 'SameSite=Lax', 'Path=/', `Max-Age=${maxAgeSeconds}`]
+  return ['HttpOnly', ...(localHttp() ? [] : ['Secure']), 'SameSite=Lax', 'Path=/', `Max-Age=${maxAgeSeconds}`]
 }
 
 /** `Set-Cookie` value carrying a session token to the website. */
 export function sessionCookie(token: string) {
-  return [`${SESSION_COOKIE}=${token}`, ...cookieAttributes(SESSION_TTL_MS / 1000)].join('; ')
+  return [`${sessionCookieName()}=${token}`, ...cookieAttributes(SESSION_TTL_MS / 1000)].join('; ')
 }
 
 /** `Set-Cookie` value that removes the website's session cookie. */
 export function clearSessionCookie() {
-  return [`${SESSION_COOKIE}=`, ...cookieAttributes(0)].join('; ')
-}
-
-export async function revokeBearerSession(request: Request) {
-  const sessionToken = bearerToken(request)
-  if (!sessionToken) return 0
-
-  const { count } = await prisma.session.deleteMany({
-    where: { tokenHash: hashToken(sessionToken) },
-  })
-  return count
+  return [`${sessionCookieName()}=`, ...cookieAttributes(0)].join('; ')
 }

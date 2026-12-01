@@ -17,7 +17,7 @@ export function activeServices(): Promise<ServiceDto[]> {
 
 /**
  * What the availability routes hand to availability.ts: the studio's today,
- * the settings, and the closed and held days in the window.
+ * the settings, the active menu, and the closed and held days in the window.
  *
  * Held days come from `dayHold` alone, so a demo booking (never holds) and a
  * cancelled or no-show one (released) don't take a day, and only the date is
@@ -28,12 +28,13 @@ export function activeServices(): Promise<ServiceDto[]> {
 export async function loadCalendar(opts: {
   callerId: string
   excludeBookingId?: string | null
-}): Promise<DayCalendar & { settings: Settings }> {
+}): Promise<DayCalendar & { settings: Settings; services: ServiceDto[] }> {
   const settings = await getSettings()
   const today = todayInStudio(now(), settings.timezone)
   const inWindow = { gt: today, lte: addDays(today, settings.bookingWindowDays) }
 
-  const [closed, held] = await Promise.all([
+  const [services, closed, held] = await Promise.all([
+    activeServices(),
     prisma.closedDay.findMany({ where: { date: inWindow }, select: { date: true } }),
     prisma.booking.findMany({
       where: {
@@ -47,6 +48,7 @@ export async function loadCalendar(opts: {
   return {
     today,
     settings,
+    services,
     closedDays: new Set(closed.map((c) => c.date)),
     heldDays: new Set(held.flatMap((b) => (b.dayHold ? [b.dayHold] : []))),
   }

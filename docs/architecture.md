@@ -127,7 +127,8 @@ every environment.
 mint a row in our own `Session` table.** The iOS app gets the token back as a
 bearer credential (Keychain). The website gets it in an `httpOnly` cookie. One
 `authenticate(request)` in `src/lib/apiAuth.ts` reads `Authorization: Bearer`
-first and the `ns_session` cookie second, and both resolve the same row.
+first and the session cookie second, and both resolve the same row. It is the
+only way in: there is no second, bearer-only path.
 
 - Tokens are 256-bit random; the table stores **`sha256(token)`** (`tokenHash`),
   so a database leak is not a list of live sessions. `apiAuth.ts` (copied from
@@ -135,13 +136,24 @@ first and the `ns_session` cookie second, and both resolve the same row.
   lookup.
 - 30-day expiry, enforced at read time (Roughly). Sign-out deletes the row.
   Removal and deletion delete all the user's rows, signing every device out.
-- Cookie: `ns_session`, `HttpOnly; Secure; SameSite=Lax; Path=/`, `Max-Age` 30
-  days (`sessionCookie`). `Secure` is dropped only when `APP_URL` is
-  `http://localhost` / `127.0.0.1`, where Safari would refuse to store it.
+- Cookie: `__Host-ns_session`, `HttpOnly; Secure; SameSite=Lax; Path=/`, no
+  `Domain`, `Max-Age` 30 days (`sessionCookie`, `sessionCookieName`). The
+  `__Host-` prefix makes the browser refuse a cookie of that name set by a
+  subdomain or with a `Domain`, so nothing else can plant or shadow a session
+  ([ADR 0073](adrs/0073-host-prefixed-session-cookie.md)). Only when `APP_URL`
+  is `http://localhost` / `127.0.0.1` is it plain `ns_session` without
+  `Secure`, since Safari will not store a `Secure` cookie there (and `__Host-`
+  requires `Secure`). The server reads only the name its environment sets.
+- Sign-out with an unknown or expired cookie answers 401 *and* clears the
+  cookie, so a browser stops sending a dead session, but only when the
+  request carried the session cookie and its `Origin` is `APP_URL`'s. A
+  cross-site `Lax` form POST arrives without the cookie, and clearing on that
+  401 would sign the visitor out of their live session.
 - A request carrying an `Authorization` header is decided by it alone: an
   invalid bearer does not fall back to the cookie. An expired row is deleted
-  when presented; a `DELETED` account's session never authenticates (a
-  `REMOVED` one does, so `/me` can say `removed`).
+  when presented; a `DELETED` account's session never authenticates. A
+  `REMOVED` one does, but `requireSignedIn` refuses it except where a route
+  opts in (§3).
 - **CSRF:** a mutating request authenticated *by cookie* must carry an `Origin`
   header equal to `APP_URL`. Bearer-authenticated requests are exempt (a
   browser cannot attach the header on its own).
@@ -274,13 +286,48 @@ const owner = await requireOwner(request)  // the above AND role === OWNER
 
 Plus `requireSignedIn` for the few pre-admission routes (me, phone, terms,
 invite redeem, join request). They return a `Response` (401/403) or the user,
-the same shape Roughly's `authenticateBearer` callers use.
+and every handler opens with the same two lines, before anything else is
+awaited:
+
+```ts
+const user = await requireMember(request)
+if (user instanceof Response) return user
+```
+
+`requireSignedIn` refuses a `REMOVED` member (403 `forbidden`) unless the
+route passes `{ allowRemoved: true }`: only `GET /me` (so the app can show the
+neutral screen), sign-out and `DELETE /me` do
+([ADR 0074](adrs/0074-removed-members-refused-by-default.md)).
+
+Two tests parse every `route.{ts,tsx,js,jsx,mjs,cjs}` under `src/app/api/v1`
+with the TypeScript parser (`src/lib/routeGuards.ts`): owner routes must open
+with `requireOwner`, every other v1 route with one of the three guards, except
+the signed-out handlers listed by file and method in `memberRoutes.test.ts`
+(sign-in, invite preview). The handler's first statement must be
+`const x = await guard(request…)` and its second
+`if (x instanceof Response) return x`; the guard must be imported under its
+own name from `@/lib/authz` and bound nowhere else in the file. Anything else
+fails: work before the guard, a guard that is conditional, in `try`, in a
+helper or a nested function, a wrapped or expression-bodied handler, any
+HTTP-method export whose body the parser cannot see (`let`/`var`,
+destructuring, `export { }`, re-exports, `export *`, `export import`), any
+other exported statement it does not recognise (class, namespace, enum), any
+later write to a method name (assignment, destructuring, `++`/`--`,
+`exports.GET =`), and a `Response` or guard name bound anywhere else in the
+file. The guards' 401/403 responses carry `cache-control: private, no-store`.
+
+The walk catches honest mistakes. It is **not a security boundary** against
+someone who can write route files: they could call an unguarded function
+imported from elsewhere, or patch modules at run time. That is what review is
+for. Known passes, harmless because Next.js never calls them as handlers:
+`export default …`, type-only exports (`export type`, `export interface`), and
+exports whose names are not HTTP methods.
 
 **Owner data never reaches a client route.** Enforced three ways:
 
 1. **Location:** everything owner-only is under `src/app/api/v1/owner/**`. A
-   test walks that directory and fails if any `route.ts` there does not call
-   `requireOwner` in each exported handler.
+   test walks that directory and fails unless each exported handler in every
+   `route.ts` there opens with the `requireOwner` idiom above.
 2. **Shape:** client routes return DTOs built by `src/lib/dto.ts`, using
    explicit Prisma `select`s, never a raw row. A test asserts the client DTOs
    cannot contain `invitedBy`, `notes`, `depth`, `noShowCount`, `phone` (of
@@ -310,7 +357,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}` |
 | `POST /api/v1/auth/google` | — (iOS) | `{idToken}` → `{token, expires, me}` |
 | `GET /api/auth/{apple,google}/start` | — (web) | Set state/nonce cookie, redirect to provider |
-| `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set `ns_session`, 303 back |
+| `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set the session cookie (`sessionCookie`), 303 back |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
 | `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo}` (`meDto`; `phoneMasked` like `•••-•••-0101`) |
 | `PATCH /api/v1/me` | S | Change name |
@@ -339,8 +386,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 |---|---|---|
 | `GET /api/v1/studio` | C | `{studioName, ownerName, timezone, dayStartMinute, dayEndMinute, slotStepMinutes, bookingWindowDays, venmoHandle}` (`studioDto`). No address, no phrase |
 | `GET /api/v1/services` | C | Active menu in `sortOrder`: `{services: [{id, name, priceCents, durationMinutes}]}` (`serviceDto`) |
-| `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
-| `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}` |
+| `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. A day where no active service fits at any start (empty menu, or every service longer than the day) is `closed` too: no dead-end days. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
+| `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, nothing on the menu fits, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}`. Error responses are `private, no-store` like the successes |
 | `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). Never the address |
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
 | `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
@@ -1039,7 +1086,7 @@ Dev API calls are kept out of Release by the source tree, not only by
 ### 14.3 Dev sign-in as personas
 
 `POST /api/dev/signin {persona}` mints an ordinary `Session` for a seeded user
-and returns `{token}` (iOS) or sets `ns_session` (web, from `/dev`).
+and returns `{token}` (iOS) and sets the session cookie (web, from `/dev`).
 `GET /api/dev/personas` lists them.
 
 **Hard guard**, in one function `devToolsEnabled()` used by every `/api/dev/*`

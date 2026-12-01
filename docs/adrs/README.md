@@ -40,7 +40,7 @@ link to it.
 | [0024](0024-universal-links-with-web-fallback.md) | Universal links with a working web fallback; no install wall | Accepted | Platform |
 | [0025](0025-tailwind-4-own-components-no-shadcn.md) | Website UI: Tailwind CSS 4, shared design tokens, our own components, no shadcn/ui | Accepted | Web UI |
 | [0026](0026-own-thin-auth-layer-not-authjs.md) | Own thin auth layer (Apple and Google ID tokens via `jose`), not Auth.js | Accepted | Auth & security |
-| [0027](0027-one-session-table-bearer-and-cookie.md) | One Session table for iOS bearer tokens and web httpOnly cookies | Accepted | Auth & security |
+| [0027](0027-one-session-table-bearer-and-cookie.md) | One Session table for iOS bearer tokens and web httpOnly cookies | Accepted; cookie name amended by 0073 | Auth & security |
 | [0028](0028-session-tokens-stored-as-sha256.md) | Session tokens are stored as SHA-256 hashes | Accepted | Auth & security |
 | [0029](0029-cookie-csrf-origin-check.md) | CSRF: cookie-authenticated mutations must carry a matching `Origin` | Accepted | Auth & security |
 | [0030](0030-identity-is-provider-sub-no-email-linking.md) | Identity is `(provider, sub)`; never auto-link accounts by email | Accepted | Auth & security |
@@ -86,5 +86,7 @@ link to it.
 | [0070](0070-approved-requester-invited-by-first-confirmer.md) | An approved requester's `invitedBy` is the first member who confirmed | Accepted | Data & time |
 | [0071](0071-reminder-key-includes-visit-date.md) | The reminder's idempotency key includes the visit date | Accepted | Integrations |
 | [0072](0072-web-colours-only-ux-tokens.md) | Website colours come only from the ux tokens; Tailwind's default palette is removed | Accepted | Web UI |
+| [0073](0073-host-prefixed-session-cookie.md) | The web session cookie is `__Host-ns_session` wherever it is Secure | Accepted | Auth & security |
+| [0074](0074-removed-members-refused-by-default.md) | `requireSignedIn` refuses removed members unless a route opts in | Accepted | Auth & security |
 | [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted | Integrations |
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted | Data & time |
