@@ -1213,7 +1213,7 @@ second run reports everything `skipped` (the `Notice` keys exist).
 | Target | Runs | Needs backend |
 |---|---|---|
 | `NailSpaTests` (XCTest) | Pure logic, `APIClient` against a stub `URLProtocol`, `Router` parsing | No — runs in CI |
-| `NailSpaUITests` (XCUITest) | One smoke test per flow (below), launched with `-UITestPersona <id> -APIBaseURL http://localhost:3000`; signs in through the dev route, no UI taps on Apple/Google | Yes — local stack, run by `scripts/ios-test.sh` |
+| `NailSpaUITests` (XCUITest) | One smoke test per flow (below), launched with `-UITestPersona <id> -APIBaseURL <the harness's server>`; signs in through the dev route, no UI taps on Apple/Google | Yes — local stack, run by `scripts/ios-test.sh` |
 
 Smoke flows: newcomer onboarding (phone `000000` → terms → redeem invite →
 client home); client books, reschedules and cancels; level-1 creates an invite;
@@ -1222,15 +1222,20 @@ marks completed/paid/no-show; client ↔ owner message; removed user sees the
 neutral screen; tapping a push routes to the right screen (the test sends the
 push with `simctl` from the script before launching).
 
-`scripts/ios-test.sh [unit|ui|all]`:
+`scripts/ios-test.sh [unit|ui [--reset]]`:
 
 1. Unit only: `xcodegen generate`, resolve the first available iPhone
    simulator by UDID (Roughly's method), `xcodebuild test -only-testing:NailSpaTests`.
-2. UI/all: also ensures Docker Postgres is up, runs `pnpm db:reset` (localhost
-   guard), starts `pnpm dev` with `DEV_AUTH=1` and fakes in the background,
-   waits for `GET /api/health`, runs `xcodebuild test -only-testing:NailSpaUITests`,
-   then stops the server — the seed is reset first so each run starts from the
-   same data.
+2. UI ([ADR 0076](adrs/0076-ui-tests-seed-without-reset.md)): starts Docker
+   Postgres only if nothing listens on `:5433`; runs `pnpm db:push && pnpm
+   db:seed` against `DATABASE_URL` (localhost guard; the idempotent seed puts
+   every persona back, so each run starts from the same data), or `pnpm
+   db:reset` with `--reset`, which Prisma lets only a person run; starts
+   `next dev` with `DEV_AUTH=1` and fakes on `NAILSPA_UI_PORT` (default 3000),
+   refusing up front if that port is taken; waits for
+   `GET /api/health`; runs `xcodebuild test -only-testing:NailSpaUITests` with
+   that URL (the tests pass it as `-APIBaseURL`); then stops the server it
+   started, and only that.
 
 CI (`ios.yml`) runs `unit` only: GitHub's macOS runners have no Docker for the
 local Postgres. The UI smoke run is part of the Definition of Done for any

@@ -41,6 +41,10 @@ targets:
         # required upload and puts the app in front of a reviewer on a device
         # it was never designed for (ADR 0020).
         TARGETED_DEVICE_FAMILY: "1"
+        # Explicit, because an XcodeGen project with no value gets NO: Xcode's
+        # YES default applies only to projects created in Xcode. Debug turns it
+        # off below for debug-plist.sh; Release keeps the sandbox on.
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
       configs:
         # The base URL is a build setting, not a constant, so a Debug build in
         # the Simulator talks to the local stack (architecture §14.2) and a
@@ -54,7 +58,7 @@ targets:
           # sandboxing on, that write is refused unless the plist is declared
           # as the script's output, and declaring it makes two build steps
           # claim the same file. Debug only: in Release the script writes
-          # nothing, so the sandbox stays on.
+          # nothing, so the sandbox stays on (settings.base above).
           ENABLE_USER_SCRIPT_SANDBOXING: NO
         Release:
           # Dev-only code (persona sign-in, dev clock: anything that calls
@@ -85,8 +89,12 @@ targets:
         # it the build system may run the script first and then overwrite
         # its edits with a freshly processed plist (seen on an incremental
         # build; AppConfigTests checks the result).
+        # The script itself is an input too: with script sandboxing on
+        # (Release), a phase may read only the files it declares, and an
+        # undeclared script is refused before its first line runs.
         inputFiles:
           - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+          - $(SRCROOT)/scripts/debug-plist.sh
         basedOnDependencyAnalysis: false
 
   NailSpaTests:

@@ -71,7 +71,7 @@ xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDI
   -only-testing:NailSpaTests CODE_SIGNING_ALLOWED=NO
 ```
 
-`ui` additionally starts Docker Postgres, runs `pnpm db:reset` (local only), starts `pnpm dev` with `DEV_AUTH=1` and fake providers, runs `-only-testing:NailSpaUITests` on the same simulator, and stops the server. The first available iPhone simulator, the same way CI picks one; a fixed device name breaks when a newer runtime lacks it. CI runs on `macos-26` and runs `unit` only (no Docker on macOS runners), so the `ui` result is yours to report.
+`ui` additionally makes sure Docker Postgres is up, runs `pnpm db:push && pnpm db:seed` against your `DATABASE_URL` (`ui --reset` runs `pnpm db:reset`, which Prisma lets only a person run), starts `next dev` with `DEV_AUTH=1` and fake providers on `NAILSPA_UI_PORT` (default 3000; it stops if the port is taken, so pick a free one when another server runs), passes that URL to the app as `-APIBaseURL`, runs `-only-testing:NailSpaUITests` on the same simulator, and stops the server it started ([ADR 0076](docs/adrs/0076-ui-tests-seed-without-reset.md)). The first available iPhone simulator, the same way CI picks one; a fixed device name breaks when a newer runtime lacks it. CI runs on `macos-26` and runs `unit` only (no Docker on macOS runners), so the `ui` result is yours to report.
 
 **End to end:** for a user-visible change, run the flow in the Simulator against the local stack (persona picker, `000000` code, outbox, dev clock, `curl` the cron) and say in the PR what you exercised.
 
