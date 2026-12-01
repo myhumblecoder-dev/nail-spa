@@ -1,15 +1,24 @@
-import { Card } from '@/components/Card'
-import { Screen } from '@/components/Screen'
+import { connection } from 'next/server'
+import { Landing, stepsFor } from '@/components/Landing'
+import { appStoreLink } from '@/lib/appStore'
+import { studioNames } from '@/lib/studioNames'
 
-// Holding page until S5.2 puts sign-in and stage routing here. The studio
-// name in the tab title comes from Settings via the root layout.
-export default function Home() {
+// The website is a landing page; booking, joining and everything else happen
+// in the iOS app (ADR 0091).
+export default async function Home() {
+  // APP_STORE_URL and the names are read per request, not baked in at build.
+  await connection()
+  const { studioName, ownerName } = await studioNames()
+
   return (
-    <Screen title="Nail Spa">
-      <p className="text-secondary">Book with Yoyo — by invitation.</p>
-      <Card>
-        <p>Sign-in is coming soon. If you have the iPhone app, you can book there.</p>
-      </Card>
-    </Screen>
+    <Landing
+      studioName={studioName}
+      eyebrow="A one-chair nail studio"
+      title={`Book with ${ownerName} — by invitation.`}
+      lead={`A calm, quiet studio where it's just you and ${ownerName}. No rush, no upsell — just lovely nails.`}
+      appStoreUrl={appStoreLink(process.env.APP_STORE_URL)}
+      after={<p>Have the secret phrase from a friend? You can ask to join in the app.</p>}
+      steps={stepsFor(studioName)}
+    />
   )
 }
