@@ -341,10 +341,10 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/v1/services` | C | Active menu in `sortOrder`: `{services: [{id, name, priceCents, durationMinutes}]}` (`serviceDto`) |
 | `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
 | `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}` |
-| `GET /api/v1/bookings` | C | My upcoming + past. Never the address |
-| `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}`; 409 `day_taken` on the unique index |
-| `PATCH /api/v1/bookings/[id]` | C | Change day/time/service |
-| `DELETE /api/v1/bookings/[id]` | C | Cancel |
+| `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). Never the address |
+| `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
+| `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0076](adrs/0076-client-booking-writes-keys-and-upcoming.md)) |
+| `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages` / `POST` | C | My thread with Yoyo |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
 
@@ -426,6 +426,10 @@ The invariants that matter:
 - **Per-client rules** (max upcoming, paused, window) are checked in an
   interactive transaction that first takes `SELECT ... FOR UPDATE` on the
   client's `User` row, so a double-tap cannot create two upcoming bookings.
+  This lives in `src/lib/bookingService.ts`; texts and pushes go out only
+  after the commit. Upcoming means `BOOKED` from today on. Each client change
+  bumps `Booking.changeCount`, which names its notices
+  (`booking-change:<id>:<n>`, [ADR 0076](adrs/0076-client-booking-writes-keys-and-upcoming.md)).
 - **The service must end by `dayEndMinute`:** `startMinute + durationMinutes ≤
   dayEndMinute`, `startMinute ≥ dayStartMinute`,
   `(startMinute − dayStartMinute) % slotStepMinutes == 0`. Pure function,

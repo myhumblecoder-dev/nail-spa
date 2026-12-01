@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT } from './dto'
+import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT, bookingDto, BOOKING_SELECT } from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
 const settings = { termsVersion: 1 }
@@ -163,5 +163,81 @@ describe('serviceDto', () => {
 
   it('reads with a select of exactly those fields', () => {
     expect(SERVICE_SELECT).toEqual({ id: true, name: true, priceCents: true, durationMinutes: true })
+  })
+})
+
+describe('bookingDto', () => {
+  const row = {
+    id: 'bk1',
+    date: '2026-12-04',
+    startMinute: 630,
+    serviceName: 'Gel manicure',
+    durationMinutes: 60,
+    priceCents: 4500,
+    status: 'BOOKED' as const,
+    paidAt: null,
+  }
+  // 1 Dec, 09:00 studio time.
+  const at = { today: '2026-12-01', minute: 540 }
+
+  it('is exactly the documented shape', () => {
+    expect(bookingDto(row, at)).toEqual({
+      id: 'bk1',
+      date: '2026-12-04',
+      startMinute: 630,
+      serviceName: 'Gel manicure',
+      durationMinutes: 60,
+      priceCents: 4500,
+      status: 'BOOKED',
+      paid: false,
+      canPay: false,
+      canChange: true,
+    })
+  })
+
+  it('reads with a select of exactly what it shows', () => {
+    expect(Object.keys(BOOKING_SELECT).sort()).toEqual(
+      ['id', 'date', 'startMinute', 'serviceName', 'durationMinutes', 'priceCents', 'status', 'paidAt'].sort(),
+    )
+  })
+
+  it('never carries the address, the client, or raw fields, even when handed a full row', () => {
+    const full = {
+      ...row,
+      clientId: 'persona_l1',
+      serviceId: 'svc_gel',
+      dayHold: '2026-12-04',
+      changeCount: 2,
+      cancelledBy: null,
+      address: '1 Home St',
+      addressNote: 'side door',
+      client: { phone: '+15555550101', notes: 'almond' },
+    }
+    const dto = bookingDto(full as typeof row, at)
+    expect(Object.keys(dto).sort()).toEqual(
+      ['id', 'date', 'startMinute', 'serviceName', 'durationMinutes', 'priceCents', 'status', 'paid', 'canPay', 'canChange'].sort(),
+    )
+    for (const value of ['1 Home St', 'side door', 'persona_l1', '+15555550101', 'almond']) {
+      expect(JSON.stringify(dto)).not.toContain(value)
+    }
+  })
+
+  it('cannot be changed on the day, in the past, or once it is no longer booked', () => {
+    expect(bookingDto({ ...row, date: '2026-12-01' }, at).canChange).toBe(false)
+    expect(bookingDto({ ...row, date: '2026-11-30' }, at).canChange).toBe(false)
+    expect(bookingDto({ ...row, status: 'CANCELLED' as never }, at).canChange).toBe(false)
+  })
+
+  it('offers Venmo once the visit has ended or Yoyo marked it completed, until it is paid (ux §4.9)', () => {
+    const today = { ...row, date: '2026-12-01', startMinute: 600 } // 10:00–11:00
+    expect(bookingDto(today, { today: '2026-12-01', minute: 659 }).canPay).toBe(false)
+    expect(bookingDto(today, { today: '2026-12-01', minute: 660 }).canPay).toBe(true)
+    expect(bookingDto({ ...row, status: 'COMPLETED' as never }, at).canPay).toBe(true)
+    expect(bookingDto({ ...row, date: '2026-11-20' }, at).canPay).toBe(true)
+
+    const paid = bookingDto({ ...row, status: 'COMPLETED' as never, paidAt: new Date('2026-12-01T15:00:00Z') as never }, at)
+    expect(paid).toMatchObject({ paid: true, canPay: false })
+    expect(bookingDto({ ...row, date: '2026-11-20', status: 'CANCELLED' as never }, at).canPay).toBe(false)
+    expect(bookingDto({ ...row, date: '2026-11-20', status: 'NO_SHOW' as never }, at).canPay).toBe(false)
   })
 })
