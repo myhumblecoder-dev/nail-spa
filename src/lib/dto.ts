@@ -264,7 +264,6 @@ export const OWNER_CLIENT_SELECT = {
   removedAt: true,
   noShowCount: true,
   bookingPaused: true,
-  isDemo: true,
   invitedBy: { select: { id: true, name: true } },
   bookings: { select: { id: true, date: true, startMinute: true, serviceName: true, status: true } },
 } satisfies Prisma.UserSelect
@@ -288,7 +287,6 @@ export type OwnerClientDto = {
   nextVisit: { id: string; date: string; startMinute: number; serviceName: string } | null
   noShowCount: number
   bookingPaused: boolean
-  isDemo: boolean
 }
 
 /** `today` is the studio's date; "next" is the soonest BOOKED visit from today on. */
@@ -311,7 +309,6 @@ export function ownerClientDto(row: OwnerClientRow, today: string): OwnerClientD
     nextVisit: next ? { id: next.id, date: next.date, startMinute: next.startMinute, serviceName: next.serviceName } : null,
     noShowCount: row.noShowCount,
     bookingPaused: row.bookingPaused,
-    isDemo: row.isDemo,
   }
 }
 

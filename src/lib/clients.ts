@@ -242,15 +242,19 @@ export async function addNote(clientId: string, body: string): Promise<OwnerNote
 
 /** Null when there is no such note. */
 export async function updateNote(id: string, body: string): Promise<OwnerNoteDto | null> {
-  const note = await prisma.clientNote.findFirst({ where: { id }, select: { id: true } })
-  if (!note) return null
-  return ownerNoteDto(await prisma.clientNote.update({ where: { id }, data: { body } }))
+  // One scoped write whose count decides, not a read then a write: a note
+  // deleted in between by another request is a 404, never a P2025 500.
+  const { count } = await prisma.clientNote.updateMany({ where: noteWhere(id), data: { body } })
+  if (count === 0) return null
+  const note = await prisma.clientNote.findUnique({ where: { id } })
+  return note ? ownerNoteDto(note) : null
 }
 
 /** False when there is no such note. */
 export async function deleteNote(id: string): Promise<boolean> {
-  const note = await prisma.clientNote.findFirst({ where: { id }, select: { id: true } })
-  if (!note) return false
-  await prisma.clientNote.delete({ where: { id } })
-  return true
+  const { count } = await prisma.clientNote.deleteMany({ where: noteWhere(id) })
+  return count > 0
 }
+
+/** A note on someone who is a client by CLIENT_WHERE: never the demo account's. */
+const noteWhere = (id: string) => ({ id, client: CLIENT_WHERE }) satisfies Prisma.ClientNoteWhereInput

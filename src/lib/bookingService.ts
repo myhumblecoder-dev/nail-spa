@@ -256,6 +256,10 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
   if ('ok' in result) return result
 
   const { client, booking } = result
+  // The sends run after the commit, so a removal (or a cancel) can commit in
+  // between: its own text tells the story, and "you're booked" must not follow
+  // "your account has been closed" (ADR 0088). Same check as isLatestChange.
+  if (!(await stillBooked(booking.id))) return { ok: true, booking: bookingDto(booking, clock) }
   // A booking for tomorrow made after 17:00 gets its reminder from the next
   // cron tick, which sends every due reminder not yet sent (architecture §6.2).
   await announce([
@@ -367,6 +371,11 @@ export async function changeBooking(
  * cancelled (by either side) before this change's sends ran: its cancel
  * notices tell the story, and "moved" must never follow "cancelled" (ADR 0083).
  */
+async function stillBooked(bookingId: string): Promise<boolean> {
+  const latest = await prisma.booking.findUnique({ where: { id: bookingId }, select: { status: true } })
+  return latest?.status === 'BOOKED'
+}
+
 async function isLatestChange(bookingId: string, n: number): Promise<boolean> {
   const latest = await prisma.booking.findUnique({ where: { id: bookingId }, select: { changeCount: true, status: true } })
   return latest?.changeCount === n && latest.status === 'BOOKED'

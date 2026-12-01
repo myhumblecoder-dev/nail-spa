@@ -11,6 +11,7 @@ import {
   termsDto,
   levelLabel,
   ownerClientDto,
+  OWNER_CLIENT_SELECT,
   ownerNoteDto,
 } from './dto'
 
@@ -316,7 +317,6 @@ describe('ownerClientDto', () => {
     removedAt: null,
     noShowCount: 2,
     bookingPaused: true,
-    isDemo: false,
     invitedBy: { id: 'persona_l1', name: 'Kara Lee' },
     bookings: [
       visit('bk_a', '2026-11-10', 'NO_SHOW'),
@@ -342,8 +342,13 @@ describe('ownerClientDto', () => {
       nextVisit: { id: 'bk_d', date: '2026-12-04', startMinute: 600, serviceName: 'Gel manicure' },
       noShowCount: 2,
       bookingPaused: true,
-      isDemo: false,
     })
+  })
+
+  it('has no isDemo: the demo account never reaches the owner client routes (owner ruling)', () => {
+    const dto = ownerClientDto({ ...mia, isDemo: false } as never, today)
+    expect(Object.keys(dto)).not.toContain('isDemo')
+    expect(Object.keys(OWNER_CLIENT_SELECT)).not.toContain('isDemo')
   })
 
   it('no visits yet: lastVisit and nextVisit are null', () => {

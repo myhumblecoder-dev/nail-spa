@@ -88,7 +88,11 @@ beforeEach(() => {
   db.service.findUnique.mockResolvedValue(gel as never)
   db.closedDay.findUnique.mockResolvedValue(null)
   db.booking.count.mockResolvedValue(0)
-  db.booking.findUnique.mockResolvedValue(null)
+  latestChangeCount = 1
+  latestStatus = 'BOOKED'
+  // By dayHold: nobody holds the day. By id: the post-commit re-read sees the booking as it now is.
+  db.booking.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+    args.where.id ? { status: latestStatus, changeCount: latestChangeCount } : null) as never)
   db.booking.create.mockImplementation((async ({ data }: { data: Record<string, unknown> }) => ({
     id: 'bk_new',
     paidAt: null,
@@ -185,6 +189,15 @@ describe('createBooking', () => {
       data: { clientId: 'persona_l1', clientName: 'Kara Lee', date: PLUS3, startMinute: 630, serviceName: 'Gel manicure' },
     })
     expect(sentBeforeCommit).toBe(false)
+  })
+
+  it('re-reads the booking after the commit and sends nothing once it is no longer BOOKED, so "you\'re booked" never follows a removal (ADR 0088)', async () => {
+    latestStatus = 'CANCELLED'
+    const result = await book()
+    expect(result.ok).toBe(true)
+    expect(db.booking.findUnique).toHaveBeenCalledWith({ where: { id: 'bk_new' }, select: { status: true } })
+    expect(notify).not.toHaveBeenCalled()
+    expect(notifyOwner).not.toHaveBeenCalled()
   })
 
   it('still answers booked when a send throws: the booking is already committed', async () => {

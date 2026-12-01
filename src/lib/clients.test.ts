@@ -21,7 +21,7 @@ vi.mock('@/lib/db', () => ({
     settings: { upsert: vi.fn() },
     user: { findMany: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     booking: { findMany: vi.fn() },
-    clientNote: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
+    clientNote: { create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   },
 }))
 vi.mock('@/lib/clock', () => ({ now: () => new Date('2026-12-01T15:00:00Z') }))
@@ -43,7 +43,6 @@ const summary = (over: Partial<OwnerClientDto>): OwnerClientDto => ({
   nextVisit: null,
   noShowCount: 0,
   bookingPaused: false,
-  isDemo: false,
   ...over,
 })
 
@@ -312,16 +311,33 @@ describe('notes', () => {
     expect(db.clientNote.create).not.toHaveBeenCalled()
   })
 
-  it('edits and deletes by id; an unknown id is null / false', async () => {
-    db.clientNote.findFirst.mockResolvedValue(note as never)
-    db.clientNote.update.mockResolvedValue({ ...note, body: 'Edited' } as never)
-    expect(await updateNote('n1', 'Edited')).toMatchObject({ id: 'n1', body: 'Edited' })
-    expect(db.clientNote.update).toHaveBeenCalledWith({ where: { id: 'n1' }, data: { body: 'Edited' } })
-    expect(await deleteNote('n1')).toBe(true)
-    expect(db.clientNote.delete).toHaveBeenCalledWith({ where: { id: 'n1' } })
+  const scoped = (id: string) => ({
+    id,
+    client: { role: 'CLIENT', status: { in: ['ACTIVE', 'REMOVED'] }, isDemo: false },
+  })
 
-    db.clientNote.findFirst.mockResolvedValue(null)
+  it("edits a client's note in one scoped write, then answers it", async () => {
+    db.clientNote.updateMany.mockResolvedValue({ count: 1 } as never)
+    db.clientNote.findUnique.mockResolvedValue({ ...note, body: 'Edited' } as never)
+    expect(await updateNote('n1', 'Edited')).toMatchObject({ id: 'n1', body: 'Edited' })
+    expect(db.clientNote.updateMany).toHaveBeenCalledWith({ where: scoped('n1'), data: { body: 'Edited' } })
+  })
+
+  it('deletes in one scoped write', async () => {
+    db.clientNote.deleteMany.mockResolvedValue({ count: 1 } as never)
+    expect(await deleteNote('n1')).toBe(true)
+    expect(db.clientNote.deleteMany).toHaveBeenCalledWith({ where: scoped('n1') })
+  })
+
+  it('an unknown note, or one deleted by a concurrent request, is null / false (a 404), never a P2025 500', async () => {
+    db.clientNote.updateMany.mockResolvedValue({ count: 0 } as never)
+    db.clientNote.deleteMany.mockResolvedValue({ count: 0 } as never)
     expect(await updateNote('nope', 'x')).toBeNull()
     expect(await deleteNote('nope')).toBe(false)
+
+    // Edited, then deleted by another request before it could be read back.
+    db.clientNote.updateMany.mockResolvedValue({ count: 1 } as never)
+    db.clientNote.findUnique.mockResolvedValue(null)
+    expect(await updateNote('n1', 'x')).toBeNull()
   })
 })
