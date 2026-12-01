@@ -996,25 +996,37 @@ Twilio could not text a real person from seed data.
 ### 14.4 Seed: `pnpm db:seed`
 
 `prisma/seed.ts` (run with `tsx`). **Refuses to run unless `DATABASE_URL`'s
-host is `localhost` or `127.0.0.1`.** Idempotent: upserts by fixed ids, and all
-dates are relative to the dev clock's today, so a seed from last month is not
-stale. It creates:
+host is `localhost` or `127.0.0.1`.** Idempotent: every row has a fixed id. In
+one transaction it upserts the settings row, the menu and the personas (every
+column reset, so a persona that went through a flow starts over), and deletes
+and recreates what the personas own (bookings, invites, requests, messages,
+notes) and the closed days. Users who signed in for real are left alone. All
+dates are relative to the dev clock's studio today (`DEV_NOW` moves them), so
+a seed from last month is not stale. It creates:
 
 - `Settings` (studio terms v1, Venmo handle, a fake address).
 - A four-item service menu (one 90-minute, to exercise end-by-14:00).
 - The personas above and the invite tree Yoyo → Kara → Mia.
 - An unredeemed invite from Kara to Nina's phone, with a **fixed dev code**
-  printed by the seed (`nailspa://i/DEVINVITE0000000000000`), and an expired one.
+  printed by the seed (`nailspa://i/DEVINVITE0000000000000`), and an expired one
+  (`nailspa://i/DEVEXPIRED000000000000`, also printed).
 - Priya's `CONFIRMING` request naming "Kara Lee" (matched, unanswered) and
   "Jen S." (unmatched), deadline in 47 hours; plus a `WITH_OWNER` request with
-  facts and a summary so the card screen has content immediately.
+  facts and a summary so the card screen has content immediately (requester
+  Jamie Ortiz, `seed_requester_jamie`, `+15555550123`: a seeded user but not a
+  persona).
 - Bookings (respecting `maxUpcoming = 1`): Kara has **one upcoming** visit,
   tomorrow 10:00 (`BOOKED`, drives the reminder), and **one past** visit
-  (`COMPLETED`, paid); Mia last week `COMPLETED` unpaid and `NO_SHOW` twice
+  (`COMPLETED`, paid, last month); Mia last week `COMPLETED` unpaid and `NO_SHOW` twice
   (so she is paused); a `CANCELLED` one.
-- Closed days (next Sunday; a range the week after).
+- Closed days (the first Sunday after tomorrow; Monday to Wednesday the week
+  after).
 - Message threads for Kara and Mia (one unread each way), owner notes on Mia.
-- Rae's `BlockedIdentity` rows (HMAC under the dev `IDENTITY_HMAC_KEY`).
+- Rae's `BlockedIdentity` rows for her phone, email and Apple `sub` (HMAC under
+  the dev `IDENTITY_HMAC_KEY`, through `src/lib/blocklist.ts`).
+
+Every `dayHold` comes from `booking.dayHoldFor`. `prisma db seed` runs the same
+script (`migrations.seed` in `prisma.config.ts`).
 
 `pnpm db:reset` = `prisma db push --force-reset --skip-generate && pnpm db:seed`,
 with the same localhost guard.

@@ -23,6 +23,11 @@ localhost. That check is Prisma's, not ours; an agent asks you rather than
 setting `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION` itself, and
 `.claude/hooks/guard-bash.mjs` denies any agent command that names it.
 
+`pnpm db:seed` on its own (no schema reset) also puts the personas, their
+bookings, invites, requests, messages and notes, the menu, settings and closed
+days back to the seeded state, so an agent can use it where `db:reset` needs
+you. `DEV_NOW=… pnpm db:seed` seeds relative to that instant instead of now.
+
 The dev-only lines in `.env.local`:
 
 ```bash

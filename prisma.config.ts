@@ -10,6 +10,9 @@ export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
     path: "prisma/migrations",
+    // `prisma db seed`. Here, not package.json#prisma.seed: with a config
+    // file present Prisma reads the seed command only from it.
+    seed: "tsx prisma/seed.ts",
   },
   engine: "classic",
   datasource: {
