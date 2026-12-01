@@ -82,3 +82,16 @@ extension JSONDecoder {
     /// are minutes, both decoded as plain values (AGENTS.md, studio time).
     static let api = JSONDecoder()
 }
+
+enum BookingStatus: String, Decodable, Equatable {
+    case booked = "BOOKED"
+    case completed = "COMPLETED"
+    case cancelled = "CANCELLED"
+    case noShow = "NO_SHOW"
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = BookingStatus(rawValue: raw) ?? .unknown
+    }
+}
