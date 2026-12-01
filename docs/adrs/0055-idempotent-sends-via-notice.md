@@ -1,6 +1,6 @@
 # 0055. Every send is idempotent through the `Notice` ledger
 
-- Status: Accepted
+- Status: Accepted; reminder key amended by [0071](0071-reminder-key-includes-visit-date.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [0054](0054-single-hourly-cron-tick.md)

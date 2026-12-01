@@ -5,8 +5,13 @@
  *
  * Idempotent by title: an issue whose title already exists is left alone and
  * reused, so re-running after an edit to epics.md only files what is new. It
- * never edits or closes existing issues — epics.md is the plan, the issues are
- * the work, and once work has started the issue is the place to change it.
+ * never edits or closes issues it did not create in this run — epics.md is the
+ * plan, the issues are the work, and once work has started the issue is the
+ * place to change it.
+ *
+ * Two passes, because a story may depend on a LATER story (S3.2 → S5.1): first
+ * every story is created, then the bodies of the stories created in this run
+ * are rewritten (`gh issue edit --body-file`) so every dependency is a #link.
  *
  * Usage: node scripts/create-issues.mjs [--dry-run]
  */
@@ -51,11 +56,15 @@ const existing = new Map(
 )
 
 const dir = mkdtempSync(join(tmpdir(), 'issues-'))
+const created = new Set() // issue numbers (or dry-run placeholders) made by this run
+
 function file(title, body, labels, milestone) {
   if (existing.has(title)) return existing.get(title)
   if (dryRun) {
+    const placeholder = `?${title.split(' ')[0]}`
     console.log(`would create: ${title} [${labels}] (${milestone})`)
-    return `?${title.split(' ')[0]}`
+    created.add(placeholder)
+    return placeholder
   }
   const path = join(dir, 'body.md')
   writeFileSync(path, body)
@@ -65,28 +74,62 @@ function file(title, body, labels, milestone) {
   const url = gh(args).trim()
   const number = Number(url.split('/').pop())
   existing.set(title, number)
+  created.add(number)
   console.log(`#${number} ${title}`)
   return number
 }
 
-// Stories first, in file order, so a dependency on an earlier story can be
-// written as a real #link. Dependencies are always on earlier-or-same epics.
+function edit(number, title, body) {
+  if (dryRun) {
+    console.log(`would edit body: ${title}`)
+    return
+  }
+  const path = join(dir, 'body.md')
+  writeFileSync(path, body)
+  gh(['issue', 'edit', String(number), '-R', REPO, '--body-file', path])
+  console.log(`#${number} body updated (dependency links)`)
+}
+
 const numbers = new Map()
+// A real issue number becomes "#12 (S3.2)"; a dry-run placeholder shows as
+// "?S3.2 (S3.2)" so the second pass is visible; not yet numbered stays "S3.2".
+const ref = (d) => {
+  const n = numbers.get(d)
+  return typeof n === 'number' ? `#${n}` : n
+}
+const link = (d) => (numbers.has(d) ? `${ref(d)} (${d})` : d)
+const storyBody = (epic, s) =>
+  [
+    `Part of **${epic.title}**. Source: \`docs/epics.md\` › ${s.id}.`,
+    s.depends.length ? `**Depends on:** ${s.depends.map(link).join(', ')}` : '**Depends on:** nothing',
+    '',
+    s.body,
+  ].join('\n')
+
+// Pass 1: create every story, in file order. Dependencies on stories not yet
+// numbered are written as plain ids for now.
+const firstBodies = new Map()
 for (const epic of epics) {
   for (const s of epic.stories) {
-    const deps = s.depends.map((d) => (numbers.has(d) ? `#${numbers.get(d)} (${d})` : d))
-    const body = [
-      `Part of **${epic.title}**. Source: \`docs/epics.md\` › ${s.id}.`,
-      deps.length ? `**Depends on:** ${deps.join(', ')}` : '**Depends on:** nothing',
-      '',
-      s.body,
-    ].join('\n')
+    const body = storyBody(epic, s)
+    firstBodies.set(s.id, body)
     numbers.set(s.id, file(s.title, body, s.labels, s.milestone))
   }
 }
 
+// Pass 2: every story now has a number, so rewrite the bodies of the stories
+// this run created wherever a dependency was still a plain id.
 for (const epic of epics) {
-  const tasks = epic.stories.map((s) => `- [ ] #${numbers.get(s.id)} ${s.title}`).join('\n')
+  for (const s of epic.stories) {
+    const number = numbers.get(s.id)
+    if (!created.has(number)) continue
+    const body = storyBody(epic, s)
+    if (body !== firstBodies.get(s.id)) edit(number, s.title, body)
+  }
+}
+
+for (const epic of epics) {
+  const tasks = epic.stories.map((s) => `- [ ] ${ref(s.id)} ${s.title}`).join('\n')
   const milestone = epic.stories[0]?.milestone
   file(`Epic ${epic.title}`, `${epic.intro}\n\n## Stories\n${tasks}\n`, ['epic'], milestone)
 }

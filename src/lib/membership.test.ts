@@ -29,6 +29,10 @@ describe('canInvite', () => {
     expect(canInvite({ status: 'PENDING', depth: 1 })).toBe(false)
     expect(canInvite({ status: 'REMOVED', depth: 0 })).toBe(false)
   })
+
+  it('refuses a deleted account, whose row survives only as a tombstone', () => {
+    expect(canInvite({ status: 'DELETED', depth: 1 })).toBe(false)
+  })
 })
 
 describe('inviteeDepth', () => {
@@ -69,75 +73,77 @@ describe('inviteState', () => {
   const now = new Date('2026-12-01T12:00:00Z')
   const future = new Date('2026-12-08T12:00:00Z')
   const past = new Date('2026-11-30T12:00:00Z')
+  const fresh = { expiresAt: future, usedAt: null, revokedAt: null }
 
-  it('is valid before expiry and unused', () => {
-    expect(inviteState({ expiresAt: future, usedAt: null }, now)).toBe('valid')
+  it('is valid before expiry, unused and unrevoked', () => {
+    expect(inviteState(fresh, now)).toBe('valid')
   })
 
   it('is expired at or after expiresAt', () => {
-    expect(inviteState({ expiresAt: past, usedAt: null }, now)).toBe('expired')
-    expect(inviteState({ expiresAt: now, usedAt: null }, now)).toBe('expired')
+    expect(inviteState({ ...fresh, expiresAt: past }, now)).toBe('expired')
+    expect(inviteState({ ...fresh, expiresAt: now }, now)).toBe('expired')
   })
 
   it('reports used ahead of expired, since a link is single-use for good', () => {
-    expect(inviteState({ expiresAt: past, usedAt: past }, now)).toBe('used')
-    expect(inviteState({ expiresAt: future, usedAt: past }, now)).toBe('used')
+    expect(inviteState({ ...fresh, expiresAt: past, usedAt: past }, now)).toBe('used')
+    expect(inviteState({ ...fresh, usedAt: past }, now)).toBe('used')
+  })
+
+  it('is revoked once revokedAt is set, ahead of used and expired', () => {
+    expect(inviteState({ ...fresh, revokedAt: past }, now)).toBe('revoked')
+    expect(inviteState({ ...fresh, expiresAt: past, revokedAt: past }, now)).toBe('revoked')
+    expect(inviteState({ ...fresh, usedAt: past, revokedAt: past }, now)).toBe('revoked')
   })
 })
 
 describe('requestStage', () => {
-  const createdAt = new Date('2026-12-01T00:00:00Z')
+  // deadlineAt comes from the JoinRequest row (createdAt + Settings.requestTimeoutHours).
+  const deadlineAt = new Date('2026-12-03T00:00:00Z')
   const soon = new Date('2026-12-01T10:00:00Z')
-  const after48h = new Date('2026-12-03T00:00:00Z')
 
-  it('waits for confirmations while some are unanswered and time remains', () => {
-    expect(requestStage([{ answer: 'YES' }, { answer: null }], createdAt, soon)).toBe('confirming')
+  it('waits for confirmations while some are unanswered and the deadline is ahead', () => {
+    expect(requestStage([{ answer: 'YES' }, { answer: null }], deadlineAt, soon)).toBe('confirming')
   })
 
   it('goes to the owner once everyone has answered', () => {
-    expect(requestStage([{ answer: 'YES' }, { answer: 'NO' }], createdAt, soon)).toBe('with_owner')
+    expect(requestStage([{ answer: 'YES' }, { answer: 'NO' }], deadlineAt, soon)).toBe('with_owner')
   })
 
-  it('goes to the owner when the timeout passes, answered or not', () => {
-    expect(requestStage([{ answer: null }, { answer: null }], createdAt, after48h)).toBe('with_owner')
-  })
-
-  it('honours a custom timeout', () => {
-    expect(requestStage([{ answer: null }], createdAt, soon, 10)).toBe('with_owner')
-    expect(requestStage([{ answer: null }], createdAt, soon, 11)).toBe('confirming')
+  it('goes to the owner at or after the deadline, answered or not', () => {
+    expect(requestStage([{ answer: null }, { answer: null }], deadlineAt, deadlineAt)).toBe('with_owner')
+    expect(requestStage([{ answer: null }], deadlineAt, new Date('2026-12-02T23:59:59Z'))).toBe('confirming')
   })
 
   it('goes straight to the owner when no named member matched, as there is no one to wait for', () => {
-    expect(requestStage([], createdAt, soon)).toBe('with_owner')
+    expect(requestStage([], deadlineAt, soon)).toBe('with_owner')
   })
 })
 
 describe('requestWarnings', () => {
-  const createdAt = new Date('2026-12-01T00:00:00Z')
+  const deadlineAt = new Date('2026-12-03T00:00:00Z')
   const soon = new Date('2026-12-01T10:00:00Z')
-  const after48h = new Date('2026-12-03T00:00:00Z')
 
   it('is empty when both named members matched and said yes', () => {
     expect(
-      requestWarnings({ confirmations: [{ answer: 'YES' }, { answer: 'YES' }], namedCount: 2, createdAt, now: soon }),
+      requestWarnings({ confirmations: [{ answer: 'YES' }, { answer: 'YES' }], namedCount: 2, deadlineAt, now: soon }),
     ).toEqual([])
   })
 
   it('flags any no', () => {
     expect(
-      requestWarnings({ confirmations: [{ answer: 'YES' }, { answer: 'NO' }], namedCount: 2, createdAt, now: soon }),
+      requestWarnings({ confirmations: [{ answer: 'YES' }, { answer: 'NO' }], namedCount: 2, deadlineAt, now: soon }),
     ).toEqual(['said_no'])
   })
 
-  it('flags members who never answered once the timeout has passed', () => {
+  it('flags members who never answered once the deadline has passed', () => {
     const c = [{ answer: 'YES' as const }, { answer: null }]
-    expect(requestWarnings({ confirmations: c, namedCount: 2, createdAt, now: soon })).toEqual([])
-    expect(requestWarnings({ confirmations: c, namedCount: 2, createdAt, now: after48h })).toEqual(['no_answer'])
+    expect(requestWarnings({ confirmations: c, namedCount: 2, deadlineAt, now: soon })).toEqual([])
+    expect(requestWarnings({ confirmations: c, namedCount: 2, deadlineAt, now: deadlineAt })).toEqual(['no_answer'])
   })
 
   it('flags a named person who matched no member', () => {
     expect(
-      requestWarnings({ confirmations: [{ answer: 'YES' }], namedCount: 2, createdAt, now: soon }),
+      requestWarnings({ confirmations: [{ answer: 'YES' }], namedCount: 2, deadlineAt, now: soon }),
     ).toEqual(['unmatched_name'])
   })
 })
@@ -171,36 +177,39 @@ describe('normalizeEmail', () => {
 })
 
 describe('isBlocked', () => {
+  // Opaque stand-ins for HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value); blocklist.ts makes the real ones.
   const blocked = [
-    { kind: 'phone' as const, value: '+14155550123' },
-    { kind: 'email' as const, value: 'kara@example.com' },
-    { kind: 'provider' as const, value: 'apple:000123.abc' },
+    { kind: 'phone' as const, valueHmac: 'h-phone-kara' },
+    { kind: 'email' as const, valueHmac: 'h-email-kara' },
+    { kind: 'apple' as const, valueHmac: 'h-apple-kara' },
   ]
 
-  it('matches a phone written differently from how it was blocked', () => {
-    expect(isBlocked({ phone: '(415) 555-0123' }, blocked)).toBe(true)
+  it('matches a blocked Apple sub', () => {
+    expect(isBlocked([{ kind: 'apple', valueHmac: 'h-apple-kara' }], blocked)).toBe(true)
   })
 
-  it('matches an email regardless of case', () => {
-    expect(isBlocked({ email: 'KARA@example.com ' }, blocked)).toBe(true)
+  it('still catches a blocked phone when the person signs in with a fresh provider account', () => {
+    expect(
+      isBlocked(
+        [
+          { kind: 'google', valueHmac: 'h-google-new' },
+          { kind: 'email', valueHmac: 'h-email-new' },
+          { kind: 'phone', valueHmac: 'h-phone-kara' },
+        ],
+        blocked,
+      ),
+    ).toBe(true)
   })
 
-  it('matches a sign-in provider id exactly', () => {
-    expect(isBlocked({ providerId: 'apple:000123.abc' }, blocked)).toBe(true)
-    expect(isBlocked({ providerId: 'apple:000123.ABC' }, blocked)).toBe(false)
+  it('does not match the same value under a different kind', () => {
+    expect(isBlocked([{ kind: 'google', valueHmac: 'h-apple-kara' }], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'email', valueHmac: 'h-phone-kara' }], blocked)).toBe(false)
   })
 
-  it('blocks if any one identity matches', () => {
-    expect(isBlocked({ phone: '+15555550000', email: 'kara@example.com' }, blocked)).toBe(true)
-  })
-
-  it('lets through identities that match nothing, including an empty one', () => {
-    expect(isBlocked({ phone: '+15555550000', email: 'other@example.com' }, blocked)).toBe(false)
-    expect(isBlocked({}, blocked)).toBe(false)
-  })
-
-  it('does not treat a phone value as an email or vice versa', () => {
-    expect(isBlocked({ email: '+14155550123' }, blocked)).toBe(false)
+  it('lets through candidates that match nothing, including none at all', () => {
+    expect(isBlocked([{ kind: 'phone', valueHmac: 'h-phone-other' }], blocked)).toBe(false)
+    expect(isBlocked([], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'phone', valueHmac: 'h-phone-kara' }], [])).toBe(false)
   })
 })
 

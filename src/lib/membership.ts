@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 
-export type MemberStatus = 'PENDING' | 'ACTIVE' | 'REMOVED'
+export type MemberStatus = 'PENDING' | 'ACTIVE' | 'REMOVED' | 'DELETED'
 
 // Owner is depth 0; the PRD caps the tree at two levels below her.
 export const MAX_DEPTH = 2
@@ -34,9 +34,17 @@ export function phraseMatches(input: string, phrase: string): boolean {
   return timingSafeEqual(digest(normalizePhrase(input)), digest(want))
 }
 
-export type InviteState = 'valid' | 'expired' | 'used'
+export type InviteState = 'valid' | 'expired' | 'used' | 'revoked'
 
-export function inviteState(invite: { expiresAt: Date; usedAt: Date | null }, now: Date): InviteState {
+// Precedence is revoked > used > expired. Revoking is a deliberate act (by the inviter, the
+// owner, or removal of the inviter) and must never be masked by a passive state; it normally
+// applies only to unused links, so revoked-and-used means a race and the deliberate act wins.
+// Used beats expired because a link is single-use for good, whatever its date says.
+export function inviteState(
+  invite: { expiresAt: Date; usedAt: Date | null; revokedAt: Date | null },
+  now: Date,
+): InviteState {
+  if (invite.revokedAt) return 'revoked'
   if (invite.usedAt) return 'used'
   return now.getTime() >= invite.expiresAt.getTime() ? 'expired' : 'valid'
 }
@@ -44,20 +52,19 @@ export function inviteState(invite: { expiresAt: Date; usedAt: Date | null }, no
 export type ConfirmationAnswer = 'YES' | 'NO'
 type Confirmation = { answer: ConfirmationAnswer | null }
 
-export const REQUEST_TIMEOUT_HOURS = 48
-
-function timedOut(createdAt: Date, now: Date, timeoutHours: number): boolean {
-  return now.getTime() - createdAt.getTime() >= timeoutHours * 3_600_000
+// deadlineAt is stored on the JoinRequest row when it is created (createdAt +
+// Settings.requestTimeoutHours), so changing the setting never moves a live request's deadline.
+function pastDeadline(deadlineAt: Date, now: Date): boolean {
+  return now.getTime() >= deadlineAt.getTime()
 }
 
 export function requestStage(
   confirmations: Confirmation[],
-  createdAt: Date,
+  deadlineAt: Date,
   now: Date,
-  timeoutHours = REQUEST_TIMEOUT_HOURS,
 ): 'confirming' | 'with_owner' {
   const allAnswered = confirmations.every((c) => c.answer !== null)
-  return allAnswered || timedOut(createdAt, now, timeoutHours) ? 'with_owner' : 'confirming'
+  return allAnswered || pastDeadline(deadlineAt, now) ? 'with_owner' : 'confirming'
 }
 
 export type RequestWarning = 'said_no' | 'no_answer' | 'unmatched_name'
@@ -66,14 +73,13 @@ export function requestWarnings(input: {
   confirmations: Confirmation[]
   // How many people the requester named; fewer confirmations than this means a name matched no one.
   namedCount: number
-  createdAt: Date
+  deadlineAt: Date
   now: Date
-  timeoutHours?: number
 }): RequestWarning[] {
-  const { confirmations, namedCount, createdAt, now, timeoutHours = REQUEST_TIMEOUT_HOURS } = input
+  const { confirmations, namedCount, deadlineAt, now } = input
   const warnings: RequestWarning[] = []
   if (confirmations.some((c) => c.answer === 'NO')) warnings.push('said_no')
-  if (timedOut(createdAt, now, timeoutHours) && confirmations.some((c) => c.answer === null)) {
+  if (pastDeadline(deadlineAt, now) && confirmations.some((c) => c.answer === null)) {
     warnings.push('no_answer')
   }
   if (confirmations.length < namedCount) warnings.push('unmatched_name')
@@ -98,19 +104,18 @@ export function normalizeEmail(input: string): string {
   return input.trim().toLowerCase()
 }
 
-export type BlockedIdentity = { kind: 'phone' | 'email' | 'provider'; value: string }
+// The kinds BlockedIdentity.kind holds (prisma/schema.prisma, ADR 0039).
+export type BlockKind = 'phone' | 'email' | 'apple' | 'google'
+export type BlockEntry = { kind: BlockKind; valueHmac: string }
 
-export function isBlocked(
-  identity: { phone?: string | null; email?: string | null; providerId?: string | null },
-  blocked: BlockedIdentity[],
-): boolean {
-  const candidates: BlockedIdentity[] = []
-  const phone = identity.phone ? normalizePhone(identity.phone) : null
-  if (phone) candidates.push({ kind: 'phone', value: phone })
-  if (identity.email) candidates.push({ kind: 'email', value: normalizeEmail(identity.email) })
-  // Provider subjects are opaque and case-sensitive, so they are compared as given.
-  if (identity.providerId) candidates.push({ kind: 'provider', value: identity.providerId })
-  return candidates.some((c) => blocked.some((b) => b.kind === c.kind && b.value === c.value))
+// Pure set membership. Callers normalise (normalizePhone/normalizeEmail; provider subs are
+// opaque and compared as given) and HMAC under IDENTITY_HMAC_KEY first, in blocklist.ts,
+// because the stored rows are HMACs and never the identities themselves.
+// Every identity the person presents is a candidate, so a new provider account cannot
+// slip past a blocked phone or email.
+export function isBlocked(candidates: BlockEntry[], blocked: BlockEntry[]): boolean {
+  const keys = new Set(blocked.map((b) => `${b.kind}:${b.valueHmac}`))
+  return candidates.some((c) => keys.has(`${c.kind}:${c.valueHmac}`))
 }
 
 function nameTokens(s: string): string[] {

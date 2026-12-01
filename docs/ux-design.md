@@ -103,7 +103,7 @@ An invite code from a link is held through sign-in/verify/terms and consumed at 
 | Route | Screen | Notes |
 |---|---|---|
 | `/` | Sign in | Logo, one line ("Book with Yoyo — by invitation."), Apple + Google buttons, links to terms/privacy |
-| `/i/{code}` | Invite landing | "{Inviter first name} invited you to book with Yoyo." → Sign in. Invalid/expired → friendly message |
+| `/i/{code}` | Invite landing | "{Inviter first name} invited you to book with Yoyo." → Sign in. Any link that can't be used (expired, used, revoked, unknown) → the one generic message "This invite link isn't working. Ask your friend to send you a new one." |
 | `/welcome/phone` | Verify phone | Number → 6-digit code |
 | `/welcome/terms` | Terms | Scrollable summary + full-text links, single "I agree" |
 | `/join` | Request to join | Phrase, your name, two people who know you |
@@ -152,7 +152,7 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 
 1. Friend taps SMS link → `/i/{code}` (iOS universal link opens the app if installed).
 2. Landing: "Kara invited you to book with Yoyo." → **Continue with Apple / Google**.
-3. Verify phone → Terms → server redeems the code → "Welcome! You can book now." → My appointment (empty state with **Book a visit**).
+3. Verify phone → Terms → server redeems the code → "Welcome! You can book now." → My appointment (empty state with **Book a visit**). If the redeem fails (including an invite sent to a different number, which can only be known once the phone is verified), the same generic message as the landing shows: "This invite link isn't working. Ask your friend to send you a new one."
 
 ```
 ┌───────────────────────────┐
@@ -171,12 +171,12 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 └───────────────────────────┘
 ```
 
+The preview says only whether the link is usable, plus the inviter's first name when it is (`{valid, inviterFirstName?}`, ADR 0037). So every unusable link looks the same, and the copy cannot name the inviter:
+
 | Case | Shown |
 |---|---|
-| Expired | "This invite has expired. Ask Kara to send a new one." (+ "Have the secret phrase? Request to join") |
-| Already used | "This invite has already been used. If that was you, just sign in." |
-| Invalid code | "This link doesn't work. Check the text you were sent, or ask the person who invited you." |
-| Sent to a different number (phone-bound invites) | "This invite was sent to a different number. Ask Kara to send it to the number you verified." |
+| Expired, already used, revoked, or unknown code (landing) | "This invite link isn't working. Ask your friend to send you a new one." (+ "Have the secret phrase? Request to join") |
+| Sent to a different number (found only after phone verification, at redeem) | The same: "This invite link isn't working. Ask your friend to send you a new one." |
 | Already a member | Skip straight to home. |
 
 ### 4.2 Request to join (secret phrase)
@@ -325,7 +325,7 @@ Lives in People › Requests, pushed when ready (both members answered or 48h). 
 - Rows per named person: ✓ confirmed / ✗ said no / – no answer / ? no member matched ("No client matched 'Bex'"). Owner sees match details; requester never does.
 - Warnings (in `warning` colour with icon and text): similar name to a removed or blocked person.
 - **Filtered requests never reach Yoyo.** A wrong phrase or a blocked identity (phone/email/sign-in) is filtered server-side: no card, no count, no "refused" list in v1. The requester gets the same neutral decline, on the same clock, as a real one.
-- **Approve** → confirm "Approve Jamie? They'll join as a friend of Kara Lee and can book right away." Approve joins at depth 2; `invitedBy` = the first member who confirmed YES. Client detail then shows "via request (confirmed by Kara Lee)" (or "via request" if Yoyo approved with no YES).
+- **Approve** → confirm "Approve Jamie? They'll join via request (confirmed by Kara Lee) and can book right away." (or "They'll join via request and can book right away." with no YES) Approve joins at depth 2; `invitedBy` = the first member who confirmed YES. Client detail then shows "via request (confirmed by Kara Lee)" (or "via request" if Yoyo approved with no YES).
 - **Decline** → confirm "Decline Jamie? They'll get a polite text. They won't be told why." Declining does **not** block; removing a client does (§4.7). No "block" toggle in v1.
 - After either, the card moves to a "Decided" list (last 30 days), read-only.
 
@@ -400,7 +400,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Book — closed day (tap) | — | — | — | "Yoyo's closed that day." / "That day's taken." (sheet tooltip, no navigation) |
 | Book — times | Chip placeholders | (only on open days, never empty) | Slot taken on submit: "Someone just booked that day. Pick another?" | — |
 | Messages | Spinner in thread | "Say hi to Yoyo — questions about your visit, colours, anything." | Failed send: message shows "Not sent · Tap to retry" | Removed users can't reach it (signed-out flow) |
-| Invite | — | "Invite a friend to book with Yoyo." + form: friend's name + **mobile number** (required; no email). Sends a text and offers the link to your share sheet | "That doesn't look like a mobile number." inline; "That person is already a client." (only revealed to level-1, who already knows them — acceptable; see Q6) | Level-2: tab/route absent |
+| Invite | — | "Invite a friend to book with Yoyo." + form: friend's name + **mobile number** (required; no email). Sends a text and offers the link to your share sheet | "That doesn't look like a mobile number." inline. Inviting someone who is already a client shows "Invite sent" exactly as for anyone else, and no text is sent (ADR 0037; Q6) | Level-2: tab/route absent |
 | Account | Skeleton | — | Save failed: inline under field | New terms: Terms screen stands in front |
 | Declined / removed / blocked | — | "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." + Sign out | — | — |
 | Owner Today | Skeleton | No booking today: "No one booked today. Enjoy the day off." + "Needs you" if any | Banner + retry | Day closed: "You're closed today." |
@@ -468,6 +468,7 @@ Lock-screen privacy: client pushes never include the address; owner message prev
 | Phone in use | That number's already linked to another account. Message us at {support} if that's wrong. |
 | Generic network | Something went wrong on our side. Please try again. |
 | Invite: friend is level-2 trying to invite | (never shown — no entry point) |
+| Invite link can't be used (expired, used, revoked, unknown, or sent to a different number) | This invite link isn't working. Ask your friend to send you a new one. |
 
 Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing copy.
 
@@ -500,11 +501,13 @@ Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing
 6. **Request response is identical** for every phrase/name outcome, including over the rate limit; there is no visible lockout.
 7. **Member-confirmation wording** avoids pronouns: "Kara Lee says you know each other."
 8. **Declined, removed and blocked people see the same neutral screen and text.**
-9. **Approved requesters' `invitedBy`** = first member who confirmed YES (needed for the tree); shown to Yoyo as "via request (confirmed by Kara Lee)" (ADR 0070).
+9. **Approved requesters' `invitedBy`** = first member who confirmed YES (needed for the tree); shown to Yoyo as "via request (confirmed by Kara Lee)" (ADR 0070). The owner tree shows each person's stored depth (level), not how deep they sit in the tree.
 10. **Add-to-calendar files contain no address.**
 11. **Today is never bookable**; no minimum notice and no evening cut-off in v1.
 12. **Filtered requests** (wrong phrase, blocked) never reach Yoyo; declining doesn't block, removing does.
 13. **Invites need the friend's mobile number**; no email invites in v1.
+14. **One generic message for every unusable invite link** (expired, used, revoked, unknown, or sent to a different number): "This invite link isn't working. Ask your friend to send you a new one." (ADR 0037).
+15. **Inviting an existing client** answers "Invite sent" like any other invite and sends no text (ADR 0037).
 
 ## 9. Open UX questions for Yoyo
 
@@ -513,7 +516,7 @@ Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing
 3. **Cancellation cut-off (later):** v1 lets clients change/cancel up to the day before. Want more notice (e.g. 24h) as a later setting?
 4. **Address in the app:** text only (as now), or also show it in the app on the day of the visit?
 5. ~~Wrong-phrase requests~~ Decided for v1: dropped silently. A low-priority "Refused" list could be added later if wanted.
-6. **Inviting someone who's already a client:** OK to tell the inviter "already a client", or say "Invite sent" regardless?
+6. ~~Inviting someone who's already a client~~ Decided for v1: the inviter sees "Invite sent" exactly as for a new person, and no text goes out (ADR 0037: the invite form must not reveal who is a member).
 7. **"Friend" labels:** happy for clients to see nothing about levels at all (current design), with only you seeing "Friend" / "Friend of Kara"?
 8. **Venmo:** is a "Pay on Venmo" button wanted on every visit, or only for clients who've used Venmo before? Cash/other always fine?
 9. **Studio name and tone:** "Yoyo's" as the name in texts, or something else? First-person ("See you tomorrow! — Yoyo") or studio voice?

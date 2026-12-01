@@ -68,7 +68,7 @@ link to it.
 | [0052](0052-claude-with-cost-ceiling-and-rates-table.md) | Claude via the SDK, with a monthly cost ceiling and a `RATES` table | Accepted | Integrations |
 | [0053](0053-facts-in-code-model-narrates.md) | Facts are computed in code; the model only narrates them | Accepted | Integrations |
 | [0054](0054-single-hourly-cron-tick.md) | One hourly cron tick runs every job that is due and not yet done | Accepted | Integrations |
-| [0055](0055-idempotent-sends-via-notice.md) | Every send is idempotent through the `Notice` ledger | Accepted | Integrations |
+| [0055](0055-idempotent-sends-via-notice.md) | Every send is idempotent through the `Notice` ledger | Accepted; reminder key amended by 0071 | Integrations |
 | [0056](0056-provider-seams-with-fakes.md) | External services only through provider seams with fakes | Accepted | Integrations |
 | [0057](0057-local-first-testing-with-fakes.md) | Local-first testing: every flow runs in the iOS Simulator against a local stack | Accepted | Process |
 | [0058](0058-dev-tools-guarded-dev-only.md) | Dev personas and dev tools exist only in dev builds | Accepted | Process |
@@ -84,3 +84,4 @@ link to it.
 | [0068](0068-address-never-shown-in-app.md) | The studio address is never shown in-app; only in the day-before text | Accepted | UX |
 | [0069](0069-identical-neutral-responses.md) | Declined, removed and blocked people see the same neutral response | Accepted | UX |
 | [0070](0070-approved-requester-invited-by-first-confirmer.md) | An approved requester's `invitedBy` is the first member who confirmed | Accepted | Data & time |
+| [0071](0071-reminder-key-includes-visit-date.md) | The reminder's idempotency key includes the visit date | Accepted | Integrations |

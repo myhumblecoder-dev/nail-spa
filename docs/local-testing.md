@@ -71,6 +71,12 @@ has the same list at `http://localhost:3000/dev`.
 4. Open the seeded invite: `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000`
    — she is admitted at depth 2, invited by Kara.
 
+Any invite link that can't be used (the seeded expired one, a used or revoked
+one, a made-up code, or one sent to a different number, which only shows after
+phone verification) gives the same message: "This invite link isn't working.
+Ask your friend to send you a new one." As Kara, inviting an existing client's
+number says "Invite sent" but puts no text in the outbox.
+
 **Request to join** (sign in as Nina after a reset, or use `/dev` on the web)
 
 Enter the phrase `babycakes` and two names ("Kara Lee", "Jen S."). The answer is
@@ -90,9 +96,11 @@ request (confirmed by Kara Lee)".
 **Booking** — Kara already has her one upcoming visit (one at a time), so
 either Change it from Visit, or cancel it and book again (`pnpm db:reset`
 restores the seeded visit the reminder test needs): Book a visit → a day → a time → a service → Book.
-Today is never offered; the calendar starts tomorrow. Try to take a day another
-client holds: you get "That day's taken" (the database unique index, not the
-UI). Change and cancel from Visit. The 90-minute service is disabled for any
+Today is never offered; the calendar starts tomorrow, and every day shows as
+bookable, closed or taken (never by whom). Try to take a day another client
+holds — as Mia after Yoyo clears her pause (Mia is paused in the seed, so she
+otherwise gets "Booking is paused"): you get "That day's taken" (the database
+unique index, not the UI). Change and cancel from Visit. The 90-minute service is disabled for any
 start after 12:30.
 
 **Owner calendar** — as Yoyo: mark a past booking Completed, Paid,
@@ -124,6 +132,8 @@ curl -s -X POST localhost:3000/api/dev/clock -H 'content-type: application/json'
   -d '{"now":"<tomorrow-minus-one>T17:05:00-05:00"}'
 curl -s -H "Authorization: Bearer dev-cron-secret" localhost:3000/api/cron/tick | jq
 # Run it again: every send reports "skipped" — that's idempotency.
+# The key is reminder:<bookingId>:<date>, so a visit moved to another date
+# after its reminder is reminded again the evening before the new date.
 curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-type: application/json'
 ```
 

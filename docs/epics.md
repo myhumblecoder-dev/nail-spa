@@ -73,6 +73,16 @@ GitHub issue (one PR into `develop`, roughly 1–2 days of work) via the
    name matching is code-only — a tie is "no match", no model tie-break (ADR
    0048); FILTERED requests never reach Yoyo, and there is no block-on-decline
    toggle and no refused count; tabs per ADR 0064/0065.
+8. PR #1 review rulings: invite preview is only `{valid, inviterFirstName?}`
+   and every unusable link (expired, used, revoked, unknown, or a different
+   number found after verification) shows one generic message; inviting an
+   existing client answers "Invite sent" and texts nothing (ADR 0037);
+   availability returns `{date, state}` for every date in the window and a
+   non-bookable date's detail is `404 not_bookable` (ADR 0067); the reminder
+   key is `reminder:<bookingId>:<date>` (ADR 0071); Yoyo decides a request
+   only from `WITH_OWNER` (ADR 0003); `membership.isBlocked` compares
+   `{kind, valueHmac}` candidates and `blocklist.ts` owns hashing; moving a
+   visit never counts the visit being moved (`canBook` `moving` context).
 
 Out of scope for v1: AI-drafted refusal wording (static copy from ux §6.3 is
 used), AI tie-breaking in name matching, "Add Apple / Google sign-in" from
@@ -87,7 +97,7 @@ number" on decline, a booking notice / evening cut-off.
 |---|---|---|
 | **M1 Foundation** | Repo guardrails, CI, database + seed, provider fakes, sessions, dev personas, real sign-in (web + iOS), phone, terms, `/me` stage machine, iOS shell (router, persona picker, theme), web shell | Every persona signs in on Simulator and web and lands on the screen for its stage; Nina completes phone `000000` → terms |
 | **M2 Membership** | Invites, join requests, vouching, AI request card, approve/decline, clients, notes, remove/block | Nina redeems the dev invite; Priya's card is approved by Yoyo; Mia removed and sees the neutral screen |
-| **M3 Booking** | Services, settings, availability, book/change/cancel (web + iOS), owner Today/Calendar, closed days, no-shows, payments + Venmo | Kara books, changes, cancels; Mia loses the race on Kara's day (`409 day_taken`); Yoyo marks completed/paid/no-show |
+| **M3 Booking** | Services, settings, availability, book/change/cancel (web + iOS), owner Today/Calendar, closed days, no-shows, payments + Venmo | Kara books, changes, cancels; Yoyo clears Mia's pause (S8.1), then Mia tries Kara's day and gets `409 day_taken`; Yoyo marks completed/paid/no-show |
 | **M4 Communication** | Messages, push registration + routing, cron (reminders, briefing, deadlines, unpaid nudge), real Twilio/APNs, account edit/delete | Clock to 17:05 → tick → reminder in outbox and Simulator banner; tap routes; second tick all `skipped` |
 | **M5 Launch** | Legal pages, review readiness, universal links, production env, TestFlight, App Store | Yoyo running owner mode from TestFlight against production |
 
@@ -368,7 +378,7 @@ Feature: Seed
 - [ ] `prisma/seed.ts` follows architecture §14.4 exactly: Settings (terms v1 text, Venmo `yoyo-nails`, fake address), 4 services (one 90 min), the 7 personas, tree Yoyo → Kara → Mia, Kara→Nina invite with fixed code `DEVINVITE0000000000000` + an expired invite, Priya's `CONFIRMING` request ("Kara Lee" matched/unanswered, "Jen S." unmatched, deadline +47 h) and a second `WITH_OWNER` request with `facts` + `summary`, bookings (Kara tomorrow 10:00 BOOKED; Mia last week COMPLETED unpaid; Mia two NO_SHOW, `noShowCount 2`, `bookingPaused true`; one CANCELLED; one COMPLETED paid; note: architecture §14.4 also seeds "Kara next week", which would give Kara two upcoming bookings against `maxUpcoming=1`, so it is seeded as a COMPLETED paid visit last month instead), closed days (next Sunday; a 3-day range the week after), threads for Kara and Mia, owner note on Mia, Rae REMOVED with `BlockedIdentity` rows.
 - [ ] All dates relative to `todayInStudio(clock.now())`; fixed ids for every row (upsert).
 - [ ] Bookings written through `src/lib/booking.ts` helpers so `dayHold` is consistent.
-- [ ] `src/lib/blocklist.ts` (ADR 0039): `identityHmac(kind, value)` (HMAC-SHA256 under `IDENTITY_HMAC_KEY`, values normalised with `membership.normalizePhone`/`normalizeEmail`), `findBlocked(identities)` (DB lookup by HMAC); pure matching stays in `membership.isBlocked`; `src/lib/codes.ts`: `newCode()` (128-bit base64url), `hashCode(code)` (sha256 hex).
+- [ ] `src/lib/blocklist.ts` (ADR 0039) owns normalising and hashing: `identityHmac(kind, value)` with `kind` ∈ `phone | email | apple | google` (HMAC-SHA256 under `IDENTITY_HMAC_KEY`; phone normalised with `membership.normalizePhone`, email with `normalizeEmail`, provider `sub` as given), `candidatesFor({phone?, emails?, apple?, google?})` → `[{kind, valueHmac}]`, and `findBlocked(candidates)` (DB lookup on `@@unique([kind, valueHmac])`). The pure `membership.isBlocked(candidates, blocked)` compares `{kind, valueHmac}` pairs only and never sees plaintext (that contract is being landed in `membership.ts` separately; build on it, don't re-implement). Seed writes Rae's `BlockedIdentity` rows through `identityHmac`; `src/lib/codes.ts`: `newCode()` (128-bit base64url), `hashCode(code)` (sha256 hex).
 - [ ] Seed prints a persona table and the dev invite link.
 
 **Definition of done**
@@ -992,20 +1002,36 @@ Feature: Invites
   Scenario: Forwarded link
     Given the invite was sent to +15555550104
     When a user verified on +15555550109 redeems it
-    Then I get 403 {"error":"invite_wrong_phone"} and nothing changes
+    Then I get 403 {"error":"invite_not_valid"} and nothing changes
 
-  Scenario: Preview reveals only validity
-    When I POST /api/v1/invites/preview {"code":"bogus"}
-    Then I get 200 {"valid":false}
-    And for a valid code {"valid":true,"inviterFirstName":"Kara","state":"ok"}
+  Scenario: Inviting an existing client looks like any invite
+    Given I am Kara
+    When I POST /api/v1/invites {"name":"Mia Chen","phone":"+15555550102"}
+    Then I get the same 201 body shape as for a new person
+    And the outbox has no text to +15555550102
+
+  Scenario Outline: Preview reveals only validity
+    When I POST /api/v1/invites/preview {"code":"<code>"}
+    Then I get 200 {"valid":false} and no other field
+    Examples:
+      | code                  |
+      | bogus                 |
+      | <the expired invite>  |
+      | <a used invite>       |
+      | <a revoked invite>    |
+
+  Scenario: Preview of a usable code
+    When I POST /api/v1/invites/preview {"code":"DEVINVITE0000000000000"}
+    Then I get 200 {"valid":true,"inviterFirstName":"Kara"} and no other field
 ```
 
 **Acceptance criteria**
 - [ ] `src/lib/invites.ts`: `createInvite(inviter, {name, phone}, now)` (uses `canInvite`, `newCode`, `hashCode`, `expiresAt = now + inviteTtlDays`), `redeemInvite(user, code, now)` (one conditional `updateMany`; depth from `inviteeDepth()`; `toPhone` must equal verified phone; phone + terms required), `inviteListState(invite, now)` → `sent|joined|expired|revoked` built on `membership.inviteState` (extend that function for `revokedAt` rather than re-implementing).
 - [ ] Routes: `POST/GET /api/v1/invites` (C), `DELETE /api/v1/invites/[id]` (C, own unused only; other → 404), `POST /api/v1/invites/preview` (—, rate `invite-preview:ip` 30/h), `POST /api/v1/invites/redeem` (S).
 - [ ] Body schema is `{name, phone}`; phone required, US E.164 (owner decision: no email invites).
-- [ ] Preview states for the landing copy: `ok | expired | used | invalid`; `wrong phone` only reported to the signed-in redeemer.
-- [ ] Invitee already an ACTIVE member (phone match) → 409 `{error:"already_member"}` (ux §5; open question Q6 noted).
+- [ ] Preview returns only `{valid: boolean, inviterFirstName?}` (ADR 0037): `inviterFirstName` only when `valid`; expired, used, revoked and unknown codes are all `{valid:false}` with identical bodies (test compares them byte-for-byte). No `state` field.
+- [ ] Redeem failures — expired, used, revoked, unknown, or `toPhone` ≠ the verified phone — are all one `403 {error:"invite_not_valid"}`; clients show the one generic copy (ux §4.1). A different number is therefore only discovered after phone verification and looks like any other unusable link.
+- [ ] Invitee already an ACTIVE member (phone match) → the same `201` body as any invite (an invite row is created and listed as `sent`), but **no text is sent** (ADR 0037; ux Q6 closed). No `already_member` error exists.
 - [ ] Rate limit `invites:create:user` 10/day → 429.
 - [ ] Text via `notify` with key `invite:<id>`; the response returns `link` once (for the share sheet).
 
@@ -1037,14 +1063,20 @@ Feature: Web invite
     When I finish phone and terms
     Then the site redeems the invite and shows "Welcome! You can book now."
 
-  Scenario Outline: Unhappy landings
+  Scenario Outline: Unhappy landings all look the same
     When I open /i/<code>
-    Then I see "<copy>"
+    Then I see "This invite link isn't working. Ask your friend to send you a new one."
     Examples:
-      | code     | copy                                                     |
-      | expired  | This invite has expired. Ask Kara to send a new one.     |
-      | used     | This invite has already been used. If that was you, just sign in. |
-      | bogus    | This link doesn't work. Check the text you were sent, or ask the person who invited you. |
+      | code      |
+      | expired   |
+      | used      |
+      | revoked   |
+      | bogus     |
+
+  Scenario: Different number is found only after verification
+    Given I opened a valid invite sent to another number and verified my own phone
+    When the site redeems it
+    Then I see "This invite link isn't working. Ask your friend to send you a new one."
 
   Scenario: Level-2 has no invite page
     Given I am Mia
@@ -1054,8 +1086,8 @@ Feature: Web invite
 
 **Acceptance criteria**
 - [ ] `/i/[code]` server page calls preview logic directly (no HTTP hop), sets `ns_invite` (HttpOnly, Lax, 1 h), copy from ux §4.1; already-member → redirect `/`.
-- [ ] After terms (`/welcome/terms` success) and on `/` load with `ns_invite`, POST redeem; map `invite_wrong_phone` to ux copy; clear cookie on any terminal outcome.
-- [ ] `/invite` (level-1 + owner): form name + phone, list of my invites with state and Revoke; on success show the link with a Copy/Share button (`navigator.share` when available).
+- [ ] After terms (`/welcome/terms` success) and on `/` load with `ns_invite`, POST redeem; map `invite_not_valid` to the one generic ux §4.1 copy; clear cookie on any terminal outcome.
+- [ ] `/invite` (level-1 + owner): form name + phone, list of my invites with state and Revoke; on success show the link with a Copy/Share button (`navigator.share` when available). Inviting an existing client shows "Invite sent" like any other.
 
 **Definition of done**
 - [ ] Tests written first (red) and passing: `src/app/i/[code]/InviteLanding.test.tsx`, `src/app/invite/InviteForm.test.tsx`, `src/lib/webInvite.test.ts` (cookie + redeem orchestration)
@@ -1092,12 +1124,12 @@ Feature: iOS invite
 - [ ] `Router` `.invite(code)` stores the code in `AppState.pendingInviteCode`; landing view calls preview; after `stage` reaches `needs_door` (or on `active` already-member) the app redeems, then refreshes `me`.
 - [ ] `Views/Client/InviteView.swift`: form (name, phone), list (sent/joined/expired), swipe to revoke, `ShareLink` with the returned link.
 - [ ] Owner reuses the same view from People "+" (wired in S8.2).
-- [ ] Errors keyed by code: `phone_required`, `already_member`, `invite_wrong_phone`, `too_many_attempts`.
+- [ ] Errors keyed by code: `phone_required`, `invite_not_valid` ("This invite link isn't working. Ask your friend to send you a new one.", the same copy the landing shows for `{valid:false}`), `too_many_attempts`. There is no `already_member` error: inviting an existing client shows "Invite sent".
 
 **Definition of done**
 - [ ] Tests written first (red) and passing: `ios/NailSpaTests/InviteFlowStateTests.swift` (held code through stages), `ios/NailSpaUITests/InviteAcceptUITests.swift`, `ios/NailSpaUITests/InviteCreateUITests.swift`
 - [ ] `scripts/ios-test.sh unit` and `scripts/ios-test.sh ui` green
-- [ ] Verified locally: `pnpm db:reset`; Simulator → Nina via picker → `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000` → phone `000000` → I agree → Visit tab; switch to Kara → Invite tab → send → text in `/dev/outbox`; open that `nailspa://i/…` link from the outbox with a fresh persona to see the wrong-phone copy
+- [ ] Verified locally: `pnpm db:reset`; Simulator → Nina via picker → `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000` → phone `000000` → I agree → Visit tab; switch to Kara → Invite tab → send → text in `/dev/outbox`; open that `nailspa://i/…` link from the outbox with a fresh persona to see the generic "isn't working" copy after phone verification
 - [ ] Docs updated if behaviour/architecture changed
 - [ ] ADR added/superseded if this story makes or changes a decision (see AGENTS.md › Decisions)
 - [ ] PR into `develop` reviewed by the reviewer agent
@@ -1286,6 +1318,11 @@ Feature: Owner decisions
     When Yoyo decides again
     Then she gets 409 {"error":"already_decided"}
 
+  Scenario: A request still CONFIRMING cannot be decided
+    Given Priya's seeded request is CONFIRMING
+    When Yoyo POSTs /api/v1/owner/requests/<id>/decision {"decision":"approve"}
+    Then she gets 409 {"error":"not_ready"} and nothing changes
+
   Scenario: Clients cannot see cards
     When Kara GETs /api/v1/owner/requests
     Then she gets 403
@@ -1294,7 +1331,7 @@ Feature: Owner decisions
 **Acceptance criteria**
 - [ ] `GET /api/v1/owner/requests?status=with_owner|decided|confirming` → cards `{id, name, phoneMasked, createdAt, status, confirmedCount, namedCount, warningsCount}`; decided list limited to the last 30 days.
 - [ ] `GET /api/v1/owner/requests/[id]` → `{…, phone, facts, summary, summaryIsAi}`; FILTERED requests are never returned (404).
-- [ ] `POST /api/v1/owner/requests/[id]/decision {decision: approve|decline}` (unknown keys rejected): conditional update from `WITH_OWNER` (or `CONFIRMING`, so Yoyo needn't wait); approve sets `status ACTIVE`, `depth = REQUEST_DEPTH`, `joinedVia REQUEST`, `admittedAt`; decision is the owner's only.
+- [ ] `POST /api/v1/owner/requests/[id]/decision {decision: approve|decline}` (unknown keys rejected): conditional update from `WITH_OWNER` only (ADR 0003; a `CONFIRMING` request → 409 `not_ready`, a decided one → 409 `already_decided`); approve sets `status ACTIVE`, `depth = REQUEST_DEPTH`, `joinedVia REQUEST`, `admittedAt`; decision is the owner's only.
 - [ ] `invitedById` = the member whose YES `respondedAt` is earliest (null if no YES), `joinedVia REQUEST` (ADR 0070). The owner UI shows "via request (confirmed by Kara Lee)".
 - [ ] FILTERED requests never appear in any owner list or count; decline takes no `block` option.
 - [ ] Texts via `notify` keys `request-approved:<id>`, `request-declined:<id>`.
@@ -1421,7 +1458,7 @@ Feature: Owner request card
 
 **Acceptance criteria**
 - [ ] `Views/Owner/PeopleView.swift` segmented Clients · Requests (Clients placeholder until S8.2), badge = pending count on the People tab.
-- [ ] `Views/Owner/RequestCardView.swift` per ux §4.6: rows ✓/✗/–/? with text (never colour alone), warnings with icon + "Warning:" VoiceOver prefix, summary labelled as AI (or "Summary" when template), Approve/Decline with confirm dialogs.
+- [ ] `Views/Owner/RequestCardView.swift` per ux §4.6: rows ✓/✗/–/? with text (never colour alone), warnings with icon + "Warning:" VoiceOver prefix, summary labelled as AI (or "Summary" when template), Approve/Decline with confirm dialogs, shown only on `WITH_OWNER` cards (a `CONFIRMING` card is read-only, ADR 0003); the approve dialog reads "Approve <name>? They'll join via request (confirmed by Kara Lee) and can book right away." ("They'll join via request and can book right away." with no YES).
 - [ ] Route `/owner/requests/<id>` opens the card.
 - [ ] No "Also block this number" toggle and no "Refused automatically" count (out of scope).
 
@@ -1474,7 +1511,7 @@ Feature: Clients
 
 **Acceptance criteria**
 - [ ] `GET /api/v1/owner/clients?q=&sort=name|last_visit` → active list + collapsed `removed` list; `GET /api/v1/owner/clients/[id]` → header (name, level label "Friend"/"Friend of {inviter}"/"via request (confirmed by {inviter})", phone, member since), next visit, notes, invitedBy, invitees, history, `noShowCount`, `bookingPaused`, request vouchers if `joinedVia REQUEST` (ADR 0070).
-- [ ] `GET /api/v1/owner/tree` → nested `{id, name, depth, status, children}`.
+- [ ] `GET /api/v1/owner/tree` → nested by `invitedById` `{id, name, depth, joinedVia, status, children}`; `depth` is the stored `User.depth`, not the nesting level (an approved requester confirmed by a depth-2 member nests three deep but shows depth 2, ADR 0070).
 - [ ] Notes: `POST /api/v1/owner/clients/[id]/notes {body}`, `PATCH/DELETE /api/v1/owner/notes/[id]` (1–2000 chars).
 - [ ] `src/lib/removal.ts` `removeClient(id, now)` in one transaction as architecture §5.5; cancellations via `src/lib/booking.ts`; owner cannot remove herself (400 `cannot_remove_owner`).
 - [ ] `POST /api/v1/owner/clients/[id]/clear-pause` resets **both** `noShowCount = 0` and `bookingPaused = false` (ADR 0006). `applyNoShow`'s comment in `booking.ts` ("Clearing a pause doesn't reset the count") is corrected in this PR, with a test.
@@ -1548,12 +1585,13 @@ Feature: Availability
     Then startTimes for a 90-minute service are 540, 570, …, 750
     And 780 is not offered
 
-  Scenario: Bookable dates
+  Scenario: Every date in the window has a state
     Given Kara holds tomorrow and next Sunday is closed
     When Mia GETs /api/v1/availability?from=<today>&to=<today+28>
-    Then the response lists bookable dates only
-    And it omits today, tomorrow and next Sunday, with no reason and no name
-    And no date beyond bookingWindowDays is returned
+    Then the response lists every date from tomorrow to the window end as {date, state}
+    And tomorrow is "taken", next Sunday is "closed", and <+3> is "bookable"
+    And today is not listed, nor any date beyond bookingWindowDays
+    And no entry says who holds a day
 
   Scenario: Start times for a date carry the services that fit
     When Mia GETs /api/v1/availability/<+3>
@@ -1566,7 +1604,12 @@ Feature: Availability
 
   Scenario: Changing my own booking
     When Kara GETs /api/v1/availability?from&to&excludeBookingId=<her booking>
-    Then her own day is listed as bookable
+    Then her own day is "bookable"
+
+  Scenario: A closed or taken date has no start times
+    When Mia GETs /api/v1/availability/<next Sunday>
+    Then she gets 404 {"error":"not_bookable"}
+    And the body is identical for /api/v1/availability/<tomorrow> (taken)
 
   Scenario: Studio facts hide secrets
     When a client GETs /api/v1/studio
@@ -1576,15 +1619,15 @@ Feature: Availability
 
 **Acceptance criteria**
 - [ ] `src/lib/availability.ts` pure, composing `booking.ts` (`startTimes`, `bookableDates`) rather than re-implementing it: `datesFor({today, from, to, closedDays, heldDays, settings})` and `startsFor(date, services, settings)` → `[{minute, serviceIds}]` where each id's service ends by `dayEndMinute` (ADR 0005, 0007: the window starts tomorrow; no notice or evening cut-off in v1).
-- [ ] `GET /api/v1/availability?from&to&excludeBookingId?` (C) → `{dates: ["YYYY-MM-DD", …]}` bookable dates only; `from/to` clamped to tomorrow..window.
+- [ ] `GET /api/v1/availability?from&to&excludeBookingId?` (C) → `{dates: [{date: "YYYY-MM-DD", state: "bookable" | "closed" | "taken"}]}` for **every** date from tomorrow to the window end (ADR 0067, architecture §4); `from/to` clamped to that range; `closed` wins over `taken`; `excludeBookingId` (the caller's own booking only) makes its day count as not held.
 - [ ] `GET /api/v1/availability/[date]?excludeBookingId?` (C) → `{date, starts: [{minute, serviceIds}]}`; a date that isn't bookable → 404 `{error:"not_bookable"}` (same body for closed, taken, today, outside window).
 - [ ] `GET /api/v1/studio` (C), `GET /api/v1/services` (C; active, sorted `{id, name, priceCents, durationMinutes}`); demo users see the same calendar but their bookings never hold days.
 - [ ] Never returns who holds a day.
 
 **Definition of done**
-- [ ] Tests written first (red) and passing: `src/lib/availability.test.ts` (edges: 12:30 + 90 min, today excluded, window end, closed and taken omitted, DST day), `src/app/api/v1/studio/route.test.ts`, `src/app/api/v1/services/route.test.ts`, `src/app/api/v1/availability/route.test.ts`, `src/app/api/v1/availability/[date]/route.test.ts`
+- [ ] Tests written first (red) and passing: `src/lib/availability.test.ts` (edges: 12:30 + 90 min, today excluded, window end, closed and taken states, DST day), `src/app/api/v1/studio/route.test.ts`, `src/app/api/v1/services/route.test.ts`, `src/app/api/v1/availability/route.test.ts`, `src/app/api/v1/availability/[date]/route.test.ts`
 - [ ] `pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run` green
-- [ ] Verified locally: `pnpm db:reset`; as Mia `curl "localhost:3000/api/v1/availability?from=<today>&to=<+28>"` → no today, tomorrow or next Sunday; `curl localhost:3000/api/v1/availability/<+3>` → the 90-minute service id last appears at 750
+- [ ] Verified locally: `pnpm db:reset`; as Mia `curl "localhost:3000/api/v1/availability?from=<today>&to=<+28>"` → no today; tomorrow `taken`, next Sunday `closed`, the rest `bookable`; `curl localhost:3000/api/v1/availability/<tomorrow>` → 404 `not_bookable`; `curl localhost:3000/api/v1/availability/<+3>` → the 90-minute service id last appears at 750
 - [ ] Docs updated if behaviour/architecture changed
 - [ ] ADR added/superseded if this story makes or changes a decision (see AGENTS.md › Decisions)
 - [ ] PR into `develop` reviewed by the reviewer agent
@@ -1606,7 +1649,8 @@ Feature: Booking
     And the outbox has my confirmation text and Yoyo's "New booking" push
 
   Scenario: Two people race for one day
-    When Kara and Lee POST the same date at the same moment
+    Given Kara has no upcoming booking and Yoyo has cleared Mia's pause
+    When Kara and Mia POST the same date at the same moment
     Then one gets 201 and the other 409 {"error":"day_taken"}
 
   Scenario: Double tap
@@ -1622,6 +1666,11 @@ Feature: Booking
     When Kara PATCHes her booking to a taken day
     Then she gets 409 day_taken and still holds the original day
 
+  Scenario: Moving is never refused for having a visit
+    Given Kara's one upcoming booking is tomorrow and maxUpcoming is 1
+    When Kara PATCHes it to <+5>
+    Then she gets 200 and holds <+5>, not 409 max_upcoming
+
   Scenario: Cancel
     When Kara DELETEs her booking
     Then it is CANCELLED by CLIENT with dayHold null and Yoyo gets "Cancelled" push
@@ -1633,6 +1682,7 @@ Feature: Booking
 
 **Acceptance criteria**
 - [ ] `src/lib/bookingService.ts`: `createBooking`, `changeBooking`, `cancelBooking` — interactive transaction, `SELECT … FOR UPDATE` on the client's `User` row, then `booking.canBook` (ADR 0005, 0007), service active; `dayHold` always from `booking.dayHoldFor` (ADR 0045); `P2002` on `dayHold` → `409 day_taken`; change/cancel only when `booking.canClientChange` (same-day visits → 409 `same_day_change`, "message Yoyo"); demo user never holds a day and sends no owner alerts (ADR 0023).
+- [ ] `changeBooking` excludes the booking being moved: it calls `booking.canBook` with a `moving: { date }` context (the booking's current date) and passes `upcomingCount` and held days exactly as stored — `canBook` takes the moved visit out itself — so the client's own booking does not count toward `maxUpcoming` and moving never refuses with `has_upcoming`. (`canBook`'s `moving` context is being added in `booking.ts` separately; build on it.)
 - [ ] `BookingRefusal` → HTTP: `paused` 403 `booking_paused`; `has_upcoming` 409 `max_upcoming`; `day_unavailable` 409 `day_closed` or `day_taken` (closed checked first); `too_long` 400 `too_long_for_start`; `outside_window` 400 `outside_window`; `not_active` 403 `forbidden`. No notice or cancellation cut-off beyond "not same-day" in v1. Each carries the ux §6.3 `message`.
 - [ ] Routes: `GET/POST /api/v1/bookings`, `PATCH/DELETE /api/v1/bookings/[id]` (C); `bookingDto` with `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange}`. **No address in any client DTO** (ADR 0068).
 - [ ] Sends via `notify`: client confirmation `booking-confirm:<id>`, change `booking-change:<id>:<n>`, cancel `booking-cancel:<id>`; owner pushes route `/owner/calendar/<date>`. A booking for tomorrow made after 17:00 gets its reminder on the next tick (S11.3).
@@ -1687,7 +1737,7 @@ Feature: Owner calendar
 **Definition of done**
 - [ ] Tests written first (red) and passing: `src/app/api/v1/owner/calendar/route.test.ts`, `src/app/api/v1/owner/today/route.test.ts`, `src/app/api/v1/owner/bookings/[id]/route.test.ts`, `src/app/api/v1/owner/closed-days/[date]/route.test.ts`
 - [ ] `pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run` green
-- [ ] Verified locally: `pnpm db:reset`; as Kara book `+3`; as Yoyo `GET owner/calendar` shows it; PATCH Mia's last-week booking `paid`; PUT closed-day on tomorrow → 409
+- [ ] Verified locally: `pnpm db:reset`; as Yoyo PUT closed-day on tomorrow → 409 (Kara's seeded visit); as Kara cancel her seeded tomorrow visit first (`DELETE /api/v1/bookings/<id>`; with it she'd get `409 max_upcoming`), then book `+3`; as Yoyo `GET owner/calendar` shows it; PATCH Mia's last-week booking `paid`
 - [ ] Docs updated if behaviour/architecture changed (architecture §4 gains `GET owner/today`)
 - [ ] ADR added/superseded if this story makes or changes a decision (see AGENTS.md › Decisions)
 - [ ] PR into `develop` reviewed by the reviewer agent
@@ -1763,7 +1813,7 @@ Feature: iOS booking
 - [ ] `Views/Client/VisitView.swift` (upcoming card, empty state, paused state, past visits placeholder) and `Views/Client/BookView.swift` sheet with day grid → time chips → service `Picker` → sticky summary + Book (ux §4.4); `Calendar` pinned to the studio zone from `/studio`.
 - [ ] `Booking/SlotFormatter.swift` (`660 → "11:00am"`, `"2026-12-04" → "Thu 4 Dec"`), `Booking/BookingDraft.swift` (keeps the service if it still fits after time change, else clears) — pure + tested.
 - [ ] VoiceOver labels per ux §7; Dynamic Type at AX sizes switches to the list layout.
-- [ ] Day grid from `GET /api/v1/availability?from&to` (non-listed dates dimmed, today labelled "Not bookable today"); time chips and the service picker from `GET /api/v1/availability/<date>` — a service is enabled for a time only if its id is in that start's `serviceIds` (no phone-side fit maths).
+- [ ] Day grid from `GET /api/v1/availability?from&to`: `closed` and `taken` dates dimmed with their reason ("Yoyo's closed that day." / "That day's taken.", ux §5), today labelled "Not bookable today", only `bookable` dates selectable; a `404 not_bookable` from the date call (it changed meanwhile) refreshes the grid; time chips and the service picker from `GET /api/v1/availability/<date>` — a service is enabled for a time only if its id is in that start's `serviceIds` (no phone-side fit maths).
 - [ ] Error `message` from the server shown verbatim; `day_taken` refreshes availability.
 - [ ] UI tests start from the seeded state (`scripts/ios-test.sh ui` resets it) and prepare anything else through the public API with the persona's token (e.g. the test `DELETE`s Kara's seeded tomorrow booking before booking) — no new dev-only endpoints.
 
@@ -1791,7 +1841,8 @@ Feature: Owner Today and Calendar
     Then I see "Kara Lee · 10:30am · Gel manicure · $45"
 
   Scenario: Owner marks completed, paid and no-show (smoke)
-    Given yesterday's booking is BOOKED
+    Given the test moves the dev clock two days ahead (POST /api/dev/clock), so Kara's seeded visit is yesterday and still BOOKED
+    And the clock is reset afterwards
     When I open it and tap "Mark completed" then "Paid"
     Then the row shows "Paid"
 
@@ -1809,7 +1860,7 @@ Feature: Owner Today and Calendar
 **Definition of done**
 - [ ] Tests written first (red) and passing: `ios/NailSpaTests/OwnerDayStateTests.swift` (booking status → available actions), `ios/NailSpaUITests/OwnerCalendarUITests.swift`
 - [ ] `scripts/ios-test.sh unit` and `scripts/ios-test.sh ui` green
-- [ ] Verified locally (the vertical slice): `pnpm db:reset`; Simulator → Kara → book `+3` → picker → Yoyo → Calendar → `+3` shows Kara; mark Mia's last-week visit Paid; `scripts/sim-push.sh /owner/calendar/<+3> "New booking" "Kara · …"` opens that day
+- [ ] Verified locally (the vertical slice): `pnpm db:reset`; Simulator → Kara → cancel her seeded tomorrow visit first (else Book shows "one visit at a time") → book `+3` → picker → Yoyo → Calendar → `+3` shows Kara; mark Mia's last-week visit Paid; `scripts/sim-push.sh /owner/calendar/<+3> "New booking" "Kara · …"` opens that day
 - [ ] Docs updated if behaviour/architecture changed
 - [ ] ADR added/superseded if this story makes or changes a decision (see AGENTS.md › Decisions)
 - [ ] PR into `develop` reviewed by the reviewer agent
@@ -1915,11 +1966,15 @@ Feature: Web booking
 
   Scenario: Day taken meanwhile
     Then I see "Someone just booked that day. Pick another?"
+
+  Scenario: Closed day
+    When I move focus to next Sunday
+    Then it is announced as "Yoyo's closed that day." and cannot be chosen
 ```
 
 **Acceptance criteria**
 - [ ] `/` (active client): appointment card, Change/Cancel, past visits, pay card (`https://venmo.com/<handle>?txn=pay&amount=…&note=…` on web), paused state, vouch card (from S7.5).
-- [ ] `/book`: one page, progressive day (`role="grid"`, arrow keys; dates from `GET /api/v1/availability?from&to`) → time (`radiogroup`, from `GET /api/v1/availability/<date>`) → `<select>` service (options not in that start's `serviceIds` disabled with reason) → sticky summary + Book; `?change=<id>` mode with "Move my visit"; `.ics` download with no address.
+- [ ] `/book`: one page, progressive day (`role="grid"`, arrow keys; dates and their `bookable`/`closed`/`taken` state from `GET /api/v1/availability?from&to`, non-bookable days `aria-disabled` with the reason announced) → time (`radiogroup`, from `GET /api/v1/availability/<date>`) → `<select>` service (options not in that start's `serviceIds` disabled with reason) → sticky summary + Book; `?change=<id>` mode with "Move my visit"; `.ics` download with no address.
 - [ ] Cancel uses `<dialog>` with ux §4.5 copy.
 
 **Definition of done**
@@ -2082,7 +2137,7 @@ Feature: Devices and APNs
 
 **Acceptance criteria**
 - [ ] `POST /api/v1/devices {token, apnsEnv: sandbox|production}`, `DELETE /api/v1/devices {token}` (S); `devices.ts` stores `apnsEnv`, reassigns on conflict.
-- [ ] `push.ts` `sendPushNotification` gains `route`, `threadId?`, `collapseId?` and a per-call host by env; `src/lib/providers/apns.ts` implements `PushProvider` over it.
+- [ ] `push.ts` fixes (Roughly's version omits both): `sendPushNotification` puts `route` in the payload (top level, beside `aps`; AGENTS.md: every push carries a `route`), plus `threadId?`, `collapseId?`; the APNs host is chosen per token from `DeviceToken.apnsEnv` (`sandbox` → `api.sandbox.push.apple.com`, `production` → `api.push.apple.com`), not from a global env var; `src/lib/providers/apns.ts` implements `PushProvider` over it.
 - [ ] Sign-out (`auth/signout`) accepts optional `{deviceToken}` and deletes it.
 
 **Definition of done**
@@ -2135,7 +2190,7 @@ Feature: Cron tick
 - [ ] `src/lib/jobs.ts`: registry `{name, dueAt(studioNow, settings) → boolean, run(now)}`; `runDueJobs(now)` returns `{studioDate, studioMinute, jobs: {<name>: {sent, skipped, failed}}}`; failed Notices with `attempts < 3` are retried by the job that owns their key.
 - [ ] Jobs in this story: `requestDeadlines` (any tick), `rateLimitCleanup` (any tick). Reminder, unpaid and briefing jobs register in S11.3/S11.4.
 - [ ] `GET /api/cron/tick` (bearer `CRON_SECRET`, `timingSafeEqual`), uses `clock.now()`.
-- [ ] Plan is Vercel Pro with the hourly tick; daily fallback per ADR 0054: on Vercel Hobby the schedule becomes `0 1 * * *` (01:00 UTC = 20:00 EST / 21:00 EDT), late enough that the 17:00 reminder, 18:00 unpaid nudge and 19:00 briefing are all due in both DST offsets (a "~21:00 UTC" schedule would be 16:00 EST and miss them). Test proves both offsets.
+- [ ] Plan is Vercel Pro with the hourly tick; daily fallback per ADR 0054: on Vercel Hobby the schedule becomes `0 1 * * *` (01:00 UTC = 20:00 EST / 21:00 EDT), late enough that the 17:00 reminder, 18:00 unpaid nudge and 19:00 briefing are all due in both DST offsets (a "~21:00 UTC" schedule would be 16:00 EST and miss them). Test proves both offsets. Note: Vercel Hobby **rejects** an hourly cron at deploy time (the deploy fails), so the fallback is never automatic: switching `vercel.json` to `0 1 * * *` is a manual change, needed only if the project ever leaves Pro. We are on Pro.
 
 **Definition of done**
 - [ ] Tests written first (red) and passing: `src/lib/jobs.test.ts` (due logic, both DST offsets, daily-only schedule), `src/app/api/cron/tick/route.test.ts`
@@ -2171,6 +2226,13 @@ Feature: Reminders
     Given the booking was cancelled at 16:00
     Then no reminder is sent
 
+  Scenario: Moved after the reminder → reminded again for the new date
+    Given Kara was reminded at 17:05 for tomorrow (key reminder:<id>:<tomorrow>)
+    And she moves the visit to <+5>
+    When the clock is 17:05 on <+4> and the tick runs
+    Then she gets a new reminder with the address for <+5> (key reminder:<id>:<+5>)
+    And a second tick that evening reports it "skipped"
+
   Scenario: Unpaid nudge
     Given today's visit is COMPLETED and unpaid
     And the clock is 18:05 studio time
@@ -2179,7 +2241,7 @@ Feature: Reminders
 ```
 
 **Acceptance criteria**
-- [ ] Job `reminders` (ADR 0068): due when studio hour ≥ 17; BOOKED bookings for `addDays(today, 1)`, not demo; key `reminder:<bookingId>`; SMS uses `reminderText` (the only text with the address); push has no address.
+- [ ] Job `reminders` (ADR 0068): due when studio hour ≥ 17; BOOKED bookings for `addDays(today, 1)`, not demo; key `reminder:<bookingId>:<date>` (ADR 0071, amending ADR 0055's example), so a visit moved after its reminder is reminded again for the new date; SMS uses `reminderText` (the only text with the address); push has no address.
 - [ ] Job `unpaidNudge`: due at studio hour ≥ 18; today's COMPLETED-unpaid or still-BOOKED-past-end bookings; one push per day key `unpaid:<date>` (names the first client and the count); owner text only if she has no device.
 - [ ] The unpaid nudge is an owner **push** at 18:00 studio time (ux §4.9/§6.2), not a text (text only as the no-device fallback above).
 
@@ -2359,7 +2421,7 @@ Feature: Account
 - [ ] `PATCH /api/v1/me {name}` (S, 1–60 chars).
 - [ ] Phone change for ACTIVE users reuses `phone/start` + `phone/check`: a number on another live user → 409 `phone_in_use`; linking (architecture §2.4) only applies to empty PENDING users; blocked number → 403 `{error:"phone_unavailable"}` without changing anything.
 - [ ] `src/lib/deletion.ts` `deleteAccount(userId, now)` per architecture §5.1 (tombstone) in one transaction; `BlockedIdentity` rows untouched.
-- [ ] `src/lib/providers/appleRevoke.ts` (real: mint client-secret JWT from `APPLE_SIWA_KEY_ID`/`APPLE_SIWA_PRIVATE_KEY`/`APNS_TEAM_ID`, exchange code at `/auth/token`, POST `/auth/revoke`; fake: outbox entry kind `revoke`). Failure is logged and does not block deletion. New env vars added to `.env.example` and architecture §8.4.
+- [ ] `src/lib/providers/appleRevoke.ts` (real: mint client-secret JWT from `AUTH_APPLE_KEY_ID`/`AUTH_APPLE_PRIVATE_KEY`/`APNS_TEAM_ID`, exchange code at `/auth/token`, POST `/auth/revoke`; fake: outbox entry kind `revoke`). Failure is logged and does not block deletion. These env vars are already in `.env.example` and architecture §8.4; don't rename them.
 
 **Definition of done**
 - [ ] Tests written first (red) and passing: `src/lib/deletion.test.ts`, `src/lib/providers/appleRevoke.test.ts`, extend `src/app/api/v1/me/route.test.ts`, extend `src/app/api/v1/phone/check/route.test.ts`
@@ -2528,8 +2590,9 @@ Feature: Production environment
 
 **Acceptance criteria**
 - [ ] `src/lib/envCheck.ts` + call from `scripts/vercel-build.mjs` (production only): required vars from architecture §8.4 plus `APP_URL`, `OWNER_PHONE`, client IDs, `APNS_BUNDLE_ID=dev.myhumblecoder.nailspa`, `LLM_MODEL` in `RATES`.
-- [ ] `docs/launch-runbook.md`: Vercel project on Pro with the hourly tick (Hobby fallback `0 1 * * *` per ADR 0054), Neon integration with per-scope `DATABASE_URL` and how to verify both scopes, domain + `APP_URL`, Apple Services ID domain/return URLs, Google Web + iOS clients, Twilio Verify (US-only, Fraud Guard) + Messaging Service (A2P status from S1.2), APNs key, SIWA key, Anthropic key, which vars are Sensitive (not `LLM_MODEL`), owner bootstrap (Yoyo verifies `OWNER_PHONE` first).
+- [ ] `docs/launch-runbook.md`: Vercel project on Pro with the hourly tick (Hobby fallback `0 1 * * *` per ADR 0054), Neon integration with per-scope `DATABASE_URL` and how to verify both scopes, domain + `APP_URL`, Apple Services ID domain/return URLs, Google Web + iOS clients, Twilio Verify (US-only, Fraud Guard) + Messaging Service (A2P status from S1.2), APNs key, SIWA key (`AUTH_APPLE_KEY_ID`/`AUTH_APPLE_PRIVATE_KEY`), Anthropic key, which vars are Sensitive (not `LLM_MODEL`), owner bootstrap (Yoyo verifies `OWNER_PHONE` first).
 - [ ] Every step that touches Vercel, Apple, Google, Twilio or Anthropic is marked **owner** and done by the owner (AGENTS.md "Ask first").
+- [ ] The runbook's pre-launch checklist has **Yoyo sets her own secret phrase** (Settings › Joining) before any client is told about the request door: the default `babycakes` is in this repo (seed, PRD, docs) and so is not secret.
 
 **Definition of done**
 - [ ] Tests written first (red) and passing: `src/lib/envCheck.test.ts`

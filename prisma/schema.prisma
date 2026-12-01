@@ -77,6 +77,8 @@ model User {
   /// Owner-only. Who vouched for this member: the inviter for an invite; for an
   /// approved request (joinedVia = REQUEST) the first member who confirmed YES,
   /// so the tree has no orphans (owner UI: "via request (confirmed by X)").
+  /// The owner tree shows the stored depth, not the nesting level: a requester
+  /// confirmed by a depth-2 member nests three deep but is still depth 2.
   /// Null for the owner, and for a request Yoyo approved with no YES.
   /// See docs/adrs/0070.
   invitedById String?
@@ -171,7 +173,8 @@ model DeviceToken {
 /// A plain sha256 of a phone number is brute-forced in minutes, hence the key.
 model BlockedIdentity {
   id        String   @id @default(cuid())
-  /// "phone" | "email" | "apple" | "google"
+  /// "phone" | "email" | "apple" | "google". Hashed by src/lib/blocklist.ts
+  /// (identityHmac); membership.isBlocked compares {kind, valueHmac} pairs.
   kind      String
   valueHmac String
   /// Name at removal, in plaintext, so a later request with a similar name can
@@ -399,7 +402,7 @@ model ClientNote {
 // ---- Plumbing -------------------------------------------------------------------
 
 /// Idempotency ledger for every scheduled or fan-out send. The key names the
-/// event, not the attempt ("reminder:<bookingId>", "briefing:2026-12-01"), and
+/// event, not the attempt ("reminder:<bookingId>:<date>", "briefing:2026-12-01"), and
 /// is claimed by insert before anything is sent, so a cron run that overlaps or
 /// retries another cannot text a client twice.
 model Notice {
@@ -442,7 +445,7 @@ model RateLimit {
 /// reprice history.
 model AiUsage {
   id           String   @id @default(cuid())
-  /// "card" | "briefing" | "wording" (name matching is code, not the model)
+  /// "card" | "briefing" (name matching is code, not the model)
   purpose      String
   model        String
   inputTokens  Int?

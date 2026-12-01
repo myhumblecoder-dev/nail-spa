@@ -116,6 +116,7 @@ describe('canBook', () => {
   it('refuses clients who are not active members', () => {
     expect(canBook({ ...client, status: 'PENDING' }, ctx)).toEqual({ ok: false, reason: 'not_active' })
     expect(canBook({ ...client, status: 'REMOVED' }, ctx)).toEqual({ ok: false, reason: 'not_active' })
+    expect(canBook({ ...client, status: 'DELETED' }, ctx)).toEqual({ ok: false, reason: 'not_active' })
   })
 
   it('refuses a paused client', () => {
@@ -149,6 +150,31 @@ describe('canBook', () => {
     expect(canBook(client, { ...ctx, startMinute: 13 * 60 })).toEqual({ ok: true })
   })
 
+  describe('moving a visit', () => {
+    // Kara's only upcoming visit is on Dec 10, so her own booking holds that day.
+    const kara = { ...client, upcomingCount: 1 }
+    const withKara = { ...ctx, heldDays: new Set(['2026-12-06', '2026-12-10']), moving: { date: '2026-12-10' } }
+
+    it('lets Kara move her only upcoming visit to another free day', () => {
+      expect(canBook(kara, { ...withKara, date: '2026-12-04' })).toEqual({ ok: true })
+    })
+
+    it('lets her keep the day and change the time, since the held day is her own', () => {
+      expect(canBook(kara, { ...withKara, date: '2026-12-10', startMinute: 12 * 60 })).toEqual({ ok: true })
+    })
+
+    it('refuses moving onto a day another booking holds', () => {
+      expect(canBook(kara, { ...withKara, date: '2026-12-06' })).toEqual({ ok: false, reason: 'day_unavailable' })
+    })
+
+    it('still refuses a new booking when she is not moving one', () => {
+      expect(canBook(kara, { ...withKara, moving: undefined, date: '2026-12-04' })).toEqual({
+        ok: false,
+        reason: 'has_upcoming',
+      })
+    })
+  })
+
   it('reports who-you-are problems before what-you-picked problems', () => {
     expect(canBook({ ...client, bookingPaused: true }, { ...ctx, date: '2026-12-05' })).toEqual({
       ok: false,
@@ -158,14 +184,21 @@ describe('canBook', () => {
 })
 
 describe('dayHoldFor', () => {
+  const real = { demo: false }
+
   it('holds the day for bookings that occupy the chair', () => {
-    expect(dayHoldFor('BOOKED', '2026-12-04')).toBe('2026-12-04')
-    expect(dayHoldFor('COMPLETED', '2026-12-04')).toBe('2026-12-04')
+    expect(dayHoldFor('BOOKED', '2026-12-04', real)).toBe('2026-12-04')
+    expect(dayHoldFor('COMPLETED', '2026-12-04', real)).toBe('2026-12-04')
   })
 
   it('releases the day for cancelled and no-show bookings', () => {
-    expect(dayHoldFor('CANCELLED', '2026-12-04')).toBeNull()
-    expect(dayHoldFor('NO_SHOW', '2026-12-04')).toBeNull()
+    expect(dayHoldFor('CANCELLED', '2026-12-04', real)).toBeNull()
+    expect(dayHoldFor('NO_SHOW', '2026-12-04', real)).toBeNull()
+  })
+
+  it('never holds a day for a demo user, so App Review cannot take a real client\'s day', () => {
+    expect(dayHoldFor('BOOKED', '2026-12-04', { demo: true })).toBeNull()
+    expect(dayHoldFor('COMPLETED', '2026-12-04', { demo: true })).toBeNull()
   })
 })
 

@@ -73,6 +73,10 @@ export type BookingContext = {
   date: string
   startMinute: number
   durationMinutes: number
+  // Set when the client is moving an existing BOOKED visit rather than adding one. Pass the
+  // counts and held days exactly as stored (that visit included): canBook takes the visit
+  // out itself, so it frees its own day and doesn't count against maxUpcoming.
+  moving?: { date: string }
 }
 
 // The server's final check on Book. Account problems come first so the client sees the
@@ -85,13 +89,15 @@ export function canBook(
 
   if (client.status !== 'ACTIVE') return refuse('not_active')
   if (client.bookingPaused) return refuse('paused')
-  if (client.upcomingCount >= ctx.maxUpcoming) return refuse('has_upcoming')
+  const upcoming = ctx.moving ? client.upcomingCount - 1 : client.upcomingCount
+  if (upcoming >= ctx.maxUpcoming) return refuse('has_upcoming')
 
   if (!inWindow(ctx.date, ctx.today, ctx.windowDays)) return refuse('outside_window')
   const offGrid = (ctx.startMinute - ctx.dayStartMinute) % ctx.stepMinutes !== 0
   if (offGrid || ctx.startMinute < ctx.dayStartMinute) return refuse('outside_window')
 
-  if (ctx.closedDays.has(ctx.date) || ctx.heldDays.has(ctx.date)) return refuse('day_unavailable')
+  const heldByOther = ctx.heldDays.has(ctx.date) && ctx.date !== ctx.moving?.date
+  if (ctx.closedDays.has(ctx.date) || heldByOther) return refuse('day_unavailable')
   if (ctx.startMinute + ctx.durationMinutes > ctx.dayEndMinute) return refuse('too_long')
   return { ok: true }
 }
@@ -100,7 +106,10 @@ export type BookingStatus = 'BOOKED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'
 
 // dayHold is the unique column behind one-client-per-day. A completed visit still occupies
 // its day; cancelling or a no-show frees it so the owner's records never block a rebooking.
-export function dayHoldFor(status: BookingStatus, date: string): string | null {
+// The demo (App Review) account never holds a day: a reviewer booking must not take a real
+// client's day, and its bookings are hidden from Yoyo's calendar anyway (User.isDemo).
+export function dayHoldFor(status: BookingStatus, date: string, opts: { demo: boolean }): string | null {
+  if (opts.demo) return null
   return status === 'BOOKED' || status === 'COMPLETED' ? date : null
 }
 

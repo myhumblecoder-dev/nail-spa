@@ -284,10 +284,10 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 
 | Method & path | Caller | Purpose |
 |---|---|---|
-| `POST /api/v1/invites/preview` | — | `{code}` → `{valid, inviterFirstName}`. POST so the code stays out of logs |
-| `POST /api/v1/invites/redeem` | S | `{code}` → admit at inviter depth + 1. Needs phone = `toPhone`, terms accepted |
+| `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked and unknown codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs |
+| `POST /api/v1/invites/redeem` | S | `{code}` → admit at inviter depth + 1. Needs phone = `toPhone`, terms accepted. Any failure (expired, used, revoked, unknown, or sent to a different number) is one `403 {error: "invite_not_valid"}`, shown as the same generic copy |
 | `GET /api/v1/invites` | C | My invites and their state (sent / joined / expired) |
-| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → texts the link; returns the link once for the share sheet |
+| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → texts the link; returns the link once for the share sheet. If the number already belongs to a client, the answer is the same "Invite sent" and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md)) |
 | `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite |
 | `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}` |
 | `GET /api/v1/confirmations` | C | Vouch questions waiting for me |
@@ -299,8 +299,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 |---|---|---|
 | `GET /api/v1/studio` | C | Public studio facts: name, owner name, timezone, window, step, Venmo handle. No address, no phrase |
 | `GET /api/v1/services` | C | Active menu |
-| `GET /api/v1/availability?from&to` | C | Bookable dates in the range (tomorrow → window end); every other date says `closed` / `taken` / `outside_window`. Never who |
-| `GET /api/v1/availability/[date]` | C | Start times for that date, each listing the active `serviceIds` that fit (end by close). Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)) |
+| `GET /api/v1/availability?from&to` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` clamped to that range). Never who holds a day |
+| `GET /api/v1/availability/[date]` | C | Start times for that date, each listing the active `serviceIds` that fit (end by close). Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, today, outside the window) → `404 {error: "not_bookable"}` |
 | `GET /api/v1/bookings` | C | My upcoming + past. Never the address |
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}`; 409 `day_taken` on the unique index |
 | `PATCH /api/v1/bookings/[id]` | C | Change day/time/service |
@@ -319,9 +319,9 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
 | `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false |
-| `GET owner/tree` | The invite tree |
+| `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
 | `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
-| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` |
+| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}`; only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)), else 409 |
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu |
 | `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address |
 | `GET owner/threads`, `GET/POST owner/threads/[clientId]` | Message inbox and replies |
@@ -460,6 +460,13 @@ to `User`, so it survives deletion by construction. **`IDENTITY_HMAC_KEY` must
 never be rotated** — doing so silently unblocks everyone. It is deliberately not
 derived from `AUTH_SECRET`, which may need rotating.
 
+Code split: `src/lib/blocklist.ts` owns normalising (phone to E.164, email
+lower-cased) and hashing (`identityHmac(kind, value)`), and turns a person's
+identities into candidates `{kind, valueHmac}` with `kind` one of
+`phone | email | apple | google` (the same values as `BlockedIdentity.kind`).
+The pure `membership.isBlocked(candidates, blocked)` only compares
+`{kind, valueHmac}` pairs; it never sees a plaintext value.
+
 Checks: at sign-in (provider `sub`, email) and at phone verification (phone). A
 hit gives the same neutral screen as any refusal, in the UX wording: "Thanks for
 your interest in Yoyo's. She isn't able to take new clients right now." + Sign
@@ -503,7 +510,7 @@ that is **due and not yet done**:
 
 | Job | Due when (studio-local) | Notice key |
 |---|---|---|
-| Day-before reminder to each client with a `BOOKED` booking tomorrow (text with address + push) | hour ≥ 17 | `reminder:<bookingId>` |
+| Day-before reminder to each client with a `BOOKED` booking tomorrow (text with address + push) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date) |
 | Owner evening briefing (push, `Briefing` row) | hour ≥ 19 | `briefing:<tomorrow>` |
 | End-of-day unpaid nudge to the owner, push only (today's `COMPLETED` & unpaid, or still `BOOKED`) | hour ≥ 18 | `unpaid:<today>` |
 | Request deadline: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` + owner push; `FILTERED` past → `DECLINED` + neutral text | any tick | `request-card:<id>`, `request-declined:<id>` |
