@@ -1,5 +1,6 @@
 import type { Prisma, Settings } from '@prisma/client'
 import { admissionStage, canInvite, type Stage } from '@/lib/membership'
+import { canClientChange } from '@/lib/booking'
 import { maskPhone } from '@/lib/phone'
 
 // Every client response is built here from an explicit select, never a raw
@@ -114,5 +115,58 @@ export function serviceDto(service: ServiceDto): ServiceDto {
     name: service.name,
     priceCents: service.priceCents,
     durationMinutes: service.durationMinutes,
+  }
+}
+
+/**
+ * One of the caller's own bookings. The snapshots, never the live service
+ * (ADR 0046), and never the address (ADR 0068), the client, the day hold or
+ * how often it was changed.
+ */
+export const BOOKING_SELECT = {
+  id: true,
+  date: true,
+  startMinute: true,
+  serviceName: true,
+  durationMinutes: true,
+  priceCents: true,
+  status: true,
+  paidAt: true,
+} satisfies Prisma.BookingSelect
+
+export type BookingRow = Prisma.BookingGetPayload<{ select: typeof BOOKING_SELECT }>
+
+export type BookingDto = {
+  id: string
+  date: string
+  startMinute: number
+  serviceName: string
+  durationMinutes: number
+  priceCents: number
+  status: BookingRow['status']
+  paid: boolean
+  /** Show "Pay Yoyo on Venmo": the visit has ended (or Yoyo marked it completed) and is unpaid (ux §4.9). */
+  canPay: boolean
+  /** Change and Cancel are offered: booked and not today or earlier (ADR 0007). */
+  canChange: boolean
+}
+
+/** `at` is the studio's today and minute of day now (studioTime.studioDateAndMinute). */
+export function bookingDto(booking: BookingRow, at: { today: string; minute: number }): BookingDto {
+  const paid = booking.paidAt !== null
+  const ended =
+    booking.date < at.today ||
+    (booking.date === at.today && booking.startMinute + booking.durationMinutes <= at.minute)
+  return {
+    id: booking.id,
+    date: booking.date,
+    startMinute: booking.startMinute,
+    serviceName: booking.serviceName,
+    durationMinutes: booking.durationMinutes,
+    priceCents: booking.priceCents,
+    status: booking.status,
+    paid,
+    canPay: !paid && (booking.status === 'COMPLETED' || (booking.status === 'BOOKED' && ended)),
+    canChange: canClientChange(booking, at.today),
   }
 }

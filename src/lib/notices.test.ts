@@ -115,4 +115,16 @@ describe('noticeKey', () => {
     expect(noticeKey.reminder('b1', '2026-12-04')).toBe('reminder:b1:2026-12-04')
     expect(noticeKey.reminder('b1', '2026-12-05')).not.toBe(noticeKey.reminder('b1', '2026-12-04'))
   })
+
+  it('client booking events: one confirm and one cancel per booking, one change text per change', () => {
+    expect(noticeKey.bookingChange('b1', 1)).toBe('booking-change:b1:1')
+    expect(noticeKey.bookingChange('b1', 2)).not.toBe(noticeKey.bookingChange('b1', 1))
+    expect(noticeKey.bookingCancel('b1')).toBe('booking-cancel:b1')
+  })
+
+  it("owner alerts have their own keys, so they never collide with the client's", () => {
+    expect(noticeKey.ownerNewBooking('b1')).toBe('owner-new-booking:b1')
+    expect(noticeKey.ownerBookingMoved('b1', 1)).toBe('owner-booking-moved:b1:1')
+    expect(noticeKey.ownerBookingCancelled('b1')).toBe('owner-booking-cancelled:b1')
+  })
 })
