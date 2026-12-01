@@ -1,6 +1,6 @@
 # 0083. Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking
 
-- Status: Accepted
+- Status: Accepted; partly superseded by [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md) (undoing a no-show after a clear-pause)
 - Date: 2026-12-01
 - Deciders: Owner (BotGuild AI LLC; rulings on the no-show undo, "Former client", the 92-day range, paid only once the day has come, complete/no-show only after the start time, no "moved" after "cancelled"), orchestrator, server-engineer (S9.3)
 - Supersedes: [0077](0077-client-booking-writes-keys-and-upcoming.md) in part (the client row lock is `FOR NO KEY UPDATE`, not `FOR UPDATE`; a change's notices are skipped when a later change has committed or the visit is no longer `BOOKED`, where 0077 had "every change gets exactly one text"), and [0045](0045-one-client-per-day-unique-dayhold.md) in part (an undone no-show is `COMPLETED` with `dayHold = null`, where 0045 had every `COMPLETED` visit holding its day). The rest of both stands.

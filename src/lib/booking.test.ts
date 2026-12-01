@@ -12,6 +12,9 @@ import {
   ownerTransition,
   undoNoShow,
   undoneNoShowState,
+  clearPause,
+  missCountsSinceClear,
+  cancelledOnRemoval,
 } from './booking'
 
 describe('undoNoShow', () => {
@@ -348,5 +351,89 @@ describe('ownerTransition', () => {
   it('unpaid: clears a mark made by mistake, whatever the status', () => {
     expect(ownerTransition(visit('COMPLETED', TODAY, true), 'unpaid', AT)).toEqual({ kind: 'paid', paid: false })
     expect(ownerTransition(visit('CANCELLED', TODAY, true), 'unpaid', AT)).toEqual({ kind: 'paid', paid: false })
+  })
+})
+
+describe('clearPause (ADR 0006, 0088)', () => {
+  it('resets both the count and the pause, and records when, for a fresh start', () => {
+    const at = new Date('2026-12-01T15:00:00Z')
+    expect(clearPause(at)).toEqual({ noShowCount: 0, bookingPaused: false, pauseClearedAt: at })
+  })
+
+  it('a no-show after a clear counts from zero again: one miss does not re-pause', () => {
+    const cleared = clearPause(new Date('2026-12-01T15:00:00Z'))
+    expect(applyNoShow(cleared, 2)).toEqual({ noShowCount: 1, bookingPaused: false })
+  })
+})
+
+describe('missCountsSinceClear (ADR 0088)', () => {
+  const cleared = new Date('2026-11-20T12:00:00Z')
+
+  it('counts every miss when the pause was never cleared', () => {
+    expect(missCountsSinceClear(new Date('2026-11-01T12:00:00Z'), null)).toBe(true)
+    expect(missCountsSinceClear(null, null)).toBe(true)
+  })
+
+  it('counts a miss marked after the last clear', () => {
+    expect(missCountsSinceClear(new Date('2026-11-25T12:00:00Z'), cleared)).toBe(true)
+  })
+
+  it('does not count a miss marked before the last clear: the clear already forgave it', () => {
+    expect(missCountsSinceClear(new Date('2026-11-10T12:00:00Z'), cleared)).toBe(false)
+  })
+
+  it('a miss with no mark time predates the field, so it predates any recorded clear', () => {
+    expect(missCountsSinceClear(null, cleared)).toBe(false)
+  })
+
+  it('miss A, B (paused) → clear → miss C (count 1) → undo A: the count stays 1', () => {
+    const limit = 2
+    const tA = new Date('2026-11-01T12:00:00Z')
+    const tB = new Date('2026-11-08T12:00:00Z')
+    const tClear = new Date('2026-11-10T12:00:00Z')
+    const tC = new Date('2026-11-15T12:00:00Z')
+    let client = { noShowCount: 0, bookingPaused: false, pauseClearedAt: null as Date | null }
+    client = { ...client, ...applyNoShow(client, limit) } // A
+    client = { ...client, ...applyNoShow(client, limit) } // B
+    expect(client).toMatchObject({ noShowCount: 2, bookingPaused: true })
+    client = { ...client, ...clearPause(tClear) }
+    client = { ...client, ...applyNoShow(client, limit) } // C
+    expect(client.noShowCount).toBe(1)
+    // Undo A: only a miss newer than the clear comes off the count.
+    if (missCountsSinceClear(tA, client.pauseClearedAt)) client = { ...client, ...undoNoShow(client, limit) }
+    expect(client).toMatchObject({ noShowCount: 1, bookingPaused: false })
+    // Undo C does come off.
+    if (missCountsSinceClear(tC, client.pauseClearedAt)) client = { ...client, ...undoNoShow(client, limit) }
+    expect(client.noShowCount).toBe(0)
+    void tB
+  })
+})
+
+describe('cancelledOnRemoval', () => {
+  const at = { today: '2026-12-01', minute: 600 } // 10:00
+  const visit = (over: Partial<{ status: 'BOOKED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'; date: string; startMinute: number }>) => ({
+    status: 'BOOKED' as const,
+    date: '2026-12-04',
+    startMinute: 630,
+    ...over,
+  })
+
+  it('cancels a booked visit on a later day', () => {
+    expect(cancelledOnRemoval(visit({}), at)).toBe(true)
+  })
+
+  it('cancels a booked visit later today that has not started', () => {
+    expect(cancelledOnRemoval(visit({ date: '2026-12-01', startMinute: 630 }), at)).toBe(true)
+  })
+
+  it("leaves a visit that has started or passed for Yoyo to mark: it isn't upcoming", () => {
+    expect(cancelledOnRemoval(visit({ date: '2026-12-01', startMinute: 600 }), at)).toBe(false)
+    expect(cancelledOnRemoval(visit({ date: '2026-11-30' }), at)).toBe(false)
+  })
+
+  it('leaves settled visits alone', () => {
+    for (const status of ['COMPLETED', 'CANCELLED', 'NO_SHOW'] as const) {
+      expect(cancelledOnRemoval(visit({ status }), at)).toBe(false)
+    }
   })
 })

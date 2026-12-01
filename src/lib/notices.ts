@@ -29,6 +29,8 @@ export const noticeKey = {
   briefing: (date: string) => `briefing:${date}`,
   unpaid: (date: string) => `unpaid:${date}`,
   requestCard: (requestId: string) => `request-card:${requestId}`,
+  /** A member is removed at most once. */
+  removed: (userId: string) => `removed:${userId}`,
   requestDeclined: (requestId: string) => `request-declined:${requestId}`,
   /** `linkId` is the id of the empty user merged away: each link happens once. */
   signInAdded: (linkId: string) => `sign-in-added:${linkId}`,

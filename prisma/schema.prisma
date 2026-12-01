@@ -96,6 +96,10 @@ model User {
   /// Set when noShowCount reaches Settings.noShowLimit. Only the owner clears
   /// it, and clearing resets noShowCount to 0 as well: a fresh start.
   bookingPaused Boolean @default(false)
+  /// When Yoyo last cleared the pause (clear-pause). Undoing a no-show marked
+  /// before this leaves the count alone: the clear already forgave it
+  /// (booking.missCountsSinceClear, docs/adrs/0088).
+  pauseClearedAt DateTime?
 
   /// The App Review account. Its bookings never hold a day (dayHold stays
   /// null), are hidden from the owner's calendar and send no owner alerts.
@@ -370,6 +374,9 @@ model Booking {
 
   cancelledAt DateTime?
   cancelledBy CancelledBy?
+  /// When Yoyo marked it NO_SHOW; compared with User.pauseClearedAt when she
+  /// undoes it (docs/adrs/0088). Null on misses marked before this column.
+  noShowAt    DateTime?
   paidAt      DateTime?
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
