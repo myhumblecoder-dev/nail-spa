@@ -19,7 +19,9 @@ export const noticeKey = {
   bookingChange: (bookingId: string, n: number) => `booking-change:${bookingId}:${n}`,
   /** A booking is cancelled at most once, so the id alone names the event. */
   bookingCancel: (bookingId: string) => `booking-cancel:${bookingId}`,
-  ownerNewBooking: (bookingId: string) => `owner-new-booking:${bookingId}`,
+  /** The no-show that paused the client; a booking is marked a no-show at most once. */
+  bookingPaused: (bookingId: string) => `booking-paused:${bookingId}`,
+  ownerNewBooking:(bookingId: string) => `owner-new-booking:${bookingId}`,
   ownerBookingMoved: (bookingId: string, n: number) => `owner-booking-moved:${bookingId}:${n}`,
   ownerBookingCancelled: (bookingId: string) => `owner-booking-cancelled:${bookingId}`,
   /** Includes the visit date, so a visit moved after its reminder is reminded again (ADR 0071). */
