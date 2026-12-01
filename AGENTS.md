@@ -75,6 +75,8 @@ xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDI
 
 **End to end:** for a user-visible change, run the flow in the Simulator against the local stack (persona picker, `000000` code, outbox, dev clock, `curl` the cron) and say in the PR what you exercised.
 
+**One database per agent:** engineers and reviewers run in parallel against the same Docker Postgres, and a re-seed of the shared `nail_spa` database wrecks whatever another agent is testing. In your worktree's `.env.local`, point `DATABASE_URL` at your own database (`…/nail_spa_<story>`), create it with `docker exec nail-spa-db-1 createdb -U postgres nail_spa_<story>`, run `pnpm db:push && pnpm db:seed`, and `dropdb` it when you finish. The shared `nail_spa` database is the owner's.
+
 **Bugs:** reproduce a bug locally before shipping a fix. Don't infer a cause from a thin production log; if the log is too thin, make it say more. In the PR, say which parts of the fix are proven and which are a hypothesis.
 
 ## Rules that are easy to break
