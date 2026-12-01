@@ -46,8 +46,8 @@ export function bookableDates(opts: {
   return dates
 }
 
-// Starts tomorrow: a home studio needs notice, and the UX doc's evening-before cutoff
-// is not built yet, so no same-day booking at all is the safe default.
+// Starts tomorrow: Yoyo plans the day the evening before, so today is never bookable.
+// v1 has no minimum-notice setting and no evening cut-off (ADR 0007).
 function inWindow(date: string, today: string, windowDays: number): boolean {
   // YYYY-MM-DD strings sort chronologically, so plain comparison is safe.
   return date > today && date <= addDays(today, windowDays)
@@ -109,12 +109,14 @@ export function applyNoShow(
   limit: number,
 ): { noShowCount: number; bookingPaused: boolean } {
   const noShowCount = client.noShowCount + 1
-  // Clearing a pause doesn't reset the count, so one more miss pauses again straight away.
+  // Clearing is a separate owner action (clear-pause) that resets both the count and the
+  // pause, so a cleared client gets a fresh start rather than a one-miss probation (ADR 0006).
   return { noShowCount, bookingPaused: client.bookingPaused || noShowCount >= limit }
 }
 
 // Same-day visits are excluded for the same reason same-day booking is: Yoyo plans the
-// day the evening before. The cancellation cut-off itself is still an open question.
+// day the evening before, so on the day itself the client messages her instead.
+// Any longer cancellation cut-off is a possible later setting, not v1.
 export function canClientChange(booking: { status: BookingStatus; date: string }, today: string): boolean {
   return booking.status === 'BOOKED' && booking.date > today
 }

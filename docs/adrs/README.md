@@ -1,0 +1,86 @@
+# Architecture Decision Records
+
+One file per design or architecture decision: what we decided, why, and what we
+rejected. How and when to write one: [0000](0000-record-architecture-decisions.md).
+Start a new one from [template.md](template.md), take the next free number, and
+add a row here in the same PR.
+
+ADRs are immutable once Accepted. To change a decision, add a new ADR that
+supersedes the old one and change only the old one's Status line. The detail
+behind each decision lives in [PRD.md](../PRD.md), [architecture.md](../architecture.md),
+[ux-design.md](../ux-design.md) and [local-testing.md](../local-testing.md); ADRs
+link to it.
+
+| # | Title | Status | Area |
+|---|---|---|---|
+| [0000](0000-record-architecture-decisions.md) | Record architecture decisions | Accepted | Process |
+| [0001](0001-keep-it-simple-v1-non-goals.md) | Keep it simple: one chair, and an explicit list of v1 non-goals | Accepted | Product |
+| [0002](0002-invite-only-trust-tree-depth-2.md) | Invite-only membership as a trust tree capped at depth 2 | Accepted | Product |
+| [0003](0003-secret-phrase-request-door.md) | Second door: secret phrase, two member confirmations, owner approval | Accepted | Product |
+| [0004](0004-ai-informs-never-decides.md) | AI informs, never decides | Accepted | Product |
+| [0005](0005-booking-rules-one-client-per-day.md) | Booking rules: one client a day, 9–14, ends by close, 28 days, one upcoming | Accepted | Product |
+| [0006](0006-no-show-pause.md) | Pause booking after two no-shows until the owner clears it | Accepted | Product |
+| [0007](0007-today-is-not-bookable.md) | Today is not bookable | Accepted | Product |
+| [0008](0008-payment-in-person-venmo-link.md) | Payment in person with a Venmo link; no in-app payments | Accepted | Product |
+| [0009](0009-invites-bound-to-mobile-number-no-email.md) | Invites require the friend's mobile number; no email invites in v1 | Accepted | Product |
+| [0010](0010-private-notes-never-sent-to-model.md) | The owner's private notes are never sent to the model | Accepted | Product |
+| [0011](0011-owner-has-no-web-ui-in-v1.md) | The owner has no web UI in v1 | Accepted | Product |
+| [0012](0012-one-message-thread-per-client-polling.md) | One message thread per client with the owner, refreshed by polling | Accepted | Product |
+| [0013](0013-native-swiftui-app-plus-nextjs-website.md) | Native SwiftUI iOS app plus a Next.js website for Android and web | Accepted | Platform |
+| [0014](0014-one-ios-app-two-modes.md) | One iOS app with owner and client modes, chosen by the server's role | Accepted | Platform |
+| [0015](0015-nextjs-api-routes-on-vercel-pro.md) | Backend: Next.js route handlers on Vercel Pro, one project with the website | Accepted | Platform |
+| [0016](0016-postgres-on-neon-with-prisma.md) | Postgres on Neon via the Vercel Marketplace, with Prisma | Accepted | Platform |
+| [0017](0017-db-push-guarded-to-production-additive-only.md) | `prisma db push` in the production build only; schema changes additive | Accepted | Platform |
+| [0018](0018-previews-use-separate-neon-branch-database.md) | Preview deployments use a separate Neon branch database | Accepted | Platform |
+| [0019](0019-api-v1-contract-compatible-with-live-ios.md) | One `/api/v1` JSON contract, backward compatible with the live iOS build | Accepted | Platform |
+| [0020](0020-xcodegen-project-yml.md) | XcodeGen `project.yml` is the iOS project's source of truth | Accepted | Platform |
+| [0021](0021-provisional-bundle-id.md) | Bundle ID `dev.myhumblecoder.nailspa` (provisional) | Accepted | Platform |
+| [0022](0022-testflight-first-unlisted-distribution.md) | TestFlight first, then Unlisted App Store distribution | Accepted | Platform |
+| [0023](0023-app-review-demo-account.md) | App Review demo account whose bookings never hold a day | Accepted | Platform |
+| [0024](0024-universal-links-with-web-fallback.md) | Universal links with a working web fallback; no install wall | Accepted | Platform |
+| [0025](0025-tailwind-4-own-components-no-shadcn.md) | Website UI: Tailwind CSS 4, shared design tokens, our own components, no shadcn/ui | Accepted | Web UI |
+| [0026](0026-own-thin-auth-layer-not-authjs.md) | Own thin auth layer (Apple and Google ID tokens via `jose`), not Auth.js | Accepted | Auth & security |
+| [0027](0027-one-session-table-bearer-and-cookie.md) | One Session table for iOS bearer tokens and web httpOnly cookies | Accepted | Auth & security |
+| [0028](0028-session-tokens-stored-as-sha256.md) | Session tokens are stored as SHA-256 hashes | Accepted | Auth & security |
+| [0029](0029-cookie-csrf-origin-check.md) | CSRF: cookie-authenticated mutations must carry a matching `Origin` | Accepted | Auth & security |
+| [0030](0030-identity-is-provider-sub-no-email-linking.md) | Identity is `(provider, sub)`; never auto-link accounts by email | Accepted | Auth & security |
+| [0031](0031-verified-phone-links-providers.md) | A verified phone links sign-in providers: the phone is the person | Accepted | Auth & security |
+| [0032](0032-admission-stage-computed-server-side.md) | One admission stage, computed on the server; clients render it | Accepted | Auth & security |
+| [0033](0033-phone-verification-required.md) | Verifying a mobile number by text code is required for everyone | Accepted | Auth & security |
+| [0034](0034-versioned-terms-acceptance.md) | Terms acceptance is versioned and re-asked on change | Accepted | Auth & security |
+| [0035](0035-owner-bootstrapped-by-owner-phone.md) | The owner is bootstrapped by verifying `OWNER_PHONE` | Accepted | Auth & security |
+| [0036](0036-owner-only-data-location-shape-scope.md) | Owner-only data is enforced by route location, DTO shape and query scope | Accepted | Auth & security |
+| [0037](0037-no-enumeration.md) | No enumeration anywhere | Accepted | Auth & security |
+| [0038](0038-rate-limits-in-postgres.md) | Rate limits as fixed windows in Postgres | Accepted | Auth & security |
+| [0039](0039-block-list-hmac-identity-key.md) | Block list stores HMACs under `IDENTITY_HMAC_KEY`, which is never rotated | Accepted | Auth & security |
+| [0040](0040-account-deletion-tombstone.md) | Account deletion leaves a nameless tombstone row | Accepted | Auth & security |
+| [0041](0041-apple-token-revocation-on-deletion.md) | Revoke Sign in with Apple tokens on account deletion | Accepted | Auth & security |
+| [0042](0042-no-app-attest-in-v1.md) | No App Attest in v1 | Accepted | Auth & security |
+| [0043](0043-studio-local-dates-and-minutes.md) | Studio-local date strings and minutes after midnight | Accepted | Data & time |
+| [0044](0044-clock-is-only-source-of-now.md) | The clock module is the only source of "now" | Accepted | Data & time |
+| [0045](0045-one-client-per-day-unique-dayhold.md) | One client per day is enforced by a unique `dayHold` column | Accepted | Data & time |
+| [0046](0046-booking-snapshots-price-and-service.md) | Bookings snapshot service name, duration and price | Accepted | Data & time |
+| [0047](0047-invite-codes-hashed-single-use.md) | Invite codes: 128-bit, stored hashed, single-use, expiring | Accepted | Data & time |
+| [0048](0048-name-matching-code-first.md) | Match named members in deterministic code only; a tie is no match | Accepted | Data & time |
+| [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md) | Twilio Verify for codes and Messaging Service for texts, A2P 10DLC under the LLC | Accepted | Integrations |
+| [0050](0050-apns-direct.md) | Push through APNs directly with a token-based key | Accepted | Integrations |
+| [0051](0051-push-payloads-carry-route.md) | Every push carries a `route`; one Router handles pushes and links | Accepted | Integrations |
+| [0052](0052-claude-with-cost-ceiling-and-rates-table.md) | Claude via the SDK, with a monthly cost ceiling and a `RATES` table | Accepted | Integrations |
+| [0053](0053-facts-in-code-model-narrates.md) | Facts are computed in code; the model only narrates them | Accepted | Integrations |
+| [0054](0054-single-hourly-cron-tick.md) | One hourly cron tick runs every job that is due and not yet done | Accepted | Integrations |
+| [0055](0055-idempotent-sends-via-notice.md) | Every send is idempotent through the `Notice` ledger | Accepted | Integrations |
+| [0056](0056-provider-seams-with-fakes.md) | External services only through provider seams with fakes | Accepted | Integrations |
+| [0057](0057-local-first-testing-with-fakes.md) | Local-first testing: every flow runs in the iOS Simulator against a local stack | Accepted | Process |
+| [0058](0058-dev-tools-guarded-dev-only.md) | Dev personas and dev tools exist only in dev builds | Accepted | Process |
+| [0059](0059-localhost-only-seed-fictional-numbers.md) | The seed runs only against localhost and uses fictional phone numbers | Accepted | Process |
+| [0060](0060-tdd-red-green-refactor.md) | Test-driven development: red, green, refactor | Accepted | Process |
+| [0061](0061-branch-flow-no-branch-protection.md) | Branch flow feature → develop → main, without branch protection | Accepted | Process |
+| [0062](0062-ci-split-server-and-ios.md) | Two path-filtered CI workflows; iOS CI runs unit tests only | Accepted | Process |
+| [0063](0063-role-agents-independent-reviewer.md) | Role agents do the work; an independent reviewer gates merges to develop | Accepted | Process |
+| [0064](0064-client-home-my-appointment.md) | The client home is "My appointment"; booking is a flow, not a tab | Accepted | UX |
+| [0065](0065-owner-tabs.md) | Owner tabs: Today, Calendar, People, Messages, Settings | Accepted | UX |
+| [0066](0066-invite-hidden-for-level-2.md) | The Invite entry point is hidden, not disabled, for level-2 clients | Accepted | UX |
+| [0067](0067-booking-order-day-time-service.md) | Booking order: day, then time, then service | Accepted | UX |
+| [0068](0068-address-never-shown-in-app.md) | The studio address is never shown in-app; only in the day-before text | Accepted | UX |
+| [0069](0069-identical-neutral-responses.md) | Declined, removed and blocked people see the same neutral response | Accepted | UX |
+| [0070](0070-approved-requester-invited-by-first-confirmer.md) | An approved requester's `invitedBy` is the first member who confirmed | Accepted | Data & time |

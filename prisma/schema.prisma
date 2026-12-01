@@ -74,8 +74,11 @@ model User {
   /// Never above 2; only depth < 2 may invite (src/lib/membership.ts).
   depth       Int?
   joinedVia   JoinedVia?
-  /// Owner-only. Who vouched for this member by invite. Null for the owner and
-  /// for approved requests (their vouchers are on the JoinRequest).
+  /// Owner-only. Who vouched for this member: the inviter for an invite; for an
+  /// approved request (joinedVia = REQUEST) the first member who confirmed YES,
+  /// so the tree has no orphans (owner UI: "via request (confirmed by X)").
+  /// Null for the owner, and for a request Yoyo approved with no YES.
+  /// See docs/adrs/0070.
   invitedById String?
   invitedBy   User?      @relation("InviteTree", fields: [invitedById], references: [id], onDelete: SetNull)
   invitees    User[]     @relation("InviteTree")
@@ -88,7 +91,8 @@ model User {
   termsVersion    Int?
 
   noShowCount   Int     @default(0)
-  /// Set when noShowCount reaches Settings.noShowLimit; only the owner clears it.
+  /// Set when noShowCount reaches Settings.noShowLimit. Only the owner clears
+  /// it, and clearing resets noShowCount to 0 as well: a fresh start.
   bookingPaused Boolean @default(false)
 
   /// The App Review account. Its bookings never hold a day (dayHold stays
@@ -279,12 +283,10 @@ model Settings {
   dayStartMinute      Int      @default(540) // 9:00
   dayEndMinute        Int      @default(840) // 14:00, the service must END by this
   slotStepMinutes     Int      @default(30)
+  /// Days ahead a client may book, counted from tomorrow: today is never
+  /// bookable and there is no minimum-notice or evening cut-off setting in v1
+  /// (docs/adrs/0007).
   bookingWindowDays   Int      @default(28)
-  /// How far ahead of a start time a booking or change must be made.
-  minNoticeHours      Int      @default(12)
-  /// Client cancellations/changes closer than this are refused (they message
-  /// Yoyo instead). 0 = no cut-off; awaiting Yoyo's terms.
-  cancelNoticeHours   Int      @default(0)
   maxUpcoming         Int      @default(1)
   noShowLimit         Int      @default(2)
   inviteTtlDays       Int      @default(7)
@@ -293,8 +295,9 @@ model Settings {
   termsVersion        Int      @default(1)
   studioTerms         String   @default("")
   venmoHandle         String?
-  /// Sent only in the day-before reminder of a confirmed booking, and shown on
-  /// that booking from the day before. Never in any other client response.
+  /// Sent only in the day-before reminder text of a BOOKED booking, and shown
+  /// to the owner in Settings. Never in any client response, web or app
+  /// (docs/adrs/0068).
   address             String?
   addressNote         String?
   updatedAt           DateTime @updatedAt
@@ -352,8 +355,8 @@ model Booking {
   priceCents      Int
 
   /// One client per day, enforced by the database: equals `date` while the
-  /// booking holds the day (BOOKED, COMPLETED, NO_SHOW) and null once it is
-  /// released (CANCELLED) — and always null for a demo user. Postgres allows
+  /// booking holds the day (BOOKED, COMPLETED) and null once it is released
+  /// (CANCELLED, NO_SHOW) — and always null for a demo user. Postgres allows
   /// many nulls under a unique index. Written only by src/lib/booking.ts.
   dayHold String? @unique
 
@@ -439,7 +442,7 @@ model RateLimit {
 /// reprice history.
 model AiUsage {
   id           String   @id @default(cuid())
-  /// "match" | "card" | "briefing" | "wording"
+  /// "card" | "briefing" | "wording" (name matching is code, not the model)
   purpose      String
   model        String
   inputTokens  Int?

@@ -92,18 +92,18 @@ Signed out ─► Sign in (Apple / Google)
              └─► role from server:
                   owner      ─► Owner app (iOS only; web shows "Open the app on your iPhone")
                   client     ─► Client app
-                  requester  ─► Join screen (accept invite if token present, else Request to join / Request status)
+                  requester  ─► Join screen (accept invite if a code is held, else Request to join / Request status)
                   blocked    ─► Neutral "not able to take new clients" screen (+ Sign out)
 ```
 
-An invite token from a link is held through sign-in/verify/terms and consumed at the end. Blocked users see the same copy as declined requesters (no hint that they were blocked).
+An invite code from a link is held through sign-in/verify/terms and consumed at the end. Blocked users see the same copy as declined requesters (no hint that they were blocked).
 
 ### 3.2 Client website (Next.js, mobile-first)
 
 | Route | Screen | Notes |
 |---|---|---|
 | `/` | Sign in | Logo, one line ("Book with Yoyo — by invitation."), Apple + Google buttons, links to terms/privacy |
-| `/i/{token}` | Invite landing | "{Inviter first name} invited you to book with Yoyo." → Sign in. Invalid/expired → friendly message |
+| `/i/{code}` | Invite landing | "{Inviter first name} invited you to book with Yoyo." → Sign in. Invalid/expired → friendly message |
 | `/welcome/phone` | Verify phone | Number → 6-digit code |
 | `/welcome/terms` | Terms | Scrollable summary + full-text links, single "I agree" |
 | `/join` | Request to join | Phrase, your name, two people who know you |
@@ -113,7 +113,7 @@ An invite token from a link is held through sign-in/verify/terms and consumed at
 | `/messages` | Messages | Single thread with Yoyo |
 | `/invite` | Invite a friend | Level-1 only; route 404s for others |
 | `/account` | Account | Name, phone, terms, sign out, delete |
-| `/m/{token}` | Member confirmation | "Does {name} know you?" — works from SMS link; requires sign-in as that member |
+| `/m/{confirmationId}` | Member confirmation | "Does {name} know you?" — works from SMS link. The id is not a credential: answering requires being signed in as the matched member |
 
 Web nav: bottom bar on mobile (same items as iOS tabs), top bar ≥ 768px.
 
@@ -150,9 +150,9 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 
 ### 4.1 Invite accept (web or iOS)
 
-1. Friend taps SMS link → `/i/{token}` (iOS universal link opens the app if installed).
+1. Friend taps SMS link → `/i/{code}` (iOS universal link opens the app if installed).
 2. Landing: "Kara invited you to book with Yoyo." → **Continue with Apple / Google**.
-3. Verify phone → Terms → server consumes token → "Welcome! You can book now." → My appointment (empty state with **Book a visit**).
+3. Verify phone → Terms → server redeems the code → "Welcome! You can book now." → My appointment (empty state with **Book a visit**).
 
 ```
 ┌───────────────────────────┐
@@ -175,15 +175,15 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 |---|---|
 | Expired | "This invite has expired. Ask Kara to send a new one." (+ "Have the secret phrase? Request to join") |
 | Already used | "This invite has already been used. If that was you, just sign in." |
-| Invalid token | "This link doesn't work. Check the text you were sent, or ask the person who invited you." |
+| Invalid code | "This link doesn't work. Check the text you were sent, or ask the person who invited you." |
 | Sent to a different number (phone-bound invites) | "This invite was sent to a different number. Ask Kara to send it to the number you verified." |
 | Already a member | Skip straight to home. |
 
 ### 4.2 Request to join (secret phrase)
 
-1. Signed-in, verified, non-member with no token → Join screen.
+1. Signed-in, verified, non-member with no invite code → Join screen.
 2. Fields: Secret phrase · Your full name · Someone who knows you · Someone else who knows you. One button **Send request**.
-3. On submit, **always** go to "Request sent" — regardless of phrase or name matches. Rate-limit lockout is the only other outcome.
+3. On submit, **always** go to "Request sent" — regardless of phrase or name matches, and even over the rate limit. There is no other outcome (no enumeration).
 4. Re-opening shows "Request sent" with the date; no status changes are shown until Yoyo decides (approval → welcome; decline → neutral screen).
 
 ```
@@ -223,11 +223,11 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 └───────────────────────────┘
 ```
 
-Rules: no autocomplete or suggestions on the name fields (no enumeration); no inline "phrase incorrect"; validation only for empty fields and the two names being the same. After 5 submissions in 24h: "Too many tries. Please try again tomorrow." (same message whether the phrase was right or not).
+Rules: no autocomplete or suggestions on the name fields (no enumeration); no inline "phrase incorrect"; validation only for empty fields and the two names being the same. No visible lockout: over the server's rate limit the screen still says "Request sent" (the extra tries are quietly filtered).
 
 ### 4.3 Member confirmation ("Kara Lee says she knows you…")
 
-1. Matched member gets SMS (+ push if on iOS) with link `/m/{token}`; in-app, a card on the Visit tab.
+1. Matched member gets SMS (+ push if on iOS) with link `/m/{confirmationId}`; in-app, a card on the Visit tab.
 2. Screen shows only the requester's name as typed. Never shows the other named member, the phrase, or match confidence.
 3. Yes / No, optional note "Anything Yoyo should know? (only Yoyo sees this)". Submit → "Thanks — that helps Yoyo a lot."
 4. Expired (48h passed or decided) → "Thanks — this one's already been sorted."
@@ -257,7 +257,7 @@ Wording avoids pronoun guesswork: "{Name} says you know each other." (the PRD's 
 
 One screen, four steps revealed progressively (iOS: sheet with `NavigationStack`, web: single page). Sticky summary + one button at the bottom.
 
-1. **Day** — month calendar, today → booking window (28 days). Open days are tappable; closed/taken days are dimmed with a reason on tap-hold/VoiceOver. "Next month" arrow only when the window spans it.
+1. **Day** — month calendar, **tomorrow** → end of the booking window (28 days). Today is never bookable (shown dimmed, labelled "today"); there is no minimum notice and no evening cut-off in v1. Open days are tappable; closed/taken days are dimmed with a reason on tap-hold/VoiceOver. "Next month" arrow only when the window spans it.
 2. **Start time** — chips every 30 min from 9:00. Only times where at least the **shortest** active service ends by 14:00.
 3. **Service** — dropdown (iOS `Picker` menu, web `<select>`): "Gel manicure — $45 · 60 min". Services that wouldn't end by 14:00 at the chosen time are disabled with "(too long for 1:30pm)". Changing time keeps the service if it still fits, else clears it.
 4. **Confirm** — summary card + **Book**. Then "You're booked!" with Add to calendar (iOS EventKit / web .ics, with no address) and Done → My appointment.
@@ -294,7 +294,7 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 
 - **Change** opens the Booking screen pre-filled; the current slot shows as selected and counts as open. Button reads **Move my visit**. On success: "All set — see you {new date} at {time}." The old slot is released only when the new one succeeds.
 - **Cancel** → confirmation dialog: "Cancel your visit on Thu 4 Dec at 10:30am?" [Cancel visit] [Keep it]. Then: "Your visit is cancelled. Book again anytime." with **Book a visit**.
-- Inside the cut-off (once Yoyo sets one): buttons stay, but tapping shows "It's less than {24 hours} until your visit, so please message Yoyo to change it." → **Message Yoyo**.
+- On the day of the visit: buttons stay, but tapping shows "Your visit is today, so please message Yoyo to change it." → **Message Yoyo**. (A longer cancellation cut-off, e.g. 24h, is a possible later setting, not v1.)
 
 ### 4.6 Owner request card
 
@@ -304,7 +304,7 @@ Lives in People › Requests, pushed when ready (both members answered or 48h). 
 ┌───────────────────────────┐
 │ Request · Mon 30 Nov      │
 │ Jamie Ortiz               │
-│ 07xx xxx 123 · verified   │
+│ (555) 555-0123 · verified │
 │                           │
 │ ✓ Kara Lee — "Yes. Gym    │
 │   friend, lovely."        │
@@ -323,9 +323,10 @@ Lives in People › Requests, pushed when ready (both members answered or 48h). 
 ```
 
 - Rows per named person: ✓ confirmed / ✗ said no / – no answer / ? no member matched ("No client matched 'Bex'"). Owner sees match details; requester never does.
-- Warnings (in `warning` colour with icon and text): matches block list (phone/email/identity — in that case the request is refused server-side and never reaches Yoyo; she sees it only in a "Refused automatically" count), similar name to a removed client, wrong phrase (cards with a wrong phrase are **not shown** — they're silently dropped; see open question 5).
-- **Approve** → confirm "Approve Jamie? They'll join as a friend of Kara Lee and can book right away." Approve joins at depth 2; `invitedBy` = the first confirming member (or "Request" if none confirmed).
-- **Decline** → confirm "Decline Jamie? They'll get a polite text. They won't be told why." Option toggle: "Also block this number" (off by default).
+- Warnings (in `warning` colour with icon and text): similar name to a removed or blocked person.
+- **Filtered requests never reach Yoyo.** A wrong phrase or a blocked identity (phone/email/sign-in) is filtered server-side: no card, no count, no "refused" list in v1. The requester gets the same neutral decline, on the same clock, as a real one.
+- **Approve** → confirm "Approve Jamie? They'll join as a friend of Kara Lee and can book right away." Approve joins at depth 2; `invitedBy` = the first member who confirmed YES. Client detail then shows "via request (confirmed by Kara Lee)" (or "via request" if Yoyo approved with no YES).
+- **Decline** → confirm "Decline Jamie? They'll get a polite text. They won't be told why." Declining does **not** block; removing a client does (§4.7). No "block" toggle in v1.
 - After either, the card moves to a "Decided" list (last 30 days), read-only.
 
 ### 4.7 Owner removes a client
@@ -399,9 +400,8 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Book — closed day (tap) | — | — | — | "Yoyo's closed that day." / "That day's taken." (sheet tooltip, no navigation) |
 | Book — times | Chip placeholders | (only on open days, never empty) | Slot taken on submit: "Someone just booked that day. Pick another?" | — |
 | Messages | Spinner in thread | "Say hi to Yoyo — questions about your visit, colours, anything." | Failed send: message shows "Not sent · Tap to retry" | Removed users can't reach it (signed-out flow) |
-| Invite | — | "Invite a friend to book with Yoyo." + form | Invalid number/email inline; "That person is already a client." (only revealed to level-1, who already knows them — acceptable; see Q6) | Level-2: tab/route absent |
+| Invite | — | "Invite a friend to book with Yoyo." + form: friend's name + **mobile number** (required; no email). Sends a text and offers the link to your share sheet | "That doesn't look like a mobile number." inline; "That person is already a client." (only revealed to level-1, who already knows them — acceptable; see Q6) | Level-2: tab/route absent |
 | Account | Skeleton | — | Save failed: inline under field | New terms: Terms screen stands in front |
-| Request sent | — | — | — | Lockout: "Too many tries. Please try again tomorrow." |
 | Declined / removed / blocked | — | "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." + Sign out | — | — |
 | Owner Today | Skeleton | No booking today: "No one booked today. Enjoy the day off." + "Needs you" if any | Banner + retry | Day closed: "You're closed today." |
 | Owner Requests | Skeleton | "No requests waiting." | Banner + retry | — |
@@ -462,7 +462,7 @@ Lock-screen privacy: client pushes never include the address; owner message prev
 | Day taken | That day's taken. |
 | Service too long for time | Too long for a {1:30pm} start — try an earlier time. |
 | Lost race | Someone just booked that day. Pick another? |
-| Inside cancel cut-off | It's less than {24 hours} until your visit, so please message Yoyo to change it. |
+| Change/cancel on the day | Your visit is today, so please message Yoyo to change it. |
 | Wrong code (phone) | That code didn't work. Check the text and try again. |
 | Code expired | That code has expired. **Send a new one** |
 | Phone in use | That number's already linked to another account. Message us at {support} if that's wrong. |
@@ -497,19 +497,22 @@ Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing
 3. **Invite tab is hidden, not disabled,** for level-2 clients.
 4. **Booking order follows the PRD** (day → time → service). Times shown fit the shortest service; longer services are disabled per time with a reason.
 5. **Address is never shown in-app** to clients — only the day-before SMS. If a booking is made after the reminder would have gone out (e.g. tomorrow, booked at 8pm), the reminder is sent immediately after confirmation.
-6. **Request response is identical** for every phrase/name outcome; the only distinct outcome is the rate-limit lockout.
+6. **Request response is identical** for every phrase/name outcome, including over the rate limit; there is no visible lockout.
 7. **Member-confirmation wording** avoids pronouns: "Kara Lee says you know each other."
 8. **Declined, removed and blocked people see the same neutral screen and text.**
-9. **Approved requesters' `invitedBy`** = first member who confirmed (needed for the tree); shown to Yoyo as "via request".
+9. **Approved requesters' `invitedBy`** = first member who confirmed YES (needed for the tree); shown to Yoyo as "via request (confirmed by Kara Lee)" (ADR 0070).
 10. **Add-to-calendar files contain no address.**
+11. **Today is never bookable**; no minimum notice and no evening cut-off in v1.
+12. **Filtered requests** (wrong phrase, blocked) never reach Yoyo; declining doesn't block, removing does.
+13. **Invites need the friend's mobile number**; no email invites in v1.
 
 ## 9. Open UX questions for Yoyo
 
 1. **Reminder timing:** what time the day before should the address text go out? (Suggest 5pm.)
-2. **How late can someone book?** Same-day bookings allowed, or must they book by the evening before? (Suggest: by 8pm the evening before.)
-3. **Cancellation cut-off:** how much notice (e.g. 24h)? Inside it, clients would be asked to message you instead.
+2. ~~How late can someone book?~~ Decided for v1: from tomorrow onward, any time; today is never bookable. "Book by 8pm the evening before" is a possible later setting, not v1.
+3. **Cancellation cut-off (later):** v1 lets clients change/cancel up to the day before. Want more notice (e.g. 24h) as a later setting?
 4. **Address in the app:** text only (as now), or also show it in the app on the day of the visit?
-5. **Wrong-phrase requests:** drop silently (as designed), or show them to you in a low-priority "Refused" list?
+5. ~~Wrong-phrase requests~~ Decided for v1: dropped silently. A low-priority "Refused" list could be added later if wanted.
 6. **Inviting someone who's already a client:** OK to tell the inviter "already a client", or say "Invite sent" regardless?
 7. **"Friend" labels:** happy for clients to see nothing about levels at all (current design), with only you seeing "Friend" / "Friend of Kara"?
 8. **Venmo:** is a "Pay on Venmo" button wanted on every visit, or only for clients who've used Venmo before? Cash/other always fine?

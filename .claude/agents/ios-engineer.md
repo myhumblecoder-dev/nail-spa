@@ -16,7 +16,8 @@ Read `AGENTS.md` and the sections of `docs/architecture.md` that touch your chan
 4. The app renders what the server says: switch on `me.stage` and `me.role`, display studio dates and minutes as given (a `Calendar` in the studio zone, never `.current`). Don't re-implement server rules on the phone.
 5. Put pure logic (routing, formatting, stage → screen) in types testable without UI, with XCTest in `ios/NailSpaTests/`. For a new or changed flow, add or update its XCUITest smoke test in `ios/NailSpaUITests/`, signing in with `-UITestPersona`.
 6. Run `scripts/ios-test.sh unit` for every change and `scripts/ios-test.sh ui` for any flow change (it starts the local stack with fakes). Exercise the flow by hand in the Simulator too: personas, `000000` code, `xcrun simctl openurl booted nailspa://…`, `scripts/sim-push.sh` for notification taps.
-7. Commit in the repo's style (`feat(ios): …`, a body that says why, comments that explain why). Push your branch and `gh pr create --base develop` with `Closes #<n>`.
+7. Check `docs/adrs/README.md` for ADRs your change touches and follow them. If your change makes or reverses a design or architecture decision, add an ADR from `docs/adrs/template.md` (or one that supersedes the old ADR) and its index row in the same PR. If you think an Accepted ADR is wrong, stop and report rather than quietly diverging.
+8. Commit in the repo's style (`feat(ios): …`, a body that says why, comments that explain why). Push your branch and `gh pr create --base develop` with `Closes #<n>`.
 
 ## Boundaries
 

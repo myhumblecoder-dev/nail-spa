@@ -50,9 +50,9 @@ The sign-in screen shows Apple and Google as usual and, in Debug only, a
 
 | Persona | Lands on |
 |---|---|
-| Yoyo (owner) | Owner mode: Today, Requests, Clients, Messages, Settings |
-| Kara (level 1) | Client mode, can invite; has a booking tomorrow and a vouch question |
-| Mia (level 2) | Client mode, no invite button; two no-shows (booking paused) |
+| Yoyo (owner) | Owner mode: Today, Calendar, People (Clients \| Requests), Messages, Settings |
+| Kara (level 1) | Client mode (Visit, Messages, Invite, Account); one upcoming visit tomorrow, one past visit, and a vouch question |
+| Mia (level 2) | Client mode (Visit, Messages, Account; no Invite tab); two no-shows (booking paused) |
 | Priya (requester) | "Your request is with Yoyo" |
 | Nina (newcomer) | Phone step — the start of onboarding |
 | Rae (removed) | The neutral "can't join" screen |
@@ -76,27 +76,34 @@ has the same list at `http://localhost:3000/dev`.
 Enter the phrase `babycakes` and two names ("Kara Lee", "Jen S."). The answer is
 "request received" whatever you type — that is the no-enumeration rule. With a
 wrong phrase, nothing reaches Kara or Yoyo (check the outbox), and the request
-declines itself at the deadline (move the clock, §4).
+declines itself at the deadline (move the clock, §4). Submitting over the rate
+limit still says "request received": there is no visible lockout.
 
-**Vouching** — as Kara: the vouch card for Priya is in Home. Answer Yes. As Yoyo,
-the card moves to Requests once both answered or the deadline passes.
+**Vouching** — as Kara: the vouch card for Priya is at the top of the Visit tab.
+Answer Yes. As Yoyo, the card appears in People › Requests once both answered or
+the deadline passes.
 
-**Approve / decline** — as Yoyo: Requests → card → Approve. Sign in as Priya:
-she is now a client.
+**Approve / decline** — as Yoyo: People › Requests → card → Approve. Sign in as
+Priya: she is now a level-2 client, and her client detail (as Yoyo) shows "via
+request (confirmed by Kara Lee)".
 
-**Booking** — as Kara: Book → a day → a time → a service → Confirm. Try to take
-the day Kara already holds as Mia: you get "That day is taken" (the database
-unique index, not the UI). Change and cancel from My booking. The 90-minute
-service offers no start after 12:30.
+**Booking** — Kara already has her one upcoming visit (one at a time), so
+either Change it from Visit, or cancel it and book again (`pnpm db:reset`
+restores the seeded visit the reminder test needs): Book a visit → a day → a time → a service → Book.
+Today is never offered; the calendar starts tomorrow. Try to take a day another
+client holds: you get "That day's taken" (the database unique index, not the
+UI). Change and cancel from Visit. The 90-minute service is disabled for any
+start after 12:30.
 
-**Owner calendar** — as Yoyo: mark yesterday's booking Completed, Paid,
-No-show. Close a day in Settings → Days off; a day with a booking refuses until
-you cancel it.
+**Owner calendar** — as Yoyo: mark a past booking Completed, Paid,
+No-show (Calendar, or Today's "Needs you"). Close a day in Calendar or Settings ›
+Days off; a day with a booking refuses until you cancel it. Clear Mia's pause
+from People › Clients › Mia: her no-show count resets to 0.
 
 **Messages** — as Kara send a message; as Yoyo reply. Both sides update on open
 (and on push, §5).
 
-**Removal** — as Yoyo: Clients → Mia → Remove. Mia's bookings are cancelled, her
+**Removal** — as Yoyo: People › Clients → Mia → Remove client. Mia's bookings are cancelled, her
 sessions end, and signing in as Mia shows the removed screen.
 
 **Account deletion** — as any client: Account → Delete account.
@@ -124,11 +131,12 @@ curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-typ
 |---|---|
 | Day-before reminder (with address) | ≥ 17:00 the day before a `BOOKED` booking |
 | Owner evening briefing | ≥ 19:00 |
-| Unpaid nudge | ≥ 15:00 on a day with a completed, unpaid booking |
+| Unpaid nudge (owner push) | ≥ 18:00 on a day with a completed, unpaid booking |
 | Request deadline | after Priya's `deadlineAt` (seed: 47 h after seeding) |
 
-The clock also drives booking rules (window, notice, "today"), so you can test
-"28 days ahead" or "12 hours' notice" the same way.
+The clock also drives booking rules (the window and "today"), so you can test
+"28 days ahead" or "today is never bookable" the same way. There is no
+minimum-notice rule in v1.
 
 ## 5. Texts and pushes
 

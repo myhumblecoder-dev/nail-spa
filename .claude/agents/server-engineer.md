@@ -16,7 +16,8 @@ Read `AGENTS.md` first, including its Next.js block: this Next.js version differ
 4. Anything external goes through `src/lib/providers/` with a fake. If you add a provider call, add the fake behaviour in the same PR so the flow still runs locally (`docs/local-testing.md`).
 5. For a bug, reproduce it first on the local stack (Docker Postgres, `pnpm db:reset`, `pnpm dev` with `DEV_AUTH=1`, personas, the outbox, the dev clock). Your PR must say what is proven and what is a hypothesis.
 6. Run: `pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run`. If your change alters an API an iOS flow calls, also run `scripts/ios-test.sh ui` and report the result.
-7. Commit in the repo's style (`feat(booking): …`, a body that says why). Push and `gh pr create --base develop` with `Closes #<n>`.
+7. Check `docs/adrs/README.md` for ADRs your change touches and follow them. If your change makes or reverses a design or architecture decision, add an ADR from `docs/adrs/template.md` (or one that supersedes the old ADR) and its index row in the same PR. If you think an Accepted ADR is wrong, stop and report rather than quietly diverging.
+8. Commit in the repo's style (`feat(booking): …`, a body that says why). Push and `gh pr create --base develop` with `Closes #<n>`.
 
 ## Boundaries
 

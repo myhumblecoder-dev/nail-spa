@@ -4,7 +4,8 @@ export type MemberStatus = 'PENDING' | 'ACTIVE' | 'REMOVED'
 
 // Owner is depth 0; the PRD caps the tree at two levels below her.
 export const MAX_DEPTH = 2
-// Phrase requesters have no inviter vouching for them, so they never get invite rights.
+// Phrase requesters were vouched for by confirmation, not invited, so they join at depth 2
+// and never get invite rights (their invitedById is the first member who confirmed; ADR 0070).
 export const REQUEST_DEPTH = 2
 
 export function canInvite(member: { status: MemberStatus; depth: number }): boolean {

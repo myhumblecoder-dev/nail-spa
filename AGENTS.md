@@ -45,6 +45,8 @@ These can't be undone or are seen by the public. Get the owner's explicit OK for
 
 Everything runs locally against fakes: no Twilio, APNs, Apple, Google or Anthropic credentials needed. Setup and walkthrough: [docs/local-testing.md](docs/local-testing.md).
 
+**Test first (TDD is a rule, [ADR 0060](docs/adrs/0060-tdd-red-green-refactor.md)).** For every logic change: write the failing test first and see it fail (**red**), write the least code that makes it pass (**green**), then refactor with the tests still green. A bug fix starts with a test that reproduces the bug. The PR description notes the red→green evidence for each logic change (the test name and that it failed before the change).
+
 **Server** — in this order, because typecheck needs the build's generated route types:
 
 ```bash
@@ -77,14 +79,14 @@ xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDI
 
 ## Rules that are easy to break
 
-- **Owner-only data never reaches a client route.** Owner routes live under `src/app/api/v1/owner/**` and call `requireOwner`; client routes return DTOs from `src/lib/dto.ts`, never raw rows. Notes, the invite tree, request cards, other people's phones, the phrase and the address (outside its window) are owner-only.
+- **Owner-only data never reaches a client route.** Owner routes live under `src/app/api/v1/owner/**` and call `requireOwner`; client routes return DTOs from `src/lib/dto.ts`, never raw rows. Notes, the invite tree, request cards, other people's phones, the phrase and the address are owner-only. The address reaches a client only in the day-before reminder text, never in any web or app response.
 - **No enumeration.** Phone-code, invite-preview and join-request responses must not reveal whether a number, code, phrase or name matched.
 - **Studio time only.** Dates are `"YYYY-MM-DD"` studio-local strings and times are minutes after midnight. Convert only in `src/lib/studioTime.ts`; take "now" only from `src/lib/clock.ts`.
 - **`dayHold` is written only by `src/lib/booking.ts`**, together with `status`. It is the one-client-per-day guarantee.
 - **External services only through `src/lib/providers/`.** Never import Twilio, APNs or the Anthropic SDK elsewhere; that is what keeps every flow testable with fakes.
 - **Dev tools stay dev.** `/api/dev/*` and `/dev/*` must go through `devToolsEnabled()`; iOS dev code must be inside `#if DEBUG`. Never weaken either guard.
 - **Every send has an idempotency key** in `Notice`. Every push carries a `route`.
-- **Prompt discipline:** facts and numbers are computed in code and handed to the model, which only narrates them. The model never decides admission, removal or bookings. Adding a model means adding it to `RATES` in the same change. Never mark `LLM_MODEL` Sensitive in Vercel.
+- **Prompt discipline:** facts and numbers are computed in code and handed to the model, which only narrates them. The model never decides admission, removal or bookings, and never sees Yoyo's private notes, phones, emails or the address. Adding a model means adding it to `RATES` in the same change. Never mark `LLM_MODEL` Sensitive in Vercel.
 
 ## Conventions
 
@@ -93,12 +95,21 @@ xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDI
 - **Tests sit beside the code** (`foo.ts` → `foo.test.ts`). Route tests mock `@/lib/db` and `@/lib/apiAuth` (see `src/lib/devices.test.ts`).
 - **Keep it simple.** This is a one-chair studio. Say no to payments in the app, multiple staff, Android native, public listing, reviews, or clients chatting with the AI unless the owner asks.
 
+## Decisions
+
+Every design and architecture decision has an ADR in [docs/adrs/](docs/adrs/README.md). Read the ones that touch your change before changing it.
+
+- **A change that makes or reverses a decision adds an ADR in the same PR**: a new one from `docs/adrs/template.md`, or one that supersedes an existing ADR. Add it to the index in `docs/adrs/README.md`.
+- **ADRs are immutable.** Don't edit an Accepted ADR's text; supersede it and change only the old one's `Status` line. If an ADR and `docs/architecture.md` disagree, the newer ADR wins and the doc is fixed in the same PR.
+- **The reviewer checks for it.** A PR that changes a decision without an ADR, or contradicts an Accepted ADR without superseding it, does not pass.
+
 ## Where things are
 
 | Need | Look in |
 |---|---|
 | What the product must do | `docs/PRD.md` |
 | Why something is built this way | `docs/architecture.md` |
+| Each design decision, its reasons and rejected options | `docs/adrs/` (index: `docs/adrs/README.md`) |
 | Running and testing everything locally | `docs/local-testing.md` |
 | Shipping an iOS build | `ios/RELEASING.md`, `ios/SUBMITTING.md` (M5) |
 | Reviewer notes and store copy | `ios/REVIEW-NOTES.md`, `ios/STORE-LISTING.md` (M5) |

@@ -117,7 +117,8 @@ cookie/session semantics that differ from the bearer path, account-linking
 behaviour we would have to override, and — for Apple — an OAuth *client secret*
 that is a JWT Apple lets live at most six months, so sign-in on the web silently
 breaks twice a year unless someone rotates it. Roughly removed NextAuth for
-similar reasons. The custom path needs **no provider secrets at all**.
+similar reasons. The custom path needs **no provider secrets for sign-in**
+(the one Apple key we hold is for token revocation on deletion, §10.5).
 
 ### 2.2 The four sign-in paths
 
@@ -243,15 +244,15 @@ the same shape Roughly's `authenticateBearer` callers use.
 2. **Shape:** client routes return DTOs built by `src/lib/dto.ts`, using
    explicit Prisma `select`s, never a raw row. A test asserts the client DTOs
    cannot contain `invitedBy`, `notes`, `depth`, `noShowCount`, `phone` (of
-   anyone else), `secretPhrase`, `address` (outside its window), or request
-   facts.
+   anyone else), `secretPhrase`, `address`/`addressNote`, or request facts.
 3. **Scope:** client queries always filter by the caller's id *and* the
    resource id (`updateMany`/`deleteMany`, Roughly pattern), so another
    client's id answers 404, never 403. "Not yours" and "not there" look the same.
 
-The address is the one field with a time rule: `bookingDto` includes
-`address`/`addressNote` only for the caller's own `BOOKED` booking dated today
-or tomorrow (studio-local).
+**The address is never in any client response**, on the web or in the app
+([ADR 0068](adrs/0068-address-never-shown-in-app.md)). It leaves the server in
+exactly one place: the day-before reminder text of a `BOOKED` booking (§6.2).
+The owner sees it in Settings. No client DTO, `.ics` file or push carries it.
 
 ---
 
@@ -296,10 +297,11 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 
 | Method & path | Caller | Purpose |
 |---|---|---|
-| `GET /api/v1/studio` | C | Public studio facts: name, owner name, window, step, Venmo handle. No address, no phrase |
+| `GET /api/v1/studio` | C | Public studio facts: name, owner name, timezone, window, step, Venmo handle. No address, no phrase |
 | `GET /api/v1/services` | C | Active menu |
-| `GET /api/v1/availability?from&to` | C | Per date: `closed` / `taken` / list of start minutes for a given `serviceId`. Never who |
-| `GET /api/v1/bookings` | C | My upcoming + past; address only inside its window |
+| `GET /api/v1/availability?from&to` | C | Bookable dates in the range (tomorrow → window end); every other date says `closed` / `taken` / `outside_window`. Never who |
+| `GET /api/v1/availability/[date]` | C | Start times for that date, each listing the active `serviceIds` that fit (end by close). Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)) |
+| `GET /api/v1/bookings` | C | My upcoming + past. Never the address |
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}`; 409 `day_taken` on the unique index |
 | `PATCH /api/v1/bookings/[id]` | C | Change day/time/service |
 | `DELETE /api/v1/bookings/[id]` | C | Cancel |
@@ -313,18 +315,18 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET owner/calendar?from&to` | Bookings with client names, closed days |
 | `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` |
 | `PUT owner/closed-days/[date]`, `DELETE` | Close / reopen a day (or a range via several PUTs); refuses a day with a held booking until it is cancelled |
-| `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by, invitees, bookings, no-shows |
+| `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
-| `POST owner/clients/[id]/clear-pause` | Clear no-show pause |
+| `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false |
 | `GET owner/tree` | The invite tree |
 | `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
 | `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` |
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu |
-| `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...) |
+| `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address |
 | `GET owner/threads`, `GET/POST owner/threads/[clientId]` | Message inbox and replies |
 | `GET owner/briefing?date` | The evening briefing (cached in `Briefing`) |
-| `GET owner/ai-usage` | Month-to-date AI spend vs ceiling |
+| `GET owner/ai-usage` | Calendar-month-to-date (studio time) AI spend vs ceiling |
 
 ### Cron and well-known
 
@@ -349,11 +351,17 @@ The invariants that matter:
 
 - `User.depth ∈ {0,1,2}`; `canInvite = status ACTIVE && depth < 2`. Owner
   invites admit at depth 1, level-1 invites at depth 2, approved requests at
-  depth 2 with `invitedById = null`. Prisma cannot express a CHECK constraint
+  depth 2 with `joinedVia = REQUEST`. Prisma cannot express a CHECK constraint
   under `db push`, so `src/lib/membership.ts` is the only writer of `depth` and
   its tests cover the bound.
-- `invitedById` is permanent and owner-only. Removing a member does not touch
-  the member who invited them, nor their invitees.
+- `invitedById` is permanent and owner-only. For an invite it is the inviter.
+  For an **approved request** it is the **first member who confirmed YES**
+  (earliest `respondedAt`), with `joinedVia = REQUEST`, so the tree has no
+  orphans; Yoyo's UI shows "via request (confirmed by Kara Lee)". If nobody
+  confirmed and Yoyo approves anyway, it is `null` and the UI shows "via
+  request" ([ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)).
+  Removing a member does not touch the member who invited them, nor their
+  invitees.
 - **Deletion is a tombstone** (`status = DELETED`). Name, phone, email,
   `Account`s, `Session`s, device tokens, messages and notes are deleted, upcoming
   bookings cancelled; past bookings stay (Yoyo's payments log) pointing at a
@@ -365,12 +373,17 @@ The invariants that matter:
 ### 5.2 Booking
 
 - **One client per day is a database fact**: `Booking.dayHold String? @unique`.
-  It equals `date` while the booking holds the day (`BOOKED`, `COMPLETED`,
-  `NO_SHOW`) and is `null` once `CANCELLED`, and always `null` for the demo
-  account. Two people booking the same day at once: one insert wins, the other
+  It equals `date` while the booking holds the day (`BOOKED`, `COMPLETED`) and
+  is `null` once `CANCELLED` or `NO_SHOW` (`dayHoldFor`), and always `null` for
+  the demo account. A no-show releases the day so Yoyo's record of it never
+  blocks a rebooking of that date. Two people booking the same day at once: one insert wins, the other
   gets Prisma `P2002`, mapped to `409 day_taken`. Only `src/lib/booking.ts`
   writes `status` and `dayHold`, together.
-- **Per-client rules** (max upcoming, paused, window, notice) are checked in an
+- **Today is never bookable**: the window runs from tomorrow to
+  `bookingWindowDays` ahead (studio-local). There is no minimum-notice setting
+  and no evening cut-off in v1 ([ADR 0007](adrs/0007-today-is-not-bookable.md)).
+  Clients cannot change or cancel a same-day visit in the app; they message Yoyo.
+- **Per-client rules** (max upcoming, paused, window) are checked in an
   interactive transaction that first takes `SELECT ... FOR UPDATE` on the
   client's `User` row, so a double-tap cannot create two upcoming bookings.
 - **The service must end by `dayEndMinute`:** `startMinute + durationMinutes ≤
@@ -383,7 +396,9 @@ The invariants that matter:
 - Closing a day refuses while a held booking exists; Yoyo cancels it first
   (which notifies the client). No silent cancellations.
 - No-show: owner marks `NO_SHOW` → `noShowCount++`; at `noShowLimit`,
-  `bookingPaused = true`. Clear resets both.
+  `bookingPaused = true`. Clearing the pause is a separate owner action
+  (`clear-pause`) that resets **both** (`noShowCount = 0`,
+  `bookingPaused = false`): a fresh start ([ADR 0006](adrs/0006-no-show-pause.md)).
 
 ### 5.3 Invites
 
@@ -394,7 +409,8 @@ The invariants that matter:
   redeemer's *verified* phone to equal it. A forwarded or sold link admits
   nobody (the PRD's answer to the Clubhouse failure). This is why v1 asks for
   the friend's mobile number on every invite and **does not email invites**:
-  an email-only invite could not be bound to anything. (Open question for Yoyo.)
+  an email-only invite could not be bound to anything
+  ([ADR 0009](adrs/0009-invites-bound-to-mobile-number-no-email.md)).
 - Delivery: Twilio text to `toPhone`, and the link is also returned once to the
   inviter for their share sheet (iMessage from a friend is the likelier tap).
 - Redemption is one conditional update: `updateMany({ where: { id, usedAt: null,
@@ -413,17 +429,20 @@ The invariants that matter:
 - The phrase is compared trimmed and case-folded with `timingSafeEqual`. It is
   stored plainly in `Settings` because Yoyo reads and edits it; it appears in no
   client response.
-- **Matching names to members** is code first: normalise (case, accents,
-  punctuation), then exact / first-name+last-initial / nickname table /
-  Levenshtein ≤ 2 against `ACTIVE` members. One strong candidate wins. Only an
-  ambiguous result goes to Claude, which may choose among the *candidate ids it
-  was given* or "none" (structured output, validated). No phones, no notes.
+- **Matching names to members is deterministic code only** (`matchMember` in
+  `src/lib/membership.ts`; [ADR 0048](adrs/0048-name-matching-code-first.md)):
+  normalise (lower-case, punctuation to spaces), then score each `ACTIVE` member by
+  the max of the Levenshtein ratio and an order-insensitive token ratio
+  ("Smith, Sarah" = "Sarah Smith"). The best score ≥ **0.75** wins. A **tie for
+  best is no match**: asking the wrong member would show them the requester's
+  name. No model is involved in matching.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
 - **The card is facts first.** `facts` (JSON) is computed in code: each named
   person and their answer/note or silence, block-list hits, similar names among
-  blocked or removed people. Claude writes `summary` over those facts and may
+  blocked or removed people. `FILTERED` requests (wrong phrase, blocked
+  identity) never reach Yoyo at all: no card, no count. Claude writes `summary` over those facts and may
   not add any; if the model is unavailable or the ceiling is spent, a template
   renders the same facts. Yoyo's decision UI shows the facts regardless.
 
@@ -442,7 +461,14 @@ never be rotated** — doing so silently unblocks everyone. It is deliberately n
 derived from `AUTH_SECRET`, which may need rotating.
 
 Checks: at sign-in (provider `sub`, email) and at phone verification (phone). A
-hit gives the same neutral "This account can't join" as any refusal.
+hit gives the same neutral screen as any refusal, in the UX wording: "Thanks for
+your interest in Yoyo's. She isn't able to take new clients right now." + Sign
+out ([ADR 0069](adrs/0069-identical-neutral-responses.md),
+[ux-design §5](ux-design.md#5-states)). Declined, removed and blocked people see
+exactly the same copy.
+
+Declining a request does **not** block anyone; only removal writes
+`BlockedIdentity` rows.
 
 ### 5.6 Other tables
 
@@ -479,14 +505,14 @@ that is **due and not yet done**:
 |---|---|---|
 | Day-before reminder to each client with a `BOOKED` booking tomorrow (text with address + push) | hour ≥ 17 | `reminder:<bookingId>` |
 | Owner evening briefing (push, `Briefing` row) | hour ≥ 19 | `briefing:<tomorrow>` |
-| End-of-day unpaid nudge to the owner (today's `COMPLETED` & unpaid, or still `BOOKED`) | hour ≥ 15 | `unpaid:<today>` |
+| End-of-day unpaid nudge to the owner, push only (today's `COMPLETED` & unpaid, or still `BOOKED`) | hour ≥ 18 | `unpaid:<today>` |
 | Request deadline: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` + owner push; `FILTERED` past → `DECLINED` + neutral text | any tick | `request-card:<id>`, `request-declined:<id>` |
 | Expire old `RateLimit` windows | any tick | — |
 
 "Hour ≥ X and not yet done" (rather than "hour == X") means a missed or late
 tick catches up, and DST changes the UTC hour it fires at without changing the
-local one. Booking a slot for tomorrow *after* 17:00 sends its reminder on the
-next tick.
+local one. Booking a slot for tomorrow *after* 17:00 sends its reminder right
+after the confirmation (or on the next tick at the latest).
 
 **Idempotency:** a send first inserts `Notice{key, status: "claimed"}`. A unique
 violation means another run owns it: skip. After sending: `sent`, or `failed`
@@ -496,9 +522,12 @@ evidence instead of silence. Immediate sends (booking confirmation, invite text,
 "X says she knows you") go out inline in the request with a key too.
 
 **Vercel plan:** hourly crons need Vercel **Pro** (Hobby allows a cron only once
-a day). Pro is also what Vercel's terms require for commercial use. If it must
-start on Hobby, schedule the same route daily at ~21:00 UTC; the "due and not
-done" logic still works, only later.
+a day). Pro is also what Vercel's terms require for commercial use, and **we
+are on Pro: the hourly tick is the plan**. Only if forced onto Hobby
+temporarily, schedule the same route daily at `0 1 * * *` (01:00 UTC ≈
+20:00 EST / 21:00 EDT in New York, after every due hour above); "due and not
+yet done" then catches up missed reminders while the booking is still in the
+future, only later.
 
 ### 6.3 Twilio
 
@@ -524,21 +553,23 @@ done" logic still works, only later.
 - `src/lib/ai.ts` wraps `@anthropic-ai/sdk`. Model from `LLM_MODEL` (default
   `claude-haiku-5-5`; these are short, structured tasks). Every call writes an
   `AiUsage` row (purpose, **model**, tokens).
-- **Allowed uses only** (PRD §9): disambiguate a name match among given
-  candidates; write the request card prose over `facts`; write the evening
-  briefing over computed facts; draft refusal wording. It never decides, never
+- **Allowed uses only** (PRD §9): write the request card prose over `facts`;
+  narrate the evening briefing's computed schedule facts. Refusals use the
+  fixed UX copy, never model text. Name matching is deterministic code, not the model (§5.4). It never decides, never
   writes to the database except through the caller, and never talks to a
   client.
 - **Prompt discipline (Roughly):** code computes every fact and number and
   hands them over; the model narrates. Structured output where a choice is
   made, validated with `zod`; anything off-schema is discarded.
 - **Data minimisation:** names and answers, never phone, email, address or
-  Yoyo's notes. (Briefing: tomorrow's client first name, time, service, and her
-  notes *are* the point — the briefing is for Yoyo only, and the privacy policy
-  says notes may be summarised by an AI processor. If Yoyo objects, the briefing
-  lists notes verbatim with no model call.)
-- **Cost ceiling:** studio-wide, `AI_MONTHLY_CEILING_USD` (default $5), rolling
-  30 days over measured tokens. Over the ceiling every use falls back to its
+  Yoyo's private notes. **Notes never go to the model**
+  ([ADR 0010](adrs/0010-private-notes-never-sent-to-model.md)). The briefing is
+  assembled in code: the model narrates the schedule facts (tomorrow's client
+  first name, time, service), and code appends her notes **verbatim** after the
+  model's text. A test asserts no note text appears in any prompt.
+- **Cost ceiling:** studio-wide, `AI_MONTHLY_CEILING_USD` (default $5), per
+  **calendar month in studio time** (spend since 00:00 on the 1st, studio-local,
+  over measured tokens; it resets on the 1st). Over the ceiling every use falls back to its
   template; nothing user-facing breaks. Expected spend is cents per month.
 - **The rate table lesson (Roughly, verbatim in spirit):** `LLM_MODEL` is used
   twice — sent to the API, and looked up in `RATES` to price spend. A model
@@ -599,6 +630,7 @@ iOS-only costly endpoint ever appears.
 | `CRON_SECRET` | Vercel sends it as the cron bearer. |
 | `TWILIO_*` | Account SID, auth token (or API key), Verify service SID, Messaging Service SID. |
 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). |
+| `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5). |
 | `ANTHROPIC_API_KEY` | |
 
 Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
@@ -635,7 +667,7 @@ or rename needs a written plan and the owner's OK.
   Here the iOS app sets a delegate at launch, and
   `userNotificationCenter(_:didReceive:)` hands `route` to the same `Router` that
   handles universal links (§10.4). Routes are app paths, not URLs, and unknown
-  routes open Home.
+  routes open the landing tab (owner: Today; client: Visit).
 - Route table: `/owner/requests/<id>`, `/owner/calendar/<date>`,
   `/owner/threads/<clientId>`, `/owner/briefing/<date>`, `/bookings/<id>`,
   `/messages`, `/confirmations/<id>`.
@@ -685,8 +717,13 @@ first. Session token in the Keychain,
 - `Networking/APIClient.swift` (Roughly shape: bearer only, no other
   credentials, 401 clears the token), `Models/APIModels.swift`.
 - `State/AppState.swift`: holds `me`; `RootView` switches on `me.stage`, then on
-  `me.role` for `active` — owner tabs (Today, Requests, Clients, Messages,
-  Settings) vs client tabs (Book, My booking, Messages, Account).
+  `me.role` for `active` — owner tabs (Today, Calendar, People (Clients |
+  Requests), Messages, Settings;
+  [ADR 0065](adrs/0065-owner-tabs.md)) vs client tabs (Visit ("My appointment"),
+  Messages, Invite (level-1 only, absent otherwise), Account;
+  [ADR 0064](adrs/0064-client-home-my-appointment.md),
+  [ADR 0066](adrs/0066-invite-hidden-for-level-2.md)). Booking is a sheet
+  opened from Visit, not a tab.
 - Pure logic (slot formatting, stage → screen, route parsing) in plain types
   with XCTest coverage.
 - The API base URL is a per-configuration build setting (Debug:
@@ -746,7 +783,7 @@ first. Session token in the Keychain,
 
 | Layer | Tool | What |
 |---|---|---|
-| Pure rules | Vitest | `membership.ts` (stages, depth, canInvite), `availability.ts` (slots, end-by-14:00, window, notice), `studioTime.ts` (DST), `nameMatch.ts`, `rates()`, invite hashing |
+| Pure rules | Vitest | `membership.ts` (stages, depth, canInvite), `availability.ts` (slots, end-by-14:00, window from tomorrow), `studioTime.ts` (DST), `nameMatch.ts`, `rates()`, invite hashing |
 | Routes | Vitest, `vi.mock('@/lib/db')` / `vi.mock('@/lib/apiAuth')` (Roughly `devices/route.test.ts` pattern) | 401/403/404 shapes, body never chooses the owner of a write, `409 day_taken` on `P2002`, no-enumeration responses identical |
 | Leak guards | Vitest | Every `owner/**/route.ts` handler calls `requireOwner`; client DTO keys exclude owner fields |
 | Database | Local Docker Postgres, opt-in (`pnpm test:db`) | The `dayHold` unique index under two concurrent inserts — the one invariant a mock cannot prove |
@@ -814,8 +851,12 @@ nail-spa/
 ├── docker-compose.yml              local Postgres :5433
 ├── src/
 │   ├── app/
-│   │   ├── (site)/                 website pages: /, /i/[code], /join, /book,
-│   │   │                           /account, /messages, /owner? (no: owner is iOS)
+│   │   ├── (site)/                 website pages (ux-design §3.2): /, /i/[code],
+│   │   │                           /welcome/phone, /welcome/terms, /join,
+│   │   │                           /join/sent, /book, /messages, /invite
+│   │   │                           (level-1 only; 404 otherwise), /account,
+│   │   │                           /m/[id] (vouch answer; id, not a credential).
+│   │   │                           No owner pages: the owner is iOS only
 │   │   ├── privacy/ terms/ support/
 │   │   ├── dev/                    outbox + persona sign-in pages (dev only, §14)
 │   │   ├── .well-known/apple-app-site-association/route.ts
@@ -957,9 +998,10 @@ stale. It creates:
 - Priya's `CONFIRMING` request naming "Kara Lee" (matched, unanswered) and
   "Jen S." (unmatched), deadline in 47 hours; plus a `WITH_OWNER` request with
   facts and a summary so the card screen has content immediately.
-- Bookings: Kara tomorrow 10:00 (`BOOKED`, drives the reminder); Mia last week
-  `COMPLETED` unpaid and `NO_SHOW` twice; a `CANCELLED` one; one `COMPLETED`
-  paid; Kara next week.
+- Bookings (respecting `maxUpcoming = 1`): Kara has **one upcoming** visit,
+  tomorrow 10:00 (`BOOKED`, drives the reminder), and **one past** visit
+  (`COMPLETED`, paid); Mia last week `COMPLETED` unpaid and `NO_SHOW` twice
+  (so she is paused); a `CANCELLED` one.
 - Closed days (next Sunday; a range the week after).
 - Message threads for Kara and Mia (one unread each way), owner notes on Mia.
 - Rae's `BlockedIdentity` rows (HMAC under the dev `IDENTITY_HMAC_KEY`).
@@ -994,6 +1036,12 @@ developer) sets the clock to 17:05 the day before a booking, calls the cron, and
 sees the reminder — without waiting a day. The dev clock override is guarded
 exactly like dev sign-in, and the override is per process (restart
 resets it).
+
+**Known follow-up (M1 clock story):** `src/lib/apiAuth.ts`, copied from
+Roughly, checks session expiry with `new Date()`/`Date.now()`. When
+`src/lib/clock.ts` lands, the same story must switch `apiAuth.ts` to take "now"
+from it ([ADR 0044](adrs/0044-clock-is-only-source-of-now.md)), or sessions
+ignore the dev clock.
 
 **Dev outbox:** an in-memory ring buffer (last 500 entries, on `globalThis` so
 it survives hot reload) of every fake text, push and verification. Read it at
