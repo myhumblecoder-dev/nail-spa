@@ -66,8 +66,9 @@ final class Router {
             if parts[0] == "messages" { return .messages }
         case 2:
             let (head, value) = (parts[0], parts[1])
+            if head == "owner" { return value == "today" ? .ownerToday : .unknown }
+            guard isSafeID(value) else { return .unknown }
             switch head {
-            case "owner" where value == "today": return .ownerToday
             case "bookings": return .booking(id: value)
             case "confirmations", "m": return .confirmation(id: value)
             case "i": return .invite(code: value)
@@ -76,8 +77,8 @@ final class Router {
         case 3 where parts[0] == "owner":
             let value = parts[2]
             switch parts[1] {
-            case "requests": return .ownerRequest(id: value)
-            case "threads": return .ownerThread(clientId: value)
+            case "requests" where isSafeID(value): return .ownerRequest(id: value)
+            case "threads" where isSafeID(value): return .ownerThread(clientId: value)
             case "calendar" where isStudioDate(value): return .ownerCalendar(date: value)
             case "briefing" where isStudioDate(value): return .ownerBriefing(date: value)
             default: break
@@ -106,8 +107,35 @@ final class Router {
         return nil
     }
 
+    /// Ids come from links and pushes, i.e. from outside the app, and later
+    /// become parts of API paths. Only what real ids use (cuids, seed ids,
+    /// invite codes) gets through, checked after percent-decoding, so `/`,
+    /// `..`, whitespace and control characters never reach a request
+    /// (ADR 0082). Detail stories still percent-encode ids in API paths.
+    private nonisolated static func isSafeID(_ value: String) -> Bool {
+        let bytes = value.utf8
+        return (1...64).contains(bytes.count) && bytes.allSatisfy { byte in
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "_"), UInt8(ascii: "-"):
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    /// A real `YYYY-MM-DD` calendar date. Plain arithmetic, not a Calendar:
+    /// the string is a studio date with no time zone to apply.
     private nonisolated static func isStudioDate(_ value: String) -> Bool {
-        value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil
+        guard value.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return false }
+        let fields = value.split(separator: "-").compactMap { Int($0) }
+        guard fields.count == 3 else { return false }
+        let (year, month, day) = (fields[0], fields[1], fields[2])
+        guard year >= 1, (1...12).contains(month) else { return false }
+        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+        let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+        return (1...days).contains(day)
     }
 
     // MARK: - Where a route lands

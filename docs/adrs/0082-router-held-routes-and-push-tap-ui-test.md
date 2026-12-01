@@ -37,12 +37,26 @@ before showing any.
   calls `Router.detailFetchFailed`, which pops that tab to its root and
   shows the one-line banner from ux-design §4.10. A 404 for something the
   user has already navigated away from is ignored.
+- **Strict route values.** An id in a route (request, thread, booking,
+  confirmation, invite code) must match `[A-Za-z0-9_-]{1,64}` after
+  percent-decoding, and a date must be a real calendar date
+  (`YYYY-MM-DD`, so `2026-02-29` and `2026-13-45` fail). Anything else is
+  `.unknown` and opens the landing tab. Links and pushes come from outside
+  the app and their ids later become parts of API paths, so a `/`, `..`,
+  whitespace or control character never gets that far. Detail stories still
+  percent-encode ids when they build an API path (architecture §10.4).
 - **Push-tap UI test in a second pass.** `scripts/ios-test.sh ui` builds
-  once, runs every UI test but the push tap (including one that launches
-  with the Debug-only `-UITestAllowNotifications` and taps Allow), sends a
-  push with `scripts/sim-push.sh` to the same simulator by UDID, and then
-  runs `PushRouteUITests/testTappingAPushOpensItsRoute`, which taps it in
-  Notification Center. Without a delivered push that test skips.
+  once, then runs every UI test but the push tap (including one that
+  launches with the Debug-only `-UITestAllowNotifications` and taps Allow).
+  Then it sends the push with `scripts/sim-push.sh` to the same simulator by
+  UDID, and keeps re-sending it every 4 s while
+  `PushRouteUITests/testTappingAPushOpensItsRoute` runs. The test opens the
+  app signed in as the owner, waits for a push that arrives while the app is
+  open (shown as a banner by `willPresent`), taps that banner, and checks
+  the route's screen. If `sim-push.sh` cannot send, the run fails; it does
+  not skip. Notification Center is not used: on the iOS 26 cover sheet a
+  synthesized tap slides a notification to its "Open" action instead of
+  opening the app.
 - **UI tests never inherit a session.** A UI test that does not sign in as a
   persona launches with the Debug-only `-UITestResetSession`.
 
@@ -51,9 +65,12 @@ before showing any.
 - Positive: a tap or link is never lost to timing, and never shows one
   person's screen to another; the whole route table is unit-tested, and the
   real `simctl push` → banner → tap → screen path runs in every UI run.
-- Negative: the UI run is two `xcodebuild` passes and depends on
-  Notification Center's layout to find the banner, which a new iOS may
-  change; the push test skips (not fails) if `simctl push` fails.
+- Negative: the UI run is two `xcodebuild` passes, and the push test
+  finds the banner by its text in Springboard, which a new iOS may change.
+  Not automated: a tap from the lock screen or Notification Center, and a
+  cold launch from a tap. Those rely on the delegate being set in
+  `didFinishLaunching` and on the pending queue (unit-tested); check them by
+  hand with `scripts/sim-push.sh` when that code changes.
 - Follow-ups: the real permission prompt (S11) replaces
   `-UITestAllowNotifications` for people; each detail screen story wires its
   fetch to `detailFetchFailed`; the onboarding redeem step consumes

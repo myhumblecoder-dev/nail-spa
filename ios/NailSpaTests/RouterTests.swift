@@ -34,9 +34,49 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(Router.parse(path: "/m/conf_priya_kara"), .confirmation(id: "conf_priya_kara"))
     }
 
-    /// links.ts builds ids with encodeURIComponent.
+    /// links.ts builds ids with encodeURIComponent, so a harmless encoded
+    /// id still decodes.
     func testSegmentsArePercentDecoded() {
-        XCTAssertEqual(Router.parse(path: "/owner/threads/a%20b%2Fc"), .ownerThread(clientId: "a b/c"))
+        XCTAssertEqual(Router.parse(path: "/owner/threads/persona%5Fl1"), .ownerThread(clientId: "persona_l1"))
+    }
+
+    /// An id from a link or push later becomes part of an API path. Only the
+    /// characters real ids use (cuid, seed ids, invite codes) get through;
+    /// anything that could walk a path or smuggle text opens the landing tab.
+    func testIdsOutsideTheSafeAlphabetAreUnknown() {
+        let long = String(repeating: "a", count: 65)
+        for path in [
+            "/owner/threads/a%2Fb",          // "/" after decoding
+            "/owner/requests/..",            // traversal
+            "/owner/requests/%2E%2E",        // traversal, encoded
+            "/bookings/a%2F..%2Fadmin",
+            "/owner/threads/a%20b",          // whitespace
+            "/owner/threads/a%09b",          // tab
+            "/confirmations/a%0Ab",          // newline
+            "/confirmations/a%00b",          // NUL
+            "/m/caf%C3%A9",                  // non-ASCII
+            "/i/abc.def",
+            "/i/a%3Fb",                      // "?"
+            "/bookings/\(long)",             // too long
+        ] {
+            XCTAssertEqual(Router.parse(path: path), .unknown, path)
+        }
+        XCTAssertEqual(Router.parse(path: "/bookings/\(String(repeating: "a", count: 64))"), .booking(id: String(repeating: "a", count: 64)))
+        XCTAssertEqual(Router.parse(path: "/owner/requests/clx-123_AB"), .ownerRequest(id: "clx-123_AB"))
+    }
+
+    /// The dates must exist on the calendar, not just look like dates.
+    func testRouteDatesMustBeRealCalendarDates() {
+        for path in [
+            "/owner/calendar/2026-13-45", "/owner/calendar/2026-00-10", "/owner/calendar/2026-02-29",
+            "/owner/calendar/2026-04-31", "/owner/briefing/2026-12-00", "/owner/briefing/0000-01-01",
+        ] {
+            XCTAssertEqual(Router.parse(path: path), .unknown, path)
+        }
+        XCTAssertEqual(Router.parse(path: "/owner/calendar/2028-02-29"), .ownerCalendar(date: "2028-02-29"))
+        XCTAssertEqual(Router.parse(path: "/owner/briefing/2026-12-31"), .ownerBriefing(date: "2026-12-31"))
+        XCTAssertEqual(Router.parse(path: "/owner/calendar/2000-02-29"), .ownerCalendar(date: "2000-02-29"))
+        XCTAssertEqual(Router.parse(path: "/owner/calendar/2100-02-29"), .unknown)
     }
 
     func testATrailingSlashOrQueryIsTolerated() {

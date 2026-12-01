@@ -903,7 +903,10 @@ first. Session token in the Keychain,
   `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
   app is not lost, and shows banners in the foreground. A detail screen's 404
   calls `Router.detailFetchFailed`, which pops to the tab root with the
-  ux-design §4.10 banner.
+  ux-design §4.10 banner. Ids in routes must match `[A-Za-z0-9_-]{1,64}`
+  and dates must be real calendar dates, or the route is unknown.
+- **Rule:** a detail story that builds an API path from a routed id
+  percent-encodes it, even though the Router already restricts ids.
 - If the app is not installed, the same URL is a working web page. The website
   can do everything a client needs, so no "install the app" wall.
 
@@ -1339,9 +1342,12 @@ push with `simctl` from the script before launching).
    refusing up front if that port is taken; waits for
    `GET /api/health`; builds once and runs `-only-testing:NailSpaUITests`
    with that URL (the tests pass it as `-APIBaseURL`) in two passes:
-   everything but the push tap, then `scripts/sim-push.sh` delivers a push
-   to the same simulator and `PushRouteUITests/testTappingAPushOpensItsRoute`
-   taps it in Notification Center
+   everything but the push tap, then `scripts/sim-push.sh` sends a push to
+   the same simulator every 4 s while
+   `PushRouteUITests/testTappingAPushOpensItsRoute` opens the app as the
+   owner and taps the banner of one that arrives while the app is open (a
+   failed send fails the run). Taps from the lock screen or Notification
+   Center and a cold launch from a tap are not automated
    ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)); then
    stops the server it started, and only that. `NAILSPA_SIM_UDID` pins the
    simulator when other checkouts share the first iPhone. A UI test that

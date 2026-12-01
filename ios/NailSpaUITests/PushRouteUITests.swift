@@ -100,6 +100,9 @@ final class PushRouteUITests: XCTestCase {
             .matching(NSPredicate(format: "label CONTAINS %@", "Priya Shah — 1 of 2 confirmed"))
             .firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 45), "no banner for the pushed notification")
+        // A banner exists while it is still sliding in from above the screen.
+        let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: banner)
+        XCTAssertEqual(XCTWaiter.wait(for: [onScreen], timeout: 10), .completed, "the banner never came on screen")
         attachScreenshot("push-banner")
         banner.tap()
 

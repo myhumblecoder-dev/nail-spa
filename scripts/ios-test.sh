@@ -63,6 +63,21 @@ stop_server() {
   fi
 }
 
+# The loop that re-sends the push during the push-tap test (step 4b).
+PUSHER_PID=""
+stop_pusher() {
+  if [ -n "$PUSHER_PID" ]; then
+    kill "$PUSHER_PID" 2>/dev/null || true
+    wait "$PUSHER_PID" 2>/dev/null || true
+    PUSHER_PID=""
+  fi
+}
+
+cleanup() {
+  stop_pusher
+  stop_server
+}
+
 port_in_use() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 
 case "$MODE" in
@@ -114,7 +129,7 @@ case "$MODE" in
     fi
 
     # 3. Server.
-    trap stop_server EXIT
+    trap cleanup EXIT
     trap 'exit 130' INT TERM
     SERVER_LOG=$(mktemp -t nailspa-dev-server)
     echo "Starting next dev on $BASE_URL (log: $SERVER_LOG)"
@@ -168,23 +183,22 @@ case "$MODE" in
 
     # 4b. A push only simctl on this Mac can send (ADR 0082). The test opens
     # the app and taps the banner of a push that arrives while it is open,
-    # so sim-push.sh repeats every few seconds for as long as the test runs
-    # (bounded). If the first push cannot be sent the test skips.
+    # so sim-push.sh repeats every 4 s for as long as the test runs (bounded;
+    # the EXIT trap stops it too). A push that cannot be sent fails the run:
+    # a skipped push test would hide a broken sim-push.sh.
     # xcodebuild shuts down a simulator it booted, and simctl push needs it
     # running: boot it (if needed) and wait until it is ready.
-    PUSHED=""
     xcrun simctl bootstatus "$UDID" -b >/dev/null || true
     push() { SIM_UDID="$UDID" "$ROOT/scripts/sim-push.sh" "$PUSH_ROUTE" "New request" "Priya Shah — 1 of 2 confirmed" >/dev/null; }
-    if push; then
-      PUSHED="$PUSH_ROUTE"
-      ( for _ in $(seq 1 45); do sleep 4; push || true; done ) &
-      PUSHER_PID=$!
-    else
-      echo "sim-push.sh failed; $PUSH_TEST will skip." >&2
+    if ! push; then
+      echo "FAIL: scripts/sim-push.sh could not push to simulator $UDID." >&2
+      exit 1
     fi
-    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" TEST_RUNNER_NAILSPA_PUSHED_ROUTE="$PUSHED" \
+    ( for _ in $(seq 1 45); do sleep 4; push || true; done ) &
+    PUSHER_PID=$!
+    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" TEST_RUNNER_NAILSPA_PUSHED_ROUTE="$PUSH_ROUTE" \
       "${XCB[@]}" test-without-building -only-testing:"$PUSH_TEST" || STATUS=$?
-    if [ -n "${PUSHER_PID:-}" ]; then kill "$PUSHER_PID" 2>/dev/null || true; fi
+    stop_pusher
     exit "$STATUS"
     ;;
   *)
