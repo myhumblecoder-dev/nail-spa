@@ -53,6 +53,15 @@ existing request, rate-limit hit, members, accounts, block list, one nested
 create); the phrase compare is constant-time and names are matched on every
 path.
 
+**The requester's name must be a plain person name** (`src/lib/personName.ts`):
+letters of any script, combining marks, spaces, apostrophes, hyphens and
+periods, whitespace collapsed, 2–60 characters, and no period between two
+words (that reads as a domain). It is quoted in the member's text in the
+studio's voice, so a newline, link, digit, colon or slash would let a stranger
+write a message from the studio. Anything else is `400 missing_fields`, the
+same as any malformed body. The phone step's name (S3.3) should share this
+rule.
+
 **Member asks are sent after the response** with Next's `after()`. The route
 schedules the same callback on every path (an empty list for filtered or
 unmatched). Each ask is `notify(member, 'member_confirmation_ask', {key:

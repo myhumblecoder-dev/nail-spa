@@ -106,6 +106,28 @@ describe('parseJoinRequest', () => {
     expect(parseJoinRequest(raw)).toEqual({ ok: false, error: 'missing_fields' })
   })
 
+  // The name goes into the member's text in the studio's voice (ux §6.1), so
+  // it must not carry a line break, a link or a number (review on #100).
+  it.each([
+    ['the phishing payload', 'Nina\nVisit evil.example/pay now'],
+    ['a URL', 'Nina https://evil.example'],
+    ['a bare domain', 'Nina evil.example'],
+    ['digits', 'Nina 555 0100'],
+    ['a colon', 'Nina: pay'],
+  ])('a requester name with %s → missing_fields', (_label, name) => {
+    expect(parseJoinRequest({ phrase: 'x', name, knownMembers: ['a', 'b'] })).toEqual({
+      ok: false,
+      error: 'missing_fields',
+    })
+  })
+
+  it('stores the requester name with whitespace collapsed', () => {
+    expect(parseJoinRequest({ phrase: 'x', name: "  Siobhán \t O'Neil ", knownMembers: ['a', 'b'] })).toMatchObject({
+      ok: true,
+      body: { name: "Siobhán O'Neil" },
+    })
+  })
+
   it('the same person twice, however typed → same_names', () => {
     expect(parseJoinRequest({ phrase: 'x', name: 'Nina', knownMembers: ['Kara Lee', ' kara  LEE. '] })).toEqual({
       ok: false,

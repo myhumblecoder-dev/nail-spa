@@ -198,6 +198,16 @@ describe('POST /api/v1/join-request', () => {
     expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
   })
 
+  it('400 missing_fields for a name that would put a link in the member text, and nothing is stored or sent', async () => {
+    const res = await post({ ...RIGHT, name: 'Nina\nVisit evil.example/pay now' })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'missing_fields' })
+    expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
+    expect(mockPrisma.rateLimit.upsert).not.toHaveBeenCalled()
+    for (const cb of deferred) await cb()
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
   it('400 missing_fields for a body that is not JSON', async () => {
     const res = await POST(
       new Request('http://localhost:3000/api/v1/join-request', {

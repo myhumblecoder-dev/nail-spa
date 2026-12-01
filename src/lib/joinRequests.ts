@@ -7,6 +7,7 @@ import { candidatesFor, findBlocked } from '@/lib/blocklist'
 import { hit, JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
 import { matchName } from '@/lib/nameMatch'
 import { notify } from '@/lib/notify'
+import { personName } from '@/lib/personName'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
 // architecture §5.4, ADRs 0003, 0037, 0048, 0087).
@@ -27,7 +28,15 @@ export type JoinRequestBody = { phrase: string; name: string; knownMembers: [str
 const text = (min: number) => z.string().trim().min(min).max(60)
 const Body = z.object({
   phrase: text(1),
-  name: text(2),
+  // The requester's name is quoted in the member's text in the studio's
+  // voice, so it gets the strict person-name rule (no links, digits or line
+  // breaks). Refused names are the same missing_fields as any bad body.
+  name: z.string().transform((s, ctx) => {
+    const name = personName(s)
+    if (name !== null) return name
+    ctx.addIssue({ code: 'custom', message: 'not a person name' })
+    return z.NEVER
+  }),
   knownMembers: z.tuple([text(1), text(1)]),
 })
 
