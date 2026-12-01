@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   if ((from !== undefined && !isStudioDate(from)) || (to !== undefined && !isStudioDate(to))) {
     return Response.json(
       { error: 'invalid_date', message: 'Dates must be real dates written YYYY-MM-DD.' },
-      { status: 400 },
+      { status: 400, headers: { 'cache-control': 'private, no-store' } },
     )
   }
 

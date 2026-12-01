@@ -90,9 +90,20 @@ describe('GET /api/v1/availability/[date]', () => {
     for (const date of [TODAY, '2026-11-20', SUNDAY, TOMORROW, '2026-12-30', '2026-02-30', 'tomorrow']) {
       const res = await get(date)
       expect(res.status, date).toBe(404)
+      expect(res.headers.get('cache-control'), date).toBe('private, no-store')
       bodies.add(await res.text())
     }
     expect([...bodies]).toEqual([JSON.stringify({ error: 'not_bookable' })])
+  })
+
+  it('404s the same way on an open day where no active service fits (empty menu, or all too long)', async () => {
+    for (const services of [[], [{ id: 'long', name: 'Long', priceCents: 1, durationMinutes: 330 }]]) {
+      mockPrisma.service.findMany.mockResolvedValue(services as never)
+      const res = await get(PLUS_3)
+      expect(res.status).toBe(404)
+      expect(res.headers.get('cache-control')).toBe('private, no-store')
+      expect(await res.text()).toBe(JSON.stringify({ error: 'not_bookable' }))
+    }
   })
 
   it("excludeBookingId frees the caller's own day only", async () => {

@@ -8,28 +8,40 @@ import { bookableDates, startTimes } from './booking'
 
 export type DayState = 'bookable' | 'closed' | 'taken'
 
+type Fittable = { id: string; durationMinutes: number }
+type DaySettings = Pick<Settings, 'bookingWindowDays' | 'dayStartMinute' | 'dayEndMinute' | 'slotStepMinutes'>
+
 export type DayCalendar = {
   today: string
   closedDays: ReadonlySet<string>
   heldDays: ReadonlySet<string>
-  settings: Pick<Settings, 'bookingWindowDays'>
+  /** The active menu: a day where none of it fits has nothing to book. */
+  services: readonly Fittable[]
+  settings: DaySettings
 }
 
 /**
  * Every date from tomorrow to the window end (ADR 0007), narrowed to
  * `from`..`to` if given, each with its state. Closed wins over taken: Yoyo's
  * day off is the reason a client can act on, and it says nothing about anyone.
- * Never who holds a day: only `{date, state}`.
+ * A day where no active service fits at any start (an empty menu, or every
+ * service longer than the day) is closed too, so picking a day never leads to
+ * an empty time list (ADR 0067). Never who holds a day: only `{date, state}`.
  */
 export function datesFor(
   opts: DayCalendar & { from?: string; to?: string },
 ): { date: string; state: DayState }[] {
-  const { today, from, to, closedDays, heldDays, settings } = opts
+  const { today, from, to, closedDays, heldDays, services, settings } = opts
+  // Hours are the same every day, so whether anything fits is one answer for the whole window.
+  const nothingFits = startsFor(services, settings).length === 0
   // With nothing closed or held, bookableDates is exactly the window.
   const window = bookableDates({ today, windowDays: settings.bookingWindowDays, closedDays: new Set(), heldDays: new Set() })
   return window
     .filter((date) => (from === undefined || date >= from) && (to === undefined || date <= to))
-    .map((date) => ({ date, state: closedDays.has(date) ? 'closed' : heldDays.has(date) ? 'taken' : 'bookable' }))
+    .map((date) => ({
+      date,
+      state: nothingFits || closedDays.has(date) ? 'closed' : heldDays.has(date) ? 'taken' : 'bookable',
+    }))
 }
 
 /** The state of one date, or null if it is outside the window (today, the past, too far ahead). */
@@ -43,7 +55,7 @@ export function dayState(date: string, calendar: DayCalendar): DayState | null {
  * is not offered. Wall-clock minutes, so a DST day is like any other.
  */
 export function startsFor(
-  services: readonly { id: string; durationMinutes: number }[],
+  services: readonly Fittable[],
   settings: Pick<Settings, 'dayStartMinute' | 'dayEndMinute' | 'slotStepMinutes'>,
 ): { minute: number; serviceIds: string[] }[] {
   const byMinute = new Map<number, string[]>()

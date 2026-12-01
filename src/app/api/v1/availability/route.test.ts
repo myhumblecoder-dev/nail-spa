@@ -9,6 +9,7 @@ vi.mock('@/lib/db', () => ({
     settings: { upsert: vi.fn() },
     closedDay: { findMany: vi.fn() },
     booking: { findMany: vi.fn() },
+    service: { findMany: vi.fn() },
   },
 }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
@@ -43,6 +44,7 @@ beforeEach(() => {
   mockPrisma.settings.upsert.mockResolvedValue(settingsRow as never)
   mockPrisma.closedDay.findMany.mockResolvedValue([{ date: SUNDAY }] as never)
   mockPrisma.booking.findMany.mockResolvedValue([{ dayHold: TOMORROW }] as never)
+  mockPrisma.service.findMany.mockResolvedValue([{ id: 'svc_gel', name: 'Gel', priceCents: 4500, durationMinutes: 60 }] as never)
   mockAuthenticate.mockResolvedValue({ user: mia, via: 'bearer' } as never)
 })
 
@@ -92,6 +94,7 @@ describe('GET /api/v1/availability', () => {
     for (const q of ['?from=tomorrow', '?to=2026-02-30', '?from=2026-12-1']) {
       const res = await get(q)
       expect(res.status).toBe(400)
+      expect(res.headers.get('cache-control')).toBe('private, no-store')
       expect((await res.json()).error).toBe('invalid_date')
     }
   })
@@ -121,5 +124,13 @@ describe('GET /api/v1/availability', () => {
       select: { dayHold: true },
     })
     expect(dates[0]).toEqual({ date: TOMORROW, state: 'bookable' })
+  })
+
+  it('reports open days closed when no active service fits: no dead-end days (ADR 0067)', async () => {
+    mockPrisma.service.findMany.mockResolvedValue([] as never)
+    const { dates } = await (await get()).json()
+    expect(dates.filter((d: { state: string }) => d.state === 'bookable')).toEqual([])
+    expect(dates.find((d: { date: string }) => d.date === '2026-12-04')).toEqual({ date: '2026-12-04', state: 'closed' })
+    expect(dates[0]).toEqual({ date: TOMORROW, state: 'closed' })
   })
 })
