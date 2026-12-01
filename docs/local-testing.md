@@ -23,6 +23,19 @@ localhost. That check is Prisma's, not ours; an agent asks you rather than
 setting `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION` itself, and
 `.claude/hooks/guard-bash.mjs` denies any agent command that names it.
 
+`pnpm db:seed` on its own (no schema reset) also puts the personas, their
+bookings, invites, requests, messages and notes, the menu, settings and closed
+days back to the seeded state, so an agent can use it where `db:reset` needs
+you. `DEV_NOW=… pnpm db:seed` seeds relative to that instant instead of now.
+If a booking by someone else (a real sign-in) holds a day the seed needs, it
+stops, names the booking and date, and changes nothing: cancel or delete that
+booking and seed again.
+
+Seeded service ids: `svc_gel` (Gel manicure, 60 min), `svc_polish` (Classic
+manicure, 45), `svc_pedicure` (Spa pedicure, 60), `svc_fullset` (Gel full set,
+90). The closed Sunday is the first one on or after today+6, plus Monday to
+Wednesday the week after, so `<+3>` and `<+5>` are always open.
+
 The dev-only lines in `.env.local`:
 
 ```bash
@@ -62,7 +75,14 @@ The sign-in screen shows Apple and Google as usual and, in Debug only, a
 | Priya (requester) | "Your request is with Yoyo" |
 | Nina (newcomer) | Phone step — the start of onboarding |
 | Rae (removed) | The neutral "can't join" screen |
-| Demo (App Review) | Client mode; bookings don't hold the day |
+| Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (it could otherwise text a number a reviewer types) |
+
+Rae is blocked by phone (`+15555550105`), email (`rae@example.com`) and Apple
+`sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). From S3.1,
+sign a token for that sub with `src/lib/identity.testkit.ts` (dev-only
+`AUTH_JWKS_OVERRIDE`) and `curl` `POST /api/v1/auth/apple`: you get
+`me.stage` `"removed"`. Verifying her phone on another account is refused the
+same neutral way.
 
 Switch persona from Account → Developer → Sign out and choose again. The website
 has the same list at `http://localhost:3000/dev`.
