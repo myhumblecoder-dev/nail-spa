@@ -29,8 +29,8 @@ struct OwnerTabs: View {
     @ViewBuilder
     private func root(for tab: OwnerTab) -> some View {
         switch tab {
-        case .today: TabPlaceholder(title: "Today", detail: "Today's client and what needs you.")
-        case .calendar: TabPlaceholder(title: "Calendar", detail: "Bookings and days off.")
+        case .today: TodayView()
+        case .calendar: CalendarView()
         case .people: TabPlaceholder(title: "People", detail: "Clients and requests.")
         case .messages: TabPlaceholder(title: "Messages", detail: "Threads with your clients.")
         case .settings: OwnerSettingsView()
