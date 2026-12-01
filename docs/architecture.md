@@ -1,0 +1,1066 @@
+# Architecture
+
+How Nail Spa is built, and why. [PRD.md](PRD.md) says **what**; this file
+records the **how**: each decision, the reason for it, and what it rules out.
+When code and this file disagree, fix one of them in the same PR.
+
+Patterns, and their lessons, come from Roughly (`../nutrition-coach`), the
+company's live SwiftUI + Next.js app. Where a section says "Roughly lesson",
+the reasoning is in `../nutrition-coach/docs/architecture.md`.
+
+**The guiding rule:** this is a one-chair studio with perhaps fifty clients.
+Choose the option with fewer moving parts unless the PRD needs the other one.
+
+---
+
+## 1. System overview
+
+```
+                       ┌──────────────────────────┐
+  iPhone clients ────▶ │  SwiftUI app (one app)   │  owner mode / client mode,
+  Yoyo (owner)  ─────▶ │  ios/  XcodeGen          │  chosen by `role` from /me
+                       └────────────┬─────────────┘
+                                    │ HTTPS, Authorization: Bearer <session>
+  Android / any        ┌────────────▼─────────────────────────────────────────┐
+  browser ───────────▶ │ Next.js on Vercel (one project, one deployment)       │
+     cookie session    │  ├─ website: /, /i/<code>, /join, /book, /account,    │
+                       │  │   /messages, /privacy, /terms, /support            │
+                       │  ├─ /api/v1/*   JSON API used by BOTH app and website  │
+                       │  ├─ /api/auth/* web sign-in callbacks (Apple, Google) │
+                       │  ├─ /api/cron/tick   hourly, Vercel Cron              │
+                       │  └─ src/lib/*   all rules live here (pure + tested)   │
+                       └──┬──────────┬───────────┬───────────┬────────────┬───┘
+                          │ Prisma   │           │           │            │
+                ┌─────────▼───┐ ┌────▼─────┐ ┌───▼──────┐ ┌──▼───────┐ ┌──▼────────┐
+                │ Postgres    │ │ Twilio   │ │ APNs     │ │ Anthropic│ │ Apple /   │
+                │ (Neon via   │ │ Verify:  │ │ HTTP/2,  │ │ Claude   │ │ Google    │
+                │ Vercel      │ │  codes   │ │ .p8 key  │ │ (SDK),   │ │ JWKS: ID- │
+                │ Marketplace)│ │ Messaging│ │          │ │ monthly  │ │ token     │
+                │ prod + dev  │ │  invites,│ │          │ │ $ cap    │ │ verify    │
+                │ branches    │ │  reminders│ │          │ │          │ │           │
+                └─────────────┘ └──────────┘ └──────────┘ └──────────┘ └───────────┘
+```
+
+| Piece | Decision | Why | Rejected |
+|---|---|---|---|
+| iOS | One SwiftUI app; mode decided by the server's `role` | One binary to review and ship; Yoyo can't "switch into" being a client by accident | Separate owner app (two App Store records, two reviews) |
+| Web | Next.js App Router in the **same** project as the API; Tailwind 4 + our own components | One deploy, one domain, cookies are first-party | A separate SPA (CORS, second deploy); shadcn/ui (see Website UI) |
+| API | `/api/v1/*` route handlers, shared by web and iOS. **All mutations go through these routes**; no Server Actions | One authorization surface and one CSRF story. Server Components may *read* through the same `src/lib` query functions | Server Actions for the web + routes for iOS (two write paths to keep in agreement) |
+| DB | Postgres on Neon via the Vercel Marketplace, Prisma 6 | Roughly's stack; Neon branches give previews their own database cheaply | Supabase/Firebase (a second platform to learn) |
+| Text | Twilio **Verify** for codes; Twilio **Messaging Service** for everything else | Verify handles code generation, expiry, retries and fraud guard; we never store a code | Rolling our own codes in a table |
+| Push | APNs direct, token-based `.p8` (`src/lib/push.ts`, from Roughly) | Already written and tested; no third party | Firebase Cloud Messaging |
+| AI | Claude via `@anthropic-ai/sdk`, studio-wide monthly $ ceiling | PRD §9 | Raw `fetch` (Roughly does this; the SDK gives typed errors and retries) |
+| Jobs | One hourly Vercel Cron, `/api/cron/tick` | One entry point, idempotent jobs, DST-proof | A queue/worker service; one cron per job |
+| Email | **None in v1** | Invites go by text or the inviter's own share sheet (§5.3) | An email provider just for invites |
+
+### Website UI
+
+**Decision: Tailwind CSS 4, the UX tokens as CSS custom properties, our own
+plain components. No shadcn/ui in v1.**
+
+- The colour, type, radius and spacing tokens from [ux-design.md](ux-design.md)
+  are defined once as CSS custom properties in `src/app/globals.css` and mapped
+  into Tailwind with `@theme`, so classes like `bg-surface` or `text-accent`
+  read the same values the iOS `Theme` holds. Dark mode redefines the custom
+  properties, not the classes.
+- Components are semantic HTML in small React components of our own
+  (`src/components/`): button, field, card, slot grid, message bubble. Native
+  elements first (`<button>`, `<input type="tel" autocomplete="tel">`,
+  `<dialog>`), which gives keyboard and screen-reader behaviour for free.
+- **Rejected: shadcn/ui.** The site is a handful of mobile screens. shadcn
+  brings a large token theme and a component tree to own, and Roughly removed
+  it after its theme became dead weight (see the header of
+  `../nutrition-coach/src/app/globals.css`: "a hundred-odd design tokens ...
+  for components that no longer exist"). If a genuinely complex widget appears
+  (an accessible combobox, say), add that one component then, mapped onto our
+  tokens, rather than adopting the kit.
+
+### Environments
+
+| | Database | `VERCEL_ENV` | Schema push |
+|---|---|---|---|
+| Local | Docker Postgres on `localhost:5433` (`docker-compose.yml`) | unset | `pnpm prisma db push` by hand |
+| Preview (PR branches) | **Neon dev branch**, its own `DATABASE_URL` scoped to *Preview* in Vercel | `preview` | never |
+| Production (`main`) | Neon main branch | `production` | `scripts/vercel-build.mjs` |
+
+**Previews must never see production's `DATABASE_URL`** (PRD §10, Roughly
+lesson). With the Neon Marketplace integration, set the production variable to
+the *Production* scope only and a separate dev-branch URL to *Preview*. Check
+both scopes after installing the integration; its default can attach one URL to
+every environment.
+
+---
+
+## 2. Authentication
+
+### 2.1 One session model for app and web
+
+**Decision: thin, custom OIDC — verify the provider's ID token ourselves, then
+mint a row in our own `Session` table.** The iOS app gets the token back as a
+bearer credential (Keychain). The website gets it in an `httpOnly` cookie. One
+`authenticate(request)` in `src/lib/apiAuth.ts` reads `Authorization: Bearer`
+first and the `ns_session` cookie second, and both resolve the same row.
+
+- Tokens are 256-bit random; the table stores **`sha256(token)`** (`tokenHash`),
+  so a database leak is not a list of live sessions. `apiAuth.ts` (copied from
+  Roughly, which stores tokens plain) must be updated to hash on create and on
+  lookup.
+- 30-day expiry, enforced at read time (Roughly). Sign-out deletes the row.
+  Removal and deletion delete all the user's rows, signing every device out.
+- Cookie: `ns_session`, `HttpOnly; Secure; SameSite=Lax; Path=/`.
+- **CSRF:** a mutating request authenticated *by cookie* must carry an `Origin`
+  header equal to `APP_URL`. Bearer-authenticated requests are exempt (a
+  browser cannot attach the header on its own).
+
+**Rejected: Auth.js (NextAuth) v5.** It would bring its own adapter schema,
+cookie/session semantics that differ from the bearer path, account-linking
+behaviour we would have to override, and — for Apple — an OAuth *client secret*
+that is a JWT Apple lets live at most six months, so sign-in on the web silently
+breaks twice a year unless someone rotates it. Roughly removed NextAuth for
+similar reasons. The custom path needs **no provider secrets at all**.
+
+### 2.2 The four sign-in paths
+
+| Client | Provider | How the ID token reaches us | `aud` we accept |
+|---|---|---|---|
+| iOS | Apple | `ASAuthorizationAppleIDCredential.identityToken` → `POST /api/v1/auth/apple` | Bundle ID `AUTH_APPLE_BUNDLE_ID` |
+| iOS | Google | GoogleSignIn SDK `idToken` → `POST /api/v1/auth/google` | iOS client ID `AUTH_GOOGLE_IOS_CLIENT_ID` |
+| Web | Apple | Redirect to Apple with `response_type=code id_token`, `response_mode=form_post`; Apple POSTs to `/api/auth/apple/callback` | Services ID `AUTH_APPLE_SERVICES_ID` |
+| Web | Google | Redirect to Google with `response_type=id_token`, `response_mode=form_post`; Google POSTs to `/api/auth/google/callback` | Web client ID `AUTH_GOOGLE_WEB_CLIENT_ID` |
+
+One verifier, `src/lib/identity.ts` (generalising `appleToken.ts`): `jose`
+`jwtVerify` against the provider's JWKS, checking signature, `iss`
+(`https://appleid.apple.com`; Google's `https://accounts.google.com` **or**
+`accounts.google.com`), `aud` from the table, `exp`, and on the web, `nonce`.
+Never echo the verification error (Roughly).
+
+Web flow details that bite:
+
+- **State + nonce cookie must be `SameSite=None; Secure`.** Both providers
+  return by a *cross-site POST*, and a `Lax` cookie is not sent on one, so a
+  `Lax` state cookie reads as "missing" and every web sign-in fails. It is
+  short-lived (10 min), `HttpOnly`, and HMAC-signed with `AUTH_SECRET`. The
+  session cookie set *after* verification stays `Lax`.
+- The callback answers with a `303` to the page the person came from (e.g.
+  `/i/<code>`), carried in the signed state.
+- We never redeem Apple's `code`, so no client secret is needed. Verify during
+  M1 that Google's `form_post` response mode works for the Web client type; if
+  it does not, fall back to the Google Identity Services button in callback
+  mode posting the credential same-origin to `/api/v1/auth/google`.
+- Apple requires the domain and return URL on the Services ID before the site
+  serves sign-in, and returns a bare `invalid_client` if they are missing
+  (Roughly lesson).
+
+### 2.3 Names, emails, and Apple's "first time only"
+
+Apple sends the email on the **first** authorization only, and the name only to
+the client (iOS: `credential.fullName`; web: the `user` form field), also only
+the first time. So:
+
+- Identity is `(provider, sub)` on `Account`, never the email.
+- The iOS app sends `fullName` with the token on every sign-in; the server
+  keeps the first non-empty one. The web callback reads `user`.
+- If Apple sends no email for a brand-new `sub`, sign-in still succeeds.
+  **Unlike Roughly, an email is not required**: our identity anchor is the
+  verified phone, and the name is asked for at the phone step anyway.
+- Never auto-link by email. Relay addresses make it unreliable, and linking an
+  account on an unverified email claim is an account-takeover path.
+
+### 2.4 Account linking: the phone is the person
+
+A member who joined with Apple on iPhone and later signs in with Google on a
+laptop gets a fresh, empty `PENDING` user. When that user verifies a phone that
+**already belongs to an ACTIVE member**, the server moves the new `Account` row
+onto the existing member, deletes the empty user, and re-issues the session for
+the member. Proof of the phone (a fresh Twilio code) is the proof of identity.
+
+- Only an empty user may be merged away (no request, no bookings, no messages).
+- If the phone belongs to a `REMOVED`/blocked identity: refuse, neutrally.
+- `Account` has `@@unique([provider, providerAccountId])`, so one Google
+  identity can never end up on two members.
+- Settings also offers "Add Apple / Google sign-in" while signed in (same
+  move, no phone step needed). Not required for v1.
+
+### 2.5 Admission state machine
+
+The server computes one **stage** from `status`, `phoneVerifiedAt`,
+`termsVersion` and the join request (`admissionStage()` in
+`src/lib/membership.ts`, pure, unit-tested). `GET /api/v1/me` returns it, and
+both clients render the screen for that stage, nothing else.
+
+```
+ sign in (Apple/Google)
+        │
+        ▼
+  needs_phone ──(name + Twilio code)──▶ needs_terms ──(accept vN)──▶ ┐
+                                                                     │
+        ┌────────────────────────────────────────────────────────────┘
+        │ status=PENDING                          status=ACTIVE
+        ├── holds an invite code ─(redeem)──────────────────────────▶ active
+        │                                                              │ ▲
+        ├── no code: needs_door ─(Request to join)─▶ request_pending   │ │ terms
+        │                                              │      │        │ │ re-accepted
+        │                            owner approves ───┘      │        ▼ │
+        │                            (depth 2) ─────▶ active  │    needs_terms
+        │                                                     │   (new version)
+        │                       owner declines / filtered ────┴──▶ request_declined
+        │
+  status=REMOVED ──▶ removed (neutral message, nothing else)
+  status=DELETED ──▶ (no sessions exist; a new sign-in is a new person)
+```
+
+- **Order follows the PRD:** sign in → phone → terms → admitted. An invite code
+  is held by the client until then (web: the `/i/<code>` page stores it in a
+  short-lived cookie; iOS: in memory from the universal link) and redeemed by
+  `POST /api/v1/invites/redeem` as the last step.
+- **A new terms version** moves an `ACTIVE` member back to `needs_terms`; every
+  `ACTIVE`-only route checks the stage, not just the status.
+- **The owner** is bootstrapped by `OWNER_PHONE` (E.164): the first user to
+  verify that number, while no `OWNER` exists, becomes `OWNER`, `ACTIVE`,
+  depth 0. Verification by text is what makes this safe. Then the variable is
+  inert.
+
+---
+
+## 3. Authorization
+
+Two helpers, used by every route, and nothing else decides access:
+
+```ts
+const user = await requireMember(request)  // signed in AND stage === 'active'
+const owner = await requireOwner(request)  // the above AND role === OWNER
+```
+
+Plus `requireSignedIn` for the few pre-admission routes (me, phone, terms,
+invite redeem, join request). They return a `Response` (401/403) or the user,
+the same shape Roughly's `authenticateBearer` callers use.
+
+**Owner data never reaches a client route.** Enforced three ways:
+
+1. **Location:** everything owner-only is under `src/app/api/v1/owner/**`. A
+   test walks that directory and fails if any `route.ts` there does not call
+   `requireOwner` in each exported handler.
+2. **Shape:** client routes return DTOs built by `src/lib/dto.ts`, using
+   explicit Prisma `select`s, never a raw row. A test asserts the client DTOs
+   cannot contain `invitedBy`, `notes`, `depth`, `noShowCount`, `phone` (of
+   anyone else), `secretPhrase`, `address` (outside its window), or request
+   facts.
+3. **Scope:** client queries always filter by the caller's id *and* the
+   resource id (`updateMany`/`deleteMany`, Roughly pattern), so another
+   client's id answers 404, never 403. "Not yours" and "not there" look the same.
+
+The address is the one field with a time rule: `bookingDto` includes
+`address`/`addressNote` only for the caller's own `BOOKED` booking dated today
+or tomorrow (studio-local).
+
+---
+
+## 4. API surface
+
+All JSON. `C` = client (active member), `S` = signed in, any stage, `O` = owner,
+`—` = unauthenticated. Every write validates its body with `zod`. Error bodies
+are `{ error: <code>, message?: <user-facing text> }`; clients branch on `error`,
+show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
+
+### Auth and account
+
+| Method & path | Caller | Purpose |
+|---|---|---|
+| `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}` |
+| `POST /api/v1/auth/google` | — (iOS) | `{idToken}` → `{token, expires, me}` |
+| `GET /api/auth/{apple,google}/start` | — (web) | Set state/nonce cookie, redirect to provider |
+| `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set `ns_session`, 303 back |
+| `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
+| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, ...}` |
+| `PATCH /api/v1/me` | S | Change name |
+| `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
+| `POST /api/v1/phone/start` | S | `{phone}` → Twilio Verify send. Same response for every number |
+| `POST /api/v1/phone/check` | S | `{phone, code, name}` → sets phone; may link accounts (§2.4) |
+| `GET /api/v1/terms` | S | Current version, studio terms text, platform terms/privacy URLs |
+| `POST /api/v1/terms/accept` | S | `{version}`; must equal current |
+
+### Getting in
+
+| Method & path | Caller | Purpose |
+|---|---|---|
+| `POST /api/v1/invites/preview` | — | `{code}` → `{valid, inviterFirstName}`. POST so the code stays out of logs |
+| `POST /api/v1/invites/redeem` | S | `{code}` → admit at inviter depth + 1. Needs phone = `toPhone`, terms accepted |
+| `GET /api/v1/invites` | C | My invites and their state (sent / joined / expired) |
+| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → texts the link; returns the link once for the share sheet |
+| `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite |
+| `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}` |
+| `GET /api/v1/confirmations` | C | Vouch questions waiting for me |
+| `POST /api/v1/confirmations/[id]` | C | `{answer: YES/NO, note?}`; only the matched member may answer |
+
+### Booking
+
+| Method & path | Caller | Purpose |
+|---|---|---|
+| `GET /api/v1/studio` | C | Public studio facts: name, owner name, window, step, Venmo handle. No address, no phrase |
+| `GET /api/v1/services` | C | Active menu |
+| `GET /api/v1/availability?from&to` | C | Per date: `closed` / `taken` / list of start minutes for a given `serviceId`. Never who |
+| `GET /api/v1/bookings` | C | My upcoming + past; address only inside its window |
+| `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}`; 409 `day_taken` on the unique index |
+| `PATCH /api/v1/bookings/[id]` | C | Change day/time/service |
+| `DELETE /api/v1/bookings/[id]` | C | Cancel |
+| `GET /api/v1/messages` / `POST` | C | My thread with Yoyo |
+| `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
+
+### Owner (`/api/v1/owner/*`, all `requireOwner`)
+
+| Method & path | Purpose |
+|---|---|
+| `GET owner/calendar?from&to` | Bookings with client names, closed days |
+| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` |
+| `PUT owner/closed-days/[date]`, `DELETE` | Close / reopen a day (or a range via several PUTs); refuses a day with a held booking until it is cancelled |
+| `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by, invitees, bookings, no-shows |
+| `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
+| `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
+| `POST owner/clients/[id]/clear-pause` | Clear no-show pause |
+| `GET owner/tree` | The invite tree |
+| `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
+| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` |
+| `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu |
+| `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...) |
+| `GET owner/threads`, `GET/POST owner/threads/[clientId]` | Message inbox and replies |
+| `GET owner/briefing?date` | The evening briefing (cached in `Briefing`) |
+| `GET owner/ai-usage` | Month-to-date AI spend vs ceiling |
+
+### Cron and well-known
+
+| Method & path | Caller | Purpose |
+|---|---|---|
+| `GET /api/cron/tick` | Vercel Cron, `Authorization: Bearer $CRON_SECRET` | Runs every due job (§6) |
+| `GET /.well-known/apple-app-site-association` | — | Universal links for `/i/*` and `/m/*` |
+| `GET /api/health` | — | `{ok:true}` after a trivial DB query; used by `scripts/ios-test.sh` and uptime checks |
+| `/api/dev/*`, `/dev/*` | — | Dev sign-in, personas, outbox, clock. **404 outside local dev** (§14.3) |
+
+No inbound webhooks in v1. Twilio STOP handling is automatic (Advanced
+Opt-Out); we learn of it from send error 21610 and set `smsOptedOutAt`.
+
+---
+
+## 5. Data model
+
+The schema is `prisma/schema.prisma`; each model carries a comment saying why.
+The invariants that matter:
+
+### 5.1 Membership
+
+- `User.depth ∈ {0,1,2}`; `canInvite = status ACTIVE && depth < 2`. Owner
+  invites admit at depth 1, level-1 invites at depth 2, approved requests at
+  depth 2 with `invitedById = null`. Prisma cannot express a CHECK constraint
+  under `db push`, so `src/lib/membership.ts` is the only writer of `depth` and
+  its tests cover the bound.
+- `invitedById` is permanent and owner-only. Removing a member does not touch
+  the member who invited them, nor their invitees.
+- **Deletion is a tombstone** (`status = DELETED`). Name, phone, email,
+  `Account`s, `Session`s, device tokens, messages and notes are deleted, upcoming
+  bookings cancelled; past bookings stay (Yoyo's payments log) pointing at a
+  nameless row; the tree keeps its shape. This satisfies App Store 5.1.1(v)
+  (personal data removed) without `SetNull` silently erasing who invited whom.
+  `Booking.client` is `onDelete: Restrict` so a hard delete fails loudly.
+- One `JoinRequest` per user, ever (`requesterId @unique`).
+
+### 5.2 Booking
+
+- **One client per day is a database fact**: `Booking.dayHold String? @unique`.
+  It equals `date` while the booking holds the day (`BOOKED`, `COMPLETED`,
+  `NO_SHOW`) and is `null` once `CANCELLED`, and always `null` for the demo
+  account. Two people booking the same day at once: one insert wins, the other
+  gets Prisma `P2002`, mapped to `409 day_taken`. Only `src/lib/booking.ts`
+  writes `status` and `dayHold`, together.
+- **Per-client rules** (max upcoming, paused, window, notice) are checked in an
+  interactive transaction that first takes `SELECT ... FOR UPDATE` on the
+  client's `User` row, so a double-tap cannot create two upcoming bookings.
+- **The service must end by `dayEndMinute`:** `startMinute + durationMinutes ≤
+  dayEndMinute`, `startMinute ≥ dayStartMinute`,
+  `(startMinute − dayStartMinute) % slotStepMinutes == 0`. Pure function,
+  `availability.ts`, tested at the edges (a 90-minute service at 12:30 is the
+  last slot in a 9–14 day).
+- **Snapshots:** `serviceName`, `durationMinutes`, `priceCents` are copied onto
+  the booking. A menu edit never rewrites history or the Venmo amount.
+- Closing a day refuses while a held booking exists; Yoyo cancels it first
+  (which notifies the client). No silent cancellations.
+- No-show: owner marks `NO_SHOW` → `noShowCount++`; at `noShowLimit`,
+  `bookingPaused = true`. Clear resets both.
+
+### 5.3 Invites
+
+- Code: 128 random bits, base64url (22 chars), in `https://<domain>/i/<code>`.
+  Stored as `sha256(code)` in `codeHash`. 128 bits makes an unsalted fast hash
+  fine; there is nothing to brute-force.
+- **Number-bound:** every invite carries `toPhone`, and redemption requires the
+  redeemer's *verified* phone to equal it. A forwarded or sold link admits
+  nobody (the PRD's answer to the Clubhouse failure). This is why v1 asks for
+  the friend's mobile number on every invite and **does not email invites**:
+  an email-only invite could not be bound to anything. (Open question for Yoyo.)
+- Delivery: Twilio text to `toPhone`, and the link is also returned once to the
+  inviter for their share sheet (iMessage from a friend is the likelier tap).
+- Redemption is one conditional update: `updateMany({ where: { id, usedAt: null,
+  revokedAt: null, expiresAt: { gt: now } }, data: { usedAt, usedById } })`;
+  count 0 = already used/expired. `usedById @unique` forbids reuse.
+
+### 5.4 Join requests
+
+- **No enumeration.** `POST /join-request` always answers `202` with stage
+  `request_pending`, whether the phrase was right, the names matched, or the
+  identity is blocked. A wrong phrase or a block creates the request as
+  `FILTERED`: it never texts a member or reaches Yoyo's queue, and at the
+  deadline it becomes `DECLINED` — the same neutral outcome, on the same clock,
+  as a real decline. One request per identity, and a new identity needs a new
+  verified phone, so guessing costs a phone number per attempt.
+- The phrase is compared trimmed and case-folded with `timingSafeEqual`. It is
+  stored plainly in `Settings` because Yoyo reads and edits it; it appears in no
+  client response.
+- **Matching names to members** is code first: normalise (case, accents,
+  punctuation), then exact / first-name+last-initial / nickname table /
+  Levenshtein ≤ 2 against `ACTIVE` members. One strong candidate wins. Only an
+  ambiguous result goes to Claude, which may choose among the *candidate ids it
+  was given* or "none" (structured output, validated). No phones, no notes.
+- `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
+  member ask once. Unmatched names are rows with `memberId = null`; the card says
+  "No member found for 'Jen S.'".
+- **The card is facts first.** `facts` (JSON) is computed in code: each named
+  person and their answer/note or silence, block-list hits, similar names among
+  blocked or removed people. Claude writes `summary` over those facts and may
+  not add any; if the model is unavailable or the ceiling is spent, a template
+  renders the same facts. Yoyo's decision UI shows the facts regardless.
+
+### 5.5 Removal and the block list
+
+Removal (owner) in one transaction: `status = REMOVED`, `removedAt`, cancel
+upcoming bookings (`cancelledBy SYSTEM`), delete sessions and device tokens,
+write `BlockedIdentity` rows for the phone, every account email, and every
+`apple:`/`google:` `sub`. Then a neutral text.
+
+`BlockedIdentity` stores `HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value)`,
+not the value: we can recognise a returning identity without keeping one. Name
+is kept in plaintext, owner-only, for similar-name flags. It has no foreign key
+to `User`, so it survives deletion by construction. **`IDENTITY_HMAC_KEY` must
+never be rotated** — doing so silently unblocks everyone. It is deliberately not
+derived from `AUTH_SECRET`, which may need rotating.
+
+Checks: at sign-in (provider `sub`, email) and at phone verification (phone). A
+hit gives the same neutral "This account can't join" as any refusal.
+
+### 5.6 Other tables
+
+`Notice` (send ledger, §6.2), `Briefing` (cached evening briefing),
+`RateLimit` (§8.1), `AiUsage` (§7). `Settings` is one row, `id = 1`, created by
+the seed/first read.
+
+---
+
+## 6. Time, cron and sends
+
+### 6.1 Studio time
+
+- **Every calendar fact is studio-local**: `date` is a `"YYYY-MM-DD"` string,
+  times are minutes after local midnight, `Settings.timezone` is an IANA zone.
+  A day cannot shift because a server, a phone or a browser is elsewhere, and
+  DST cannot create or eat a slot. Roughly lesson (its "every user's day is
+  their own" bugs) inverted: here there is exactly one day, the studio's.
+- `src/lib/studioTime.ts` is the only place that converts between instants and
+  studio dates/minutes (`Intl.DateTimeFormat` with `timeZone`; no date
+  library). `todayInStudio(now)`, `studioInstant(date, minute)`,
+  `addDays(date, n)`. Tested across both DST transitions.
+- Clients display what the server sends (`date`, `startMinute`) and do no zone
+  math. The iOS app formats a studio date with a `Calendar` pinned to the
+  studio zone from `/studio`, never `.current`.
+
+### 6.2 One hourly cron, idempotent jobs
+
+`vercel.json` declares one cron, `0 * * * *` → `/api/cron/tick`, bearer
+`CRON_SECRET` (Roughly). The tick computes studio-local "now" and runs every job
+that is **due and not yet done**:
+
+| Job | Due when (studio-local) | Notice key |
+|---|---|---|
+| Day-before reminder to each client with a `BOOKED` booking tomorrow (text with address + push) | hour ≥ 17 | `reminder:<bookingId>` |
+| Owner evening briefing (push, `Briefing` row) | hour ≥ 19 | `briefing:<tomorrow>` |
+| End-of-day unpaid nudge to the owner (today's `COMPLETED` & unpaid, or still `BOOKED`) | hour ≥ 15 | `unpaid:<today>` |
+| Request deadline: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` + owner push; `FILTERED` past → `DECLINED` + neutral text | any tick | `request-card:<id>`, `request-declined:<id>` |
+| Expire old `RateLimit` windows | any tick | — |
+
+"Hour ≥ X and not yet done" (rather than "hour == X") means a missed or late
+tick catches up, and DST changes the UTC hour it fires at without changing the
+local one. Booking a slot for tomorrow *after* 17:00 sends its reminder on the
+next tick.
+
+**Idempotency:** a send first inserts `Notice{key, status: "claimed"}`. A unique
+violation means another run owns it: skip. After sending: `sent`, or `failed`
+with `lastError`; the tick retries `failed` rows up to 3 attempts. Two
+overlapping ticks therefore cannot double-text anyone, and a crashed tick leaves
+evidence instead of silence. Immediate sends (booking confirmation, invite text,
+"X says she knows you") go out inline in the request with a key too.
+
+**Vercel plan:** hourly crons need Vercel **Pro** (Hobby allows a cron only once
+a day). Pro is also what Vercel's terms require for commercial use. If it must
+start on Hobby, schedule the same route daily at ~21:00 UTC; the "due and not
+done" logic still works, only later.
+
+### 6.3 Twilio
+
+- **Verify** for codes. Geo permissions: US only in v1 (and Fraud Guard on),
+  which is the main defence against SMS pumping. Twilio caps attempts per
+  verification; we rate-limit sends (§8.1).
+- **Messaging Service** for everything else, with Advanced Opt-Out on. US
+  application-to-person texting from a 10-digit number requires **A2P 10DLC
+  registration**: a Brand for **BotGuild AI LLC** (EIN, address, website) and a
+  low-volume Standard campaign describing invites, booking confirmations and
+  reminders, with sample messages and the opt-in story (they gave their number
+  to a friend / verified it themselves). Approval takes days to weeks and
+  unregistered traffic is blocked, so **start registration in M1**. Fallback:
+  a toll-free number with toll-free verification (similar paperwork, often
+  faster).
+- Every message names the studio and the sender ("Nail Spa: ...") and never
+  contains the address except in the day-before reminder.
+
+---
+
+## 7. AI (Claude)
+
+- `src/lib/ai.ts` wraps `@anthropic-ai/sdk`. Model from `LLM_MODEL` (default
+  `claude-haiku-5-5`; these are short, structured tasks). Every call writes an
+  `AiUsage` row (purpose, **model**, tokens).
+- **Allowed uses only** (PRD §9): disambiguate a name match among given
+  candidates; write the request card prose over `facts`; write the evening
+  briefing over computed facts; draft refusal wording. It never decides, never
+  writes to the database except through the caller, and never talks to a
+  client.
+- **Prompt discipline (Roughly):** code computes every fact and number and
+  hands them over; the model narrates. Structured output where a choice is
+  made, validated with `zod`; anything off-schema is discarded.
+- **Data minimisation:** names and answers, never phone, email, address or
+  Yoyo's notes. (Briefing: tomorrow's client first name, time, service, and her
+  notes *are* the point — the briefing is for Yoyo only, and the privacy policy
+  says notes may be summarised by an AI processor. If Yoyo objects, the briefing
+  lists notes verbatim with no model call.)
+- **Cost ceiling:** studio-wide, `AI_MONTHLY_CEILING_USD` (default $5), rolling
+  30 days over measured tokens. Over the ceiling every use falls back to its
+  template; nothing user-facing breaks. Expected spend is cents per month.
+- **The rate table lesson (Roughly, verbatim in spirit):** `LLM_MODEL` is used
+  twice — sent to the API, and looked up in `RATES` to price spend. A model
+  valid at the API but missing from `RATES` falls to the **dearest** fallback
+  rate (erring towards tripping the ceiling early, never towards spending
+  unnoticed), and `rates()` warns once per process. **Adding a model means
+  adding it to `RATES` in the same change**; a test asserts the default model
+  is in the table. Because `AiUsage.model` is stored per row, history is priced
+  at the model actually used.
+- **Do not mark `LLM_MODEL` Sensitive in Vercel.** Sensitive variables are
+  write-only; `vercel env pull` then writes the literal `[SENSITIVE]`, and "which
+  model does production run?" becomes unanswerable. Sensitive is for secrets
+  only.
+
+---
+
+## 8. Security and abuse
+
+### 8.1 Rate limits (Postgres fixed windows, `src/lib/rateLimit.ts`)
+
+| Key | Limit | Response when hit |
+|---|---|---|
+| `phone-start:user:<id>` | 5 / hour, 10 / day | 429 `too_many_codes` |
+| `phone-start:phone:<hmac>` | 5 / day | same 429 (does not reveal whose number) |
+| `phone-start:ip:<ip>` | 20 / day | same |
+| `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
+| `invite-preview:ip:<ip>` | 30 / hour | 429 |
+| `signin:ip:<ip>` | 30 / hour | 429 |
+| `invites:create:user:<id>` | 10 / day | 429 |
+
+IP from `x-forwarded-for`'s first hop (Vercel sets it). Limits on texting cost
+money if missing, so `phone/start` and invite creation are the ones to test.
+
+### 8.2 No enumeration, anywhere
+
+`phone/start` answers identically for every number. `invites/preview` says only
+valid/invalid. `join-request` always says pending (§5.4). Owner-only 404s and
+"not yours" 404s are indistinguishable (§3).
+
+### 8.3 App Attest: not in v1
+
+Roughly has App Attest because its costly path (model calls) is reachable by
+anyone with an Apple ID. Here, **the same API is reachable from the website**,
+so attestation cannot be the gate — a script would simply use the web paths.
+The gates that matter are the phone code (Twilio Fraud Guard, US-only, our rate
+limits), number-bound invites, the phrase plus two human confirmations plus
+Yoyo's approval, and per-route limits. Attest would add a three-stage rollout
+(server-optional, client-ships, enforce) for no extra protection. Revisit if an
+iOS-only costly endpoint ever appears.
+
+### 8.4 Secrets
+
+| Secret | Notes |
+|---|---|
+| `DATABASE_URL` | Per environment scope (§1). |
+| `AUTH_SECRET` | Signs web OAuth state cookies. Rotatable. |
+| `IDENTITY_HMAC_KEY` | Block list. **Never rotate.** |
+| `CRON_SECRET` | Vercel sends it as the cron bearer. |
+| `TWILIO_*` | Account SID, auth token (or API key), Verify service SID, Messaging Service SID. |
+| `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). |
+| `ANTHROPIC_API_KEY` | |
+
+Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
+(`LLM_MODEL`, `APP_URL`, `OWNER_PHONE`, client IDs, bundle IDs, `APNS_BUNDLE_ID`).
+Nothing secret is ever in the iOS binary: the app holds only its session token.
+
+### 8.5 Schema changes and deploys
+
+`scripts/vercel-build.mjs` runs `prisma db push --accept-data-loss` **only when
+`VERCEL_ENV === 'production'`** and before `next build`, so code and schema move
+together (Roughly's 2026-08-26 incident). Keep that guard; it is what stops a
+PR preview from reshaping production. Schema changes must be additive; a drop
+or rename needs a written plan and the owner's OK.
+
+---
+
+## 9. Notifications
+
+- `src/lib/notify.ts` is the one place that decides channels per event:
+  `notify(user, event)` → push to each device token (APNs env per token), text if
+  the event is text-worthy and `smsOptedOutAt` is null. Owner alerts are push
+  (and text only for the request card and the briefing if she has no device).
+- **Every push carries a route**, so a tap opens the right screen:
+
+  ```json
+  { "aps": { "alert": { "title": "...", "body": "..." }, "sound": "default",
+             "thread-id": "request" },
+    "route": "/owner/requests/clx123" }
+  ```
+
+  `sendPushNotification` gains a `route` (and optional `threadId`,
+  `collapseId`) argument. **Roughly has no tap routing** — no
+  `UNUserNotificationCenterDelegate` at all, so every tap just opens the app.
+  Here the iOS app sets a delegate at launch, and
+  `userNotificationCenter(_:didReceive:)` hands `route` to the same `Router` that
+  handles universal links (§10.4). Routes are app paths, not URLs, and unknown
+  routes open Home.
+- Route table: `/owner/requests/<id>`, `/owner/calendar/<date>`,
+  `/owner/threads/<clientId>`, `/owner/briefing/<date>`, `/bookings/<id>`,
+  `/messages`, `/confirmations/<id>`.
+- Texts that need a tap link to the website path with the same shape
+  (`https://<domain>/m/<confirmationId>`; the id is not a credential — answering requires being signed in as the matched member), which is a universal link on iPhone.
+- Messages: the web polls the open thread every 15 s; iOS refreshes on open and
+  on push. No websockets.
+
+---
+
+## 10. iOS
+
+### 10.1 Project
+
+- **XcodeGen.** `ios/project.yml` is the source of truth; `ios/*.xcodeproj` is
+  gitignored and generated (`cd ios && xcodegen generate`). Anything done in
+  Xcode's settings UI is lost on the next generate (Roughly).
+- Target `NailSpa`, tests `NailSpaTests`, iOS 17+, iPhone only
+  (`TARGETED_DEVICE_FAMILY: "1"`; the universal default makes iPad screenshots
+  mandatory — Roughly).
+- **Bundle ID `dev.myhumblecoder.nailspa`, team `S84D3BXRYL`** (same team as
+  Roughly). **The prefix may change to a BotGuild one before the App ID is
+  registered** — decide before registering, because the Bundle ID is baked into
+  the App ID, Sign in with Apple, the APNs topic, the Google iOS client and the
+  server's `AUTH_APPLE_BUNDLE_ID`/`APNS_BUNDLE_ID`, and cannot be changed on an
+  App Store record afterwards.
+- `MARKETING_VERSION` must equal the App Store Connect version;
+  `CURRENT_PROJECT_VERSION` comes from the CD run number (Roughly).
+- Debug/Release split for `aps-environment` (`development`/`production`) via
+  `APS_ENVIRONMENT` build setting, exactly as Roughly does; the app also reports
+  `apnsEnv` with its device token (§ schema `DeviceToken.apnsEnv`).
+- Entitlements: `com.apple.developer.applesignin`, `aps-environment`,
+  `com.apple.developer.associated-domains: applinks:<domain>`.
+- Packages (XcodeGen `packages:`): `GoogleSignIn-iOS` only. Its URL scheme (the
+  reversed iOS client ID) and `GIDClientID` go in `Info.plist` via build settings.
+
+### 10.2 Sign-in
+
+Sign in with Apple and Google, side by side, Apple first (guideline 4.8 is met
+because Apple is offered wherever Google is). Apple sends `fullName` on first
+authorization only; the app forwards it every time and the server keeps the
+first. Session token in the Keychain,
+`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (Roughly `TokenStore`).
+
+### 10.3 Structure
+
+- `Networking/APIClient.swift` (Roughly shape: bearer only, no other
+  credentials, 401 clears the token), `Models/APIModels.swift`.
+- `State/AppState.swift`: holds `me`; `RootView` switches on `me.stage`, then on
+  `me.role` for `active` — owner tabs (Today, Requests, Clients, Messages,
+  Settings) vs client tabs (Book, My booking, Messages, Account).
+- Pure logic (slot formatting, stage → screen, route parsing) in plain types
+  with XCTest coverage.
+- The API base URL is a per-configuration build setting (Debug:
+  `http://localhost:3000`, Release: the production domain; §14.2). Changing the
+  domain later means only new builds follow it (Roughly's "domain is in more
+  places than the code").
+
+### 10.4 Links
+
+- Universal links on `https://<domain>/i/*` (invite) and `/m/*`
+  (confirmations), via `/.well-known/apple-app-site-association` served by a
+  Next route with `Content-Type: application/json`.
+- One `Router` handles `onOpenURL` and push routes. An invite link opened
+  signed-out holds the code through sign-in, phone and terms, then redeems.
+- If the app is not installed, the same URL is a working web page. The website
+  can do everything a client needs, so no "install the app" wall.
+
+### 10.5 Account deletion, privacy
+
+- Account → Delete account, confirm twice, `DELETE /api/v1/me` with
+  `{confirm: "DELETE"}`. Token cleared only after the server confirms (Roughly).
+- **Sign in with Apple token revocation:** Apple expects apps that use SIWA to
+  revoke the user's Apple tokens on account deletion (REST
+  `appleid.apple.com/auth/revoke`), which needs an authorization code exchanged
+  with a client secret — the one secret we otherwise avoid. v1 plan: the app
+  sends the fresh `authorizationCode` with the delete request; the server
+  exchanges and revokes using a client secret JWT minted on the fly from a
+  Sign in with Apple **key** (`.p8`, does not expire — it is the *client secret*
+  JWT that expires, and we mint it per call). Web-only Apple users: revoke is
+  best-effort. Confirm against current App Review guidance in M5.
+- `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
+  name, email, phone number, user content (messages), customer support. Declare
+  `UserDefaults` (`CA92.1`) only if it is used. Must match App Store Connect's
+  privacy answers and `/privacy` (Roughly).
+
+### 10.6 Distribution and App Review
+
+- **TestFlight first.** Yoyo installs via an external TestFlight group (one
+  tester, no public link). CD is a manual `workflow_dispatch` that spends a
+  build number (Roughly `ios-cd.yml`, `RELEASING.md`).
+- **Invite-only review:** App Review must reach every feature. Provide a demo
+  account: a dedicated Google account (2-step verification off, recovery set,
+  signed in once from a US IP) whose user is pre-admitted, phone verified,
+  terms accepted, `isDemo = true`. Demo bookings never hold a day and are
+  hidden from Yoyo's calendar (`dayHold` stays null), so a reviewer booking on
+  Tuesday does not take Tuesday from a real client. Owner mode is explained in
+  the review notes with a screen recording; it is restricted to one person by
+  design. Reviewer notes live in `ios/REVIEW-NOTES.md`, with the Roughly rule
+  that only the fenced block is sent to Apple.
+- **Recommend Unlisted App distribution** (request after the first approval):
+  the app is reachable only by direct link, never in search — the natural fit
+  for a private studio, and it sidesteps "app for a single business" questions.
+
+---
+
+## 11. Testing
+
+| Layer | Tool | What |
+|---|---|---|
+| Pure rules | Vitest | `membership.ts` (stages, depth, canInvite), `availability.ts` (slots, end-by-14:00, window, notice), `studioTime.ts` (DST), `nameMatch.ts`, `rates()`, invite hashing |
+| Routes | Vitest, `vi.mock('@/lib/db')` / `vi.mock('@/lib/apiAuth')` (Roughly `devices/route.test.ts` pattern) | 401/403/404 shapes, body never chooses the owner of a write, `409 day_taken` on `P2002`, no-enumeration responses identical |
+| Leak guards | Vitest | Every `owner/**/route.ts` handler calls `requireOwner`; client DTO keys exclude owner fields |
+| Database | Local Docker Postgres, opt-in (`pnpm test:db`) | The `dayHold` unique index under two concurrent inserts — the one invariant a mock cannot prove |
+| Guards | Vitest | Dev routes 404 in production; fake providers refused in production; seed refuses non-localhost |
+| iOS unit | XCTest | Route parsing, stage → screen, slot/date formatting in the studio zone, `APIClient` against a stub `URLProtocol` |
+| iOS end to end | XCUITest against the local stack (§14.8) | One smoke test per flow, via `scripts/ios-test.sh ui` |
+
+CI (mirrors Roughly):
+
+- `.github/workflows/ci.yml` — `pull_request` to `main`/`develop` and `push` to
+  both; `paths-ignore: ios/**, .github/workflows/ios.yml`; Node 24, pnpm from
+  `packageManager`, dummy `DATABASE_URL` for `prisma generate`; runs
+  `pnpm install --frozen-lockfile`, `lint`, `build`, `typecheck`,
+  `pnpm exec vitest run` (not `pnpm test -- --run`; Roughly lesson).
+- `.github/workflows/ios.yml` — the exact inverse paths; `macos-26`; `brew
+  install xcodegen`, `xcodegen generate`, resolve the first available iPhone
+  simulator by UDID, `xcodebuild test -only-testing:NailSpaTests ...
+  CODE_SIGNING_ALLOWED=NO`; then a Release simulator build checked for no
+  dev-only keys, scheme or `/api/dev/` strings (§14.2).
+- `ios-cd.yml` (M5) — manual TestFlight upload.
+
+**Definition of Done** (exact commands in `AGENTS.md`):
+
+```bash
+pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run
+scripts/ios-test.sh unit      # every iOS change
+scripts/ios-test.sh ui        # iOS flow changes, and API changes a flow uses
+```
+
+---
+
+## 12. Branching and release
+
+`feat/*`, `fix/*`, `docs/*`, `chore/*` → PR to `develop` → release PR
+`develop → main`. Vercel's Git integration deploys `main` to production on
+push, immediately, running the schema push on the way.
+
+**Exposure, stated plainly (Roughly lesson):** the repository is private on
+GitHub's free plan, which offers no branch protection or rulesets for private
+repos. Nothing *prevents* a direct push to `main` or merging a red PR; CI on
+`main` only reports afterwards. The defences are practice plus two local
+guards copied from Roughly: `.githooks/pre-push` (refuses pushes to `main`,
+enabled by a `prepare` script) and `.claude/hooks/guard-bash.mjs` (denies
+agents the push and `--no-verify`). If the org moves to GitHub Team, require
+both CI workflows behind a skip-safe gate job — a required check that is
+path-filtered never reports and blocks forever.
+
+---
+
+## 13. Repository layout
+
+```
+nail-spa/
+├── AGENTS.md, CLAUDE.md            how work moves; CLAUDE.md is `@AGENTS.md`
+├── docs/
+│   ├── PRD.md                      what
+│   ├── architecture.md             how (this file)
+│   ├── ux-design.md                screens and design tokens
+│   └── local-testing.md            the local end-to-end walkthrough
+├── prisma/schema.prisma, seed.ts   db push, additive only; seed is localhost-only
+├── scripts/vercel-build.mjs        guarded schema push, then next build
+├── scripts/ios-test.sh             unit / ui / all on the first iPhone simulator
+├── scripts/sim-push.sh             send a route-carrying push to the booted Simulator
+├── vercel.json                     build command + hourly cron
+├── docker-compose.yml              local Postgres :5433
+├── src/
+│   ├── app/
+│   │   ├── (site)/                 website pages: /, /i/[code], /join, /book,
+│   │   │                           /account, /messages, /owner? (no: owner is iOS)
+│   │   ├── privacy/ terms/ support/
+│   │   ├── dev/                    outbox + persona sign-in pages (dev only, §14)
+│   │   ├── .well-known/apple-app-site-association/route.ts
+│   │   └── api/
+│   │       ├── auth/{apple,google}/{start,callback}/route.ts   web sign-in
+│   │       ├── cron/tick/route.ts
+│   │       ├── dev/                signin, personas, outbox, clock (404 in prod)
+│   │       └── v1/                 the JSON API (§4); owner/** is owner-only
+│   ├── components/                 our own small UI components (no shadcn)
+│   └── lib/
+│       ├── db.ts  apiAuth.ts  identity.ts  appleToken.ts
+│       ├── membership.ts  invites.ts  joinRequests.ts  nameMatch.ts  blocklist.ts
+│       ├── booking.ts  availability.ts  studioTime.ts  settings.ts
+│       ├── notify.ts  push.ts  sms.ts  devices.ts  notices.ts
+│       ├── ai.ts  rateLimit.ts  dto.ts  clock.ts  devTools.ts
+│       ├── providers/              sms, verify, push, llm: real + fake (§14.5)
+│       └── *.test.ts               beside the code they test
+├── ios/
+│   ├── project.yml                 source of truth (no .xcodeproj in git)
+│   ├── NailSpa/                    App.swift, Networking/, State/, Models/,
+│   │                               Views/Owner/, Views/Client/, Views/Onboarding/,
+│   │                               PrivacyInfo.xcprivacy, NailSpa.entitlements
+│   ├── NailSpaTests/  NailSpaUITests/
+│   ├── RELEASING.md  SUBMITTING.md  REVIEW-NOTES.md  STORE-LISTING.md   (M5)
+├── .github/workflows/ ci.yml  ios.yml  ios-cd.yml
+├── .githooks/pre-push
+└── .claude/ agents/  hooks/guard-bash.mjs  settings.json
+```
+
+The owner has **no web UI** in v1 (PRD §11: Yoyo runs everything from iOS).
+The owner API is still plain HTTP, so a web owner view could be added later
+without server changes.
+
+---
+
+## 14. Local development and testing
+
+**Requirement (owner):** every flow must run end to end on one Mac — the iOS
+Simulator against a local backend — with no real Twilio, APNs, Apple, Google
+or Claude. Real providers stay optional locally, and nothing in this section
+changes what production runs. Walkthrough: [local-testing.md](local-testing.md).
+
+### 14.1 The local stack
+
+```
+ iOS Simulator (Debug build) ──http://localhost:3000──▶ pnpm dev (DEV_AUTH=1, fakes)
+   persona picker (DEBUG only)                            │
+   nailspa:// links via simctl openurl                    ├──▶ Docker Postgres :5433
+   pushes via simctl push ◀── fake push provider ─────────┤
+                                                          └──▶ dev outbox (/dev/outbox)
+```
+
+- `docker compose up -d` → Postgres on `localhost:5433`; `pnpm db:reset` (push
+  schema with `--force-reset`, then seed) and `pnpm dev`.
+- **The Simulator reaches the Mac's `localhost` directly**, so Debug builds use
+  `http://localhost:3000`. (A physical iPhone would need the Mac's LAN name or a
+  tunnel; not part of the daily loop.)
+
+### 14.2 iOS: base URL and ATS, by build configuration
+
+Roughly compiles the production URL in unconditionally, which is why its app
+cannot be pointed at a local server. Here the base URL is a **build setting**:
+
+```yaml
+# ios/project.yml (NailSpa target)
+configs:
+  Debug:   { API_BASE_URL: "http://localhost:3000", APS_ENVIRONMENT: development }
+  Release: { API_BASE_URL: "https://<domain>",      APS_ENVIRONMENT: production }
+```
+
+`Info.plist` carries `NSApiBaseURL = $(API_BASE_URL)`, read once by
+`AppConfig.apiBaseURL`. A Debug launch argument `-APIBaseURL <url>` overrides it
+(UI tests, a LAN IP).
+
+App Transport Security blocks plain `http`. The exception is
+**`NSAppTransportSecurity → NSAllowsLocalNetworking = YES`** (local hosts only;
+ATS stays on for the internet), and it is added **in Debug only** by a
+`postBuildScripts` phase in `project.yml` that runs PlistBuddy on the built
+`Info.plist` when `$CONFIGURATION = Debug` (Run Script phases run before code
+signing). The same phase adds the `nailspa` URL scheme (§14.6). The checked-in
+`Info.plist` has neither, so a Release build cannot carry them by mistake;
+`ios.yml` builds Release for the simulator and fails if the built `Info.plist`
+contains `NSAppTransportSecurity` or the `nailspa` scheme, or if the binary's
+strings contain `/api/dev/`.
+
+### 14.3 Dev sign-in as personas
+
+`POST /api/dev/signin {persona}` mints an ordinary `Session` for a seeded user
+and returns `{token}` (iOS) or sets `ns_session` (web, from `/dev`).
+`GET /api/dev/personas` lists them.
+
+**Hard guard**, in one function `devToolsEnabled()` used by every `/api/dev/*`
+route and `/dev/*` page:
+
+```ts
+process.env.NODE_ENV !== 'production' && process.env.DEV_AUTH === '1'
+```
+
+Otherwise the route answers **404** (not 403: it should look absent). Every
+Vercel deployment — preview included — runs `next build` and therefore
+`NODE_ENV=production`, so the routes are dead there even if someone sets
+`DEV_AUTH`. A test imports each dev route with `NODE_ENV=production`,
+`DEV_AUTH=1` and asserts 404. Personas are found by fixed ids
+(`persona_owner`, ...) that only the seed creates.
+
+On iOS, the persona picker and its API calls are wrapped in `#if DEBUG`, so
+they are not compiled into Release at all (checked by the strings test above).
+Real Sign in with Apple and Google still appear on the sign-in screen and work
+in the Simulator when configured (an Apple ID signed into the Simulator; the
+Google iOS client ID in the Debug settings), but nothing requires them.
+
+Personas seeded:
+
+| Persona id | Who | Stage | Exercises |
+|---|---|---|---|
+| `persona_owner` | Yoyo, depth 0, phone `+15555550100` | active, OWNER | owner mode, cards, calendar, settings |
+| `persona_l1` | Kara Lee, depth 1, invited by Yoyo | active | booking, inviting, vouching (she is asked about Priya) |
+| `persona_l2` | Mia Chen, depth 2, invited by Kara | active | booking; cannot invite; paused after 2 no-shows (toggle via owner) |
+| `persona_requester` | Priya Shah | request_pending | request status; her card for the owner |
+| `persona_newcomer` | Nina (no phone yet) | needs_phone | phone code `000000`, terms, redeem the seeded invite |
+| `persona_removed` | Rae (removed, blocklisted) | removed | neutral removed screen; block-list flags |
+| `persona_demo` | App Review account, `isDemo` | active | demo bookings never hold a day |
+
+`555-01xx` numbers are reserved fictional numbers, so a misconfigured real
+Twilio could not text a real person from seed data.
+
+### 14.4 Seed: `pnpm db:seed`
+
+`prisma/seed.ts` (run with `tsx`). **Refuses to run unless `DATABASE_URL`'s
+host is `localhost` or `127.0.0.1`.** Idempotent: upserts by fixed ids, and all
+dates are relative to the dev clock's today, so a seed from last month is not
+stale. It creates:
+
+- `Settings` (studio terms v1, Venmo handle, a fake address).
+- A four-item service menu (one 90-minute, to exercise end-by-14:00).
+- The personas above and the invite tree Yoyo → Kara → Mia.
+- An unredeemed invite from Kara to Nina's phone, with a **fixed dev code**
+  printed by the seed (`nailspa://i/DEVINVITE0000000000000`), and an expired one.
+- Priya's `CONFIRMING` request naming "Kara Lee" (matched, unanswered) and
+  "Jen S." (unmatched), deadline in 47 hours; plus a `WITH_OWNER` request with
+  facts and a summary so the card screen has content immediately.
+- Bookings: Kara tomorrow 10:00 (`BOOKED`, drives the reminder); Mia last week
+  `COMPLETED` unpaid and `NO_SHOW` twice; a `CANCELLED` one; one `COMPLETED`
+  paid; Kara next week.
+- Closed days (next Sunday; a range the week after).
+- Message threads for Kara and Mia (one unread each way), owner notes on Mia.
+- Rae's `BlockedIdentity` rows (HMAC under the dev `IDENTITY_HMAC_KEY`).
+
+`pnpm db:reset` = `prisma db push --force-reset --skip-generate && pnpm db:seed`,
+with the same localhost guard.
+
+### 14.5 Provider seams and fakes
+
+Each external service sits behind one small interface in `src/lib/providers/`,
+chosen once per process by env. Business code never imports Twilio, APNs or the
+Anthropic SDK directly.
+
+| Seam | Interface | Real | Fake (local default) |
+|---|---|---|---|
+| Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify | Logs; accepts **`000000`** only |
+| Texts | `sendText(phone, body, key)` | Twilio Messaging Service | Console + dev outbox |
+| Push | `sendPush(token, {title, body, route})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
+| AI | `complete(purpose, input)` | Anthropic SDK | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), no network; still writes `AiUsage` with model `fake` |
+| Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
+
+Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER` = `fake` | real):
+default is **fake when `NODE_ENV !== 'production'`**, real otherwise. In
+production a `fake` value **throws at startup** — a misconfigured production
+must fail loudly, not text nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
+fake. Locally each real provider can be switched on singly (e.g.
+`SMS_PROVIDER=twilio` with a test number) to check that integration.
+
+**The clock is the only source of "now".** Rules in `src/lib` take `now` as a
+parameter; routes and the cron get it from `clock.now()`. A test (or a
+developer) sets the clock to 17:05 the day before a booking, calls the cron, and
+sees the reminder — without waiting a day. The dev clock override is guarded
+exactly like dev sign-in, and the override is per process (restart
+resets it).
+
+**Dev outbox:** an in-memory ring buffer (last 500 entries, on `globalThis` so
+it survives hot reload) of every fake text, push and verification. Read it at
+`http://localhost:3000/dev/outbox` (auto-refreshing table) or
+`GET /api/dev/outbox?to=+15555550101` (JSON, for scripts and tests);
+`DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`.
+
+### 14.6 Links in the Simulator
+
+Universal links need a real HTTPS domain serving the AASA file, which
+`localhost` is not. So:
+
+- **Debug builds register the `nailspa://` scheme** (§14.2) and the `Router`
+  treats `nailspa://i/<code>` exactly like `https://<domain>/i/<code>`
+  (likewise `/m/<confirmationId>` and any push route). Test with
+  `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000`.
+- In dev, texts and the outbox show links as `nailspa://...` (`LINK_BASE` env;
+  production uses `https://<domain>`), so a link copied from the outbox opens
+  the app.
+- Universal links themselves are tested on a TestFlight build against the real
+  domain, plus a unit test of the AASA route's JSON and of `Router` parsing
+  both URL forms.
+
+### 14.7 Cron, locally
+
+```bash
+curl -s -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/tick | jq
+```
+
+With the dev clock set, this is how reminders, the briefing, the unpaid nudge
+and request deadlines are tested. Running it twice proves idempotency: the
+second run reports everything `skipped` (the `Notice` keys exist).
+
+### 14.8 iOS tests
+
+| Target | Runs | Needs backend |
+|---|---|---|
+| `NailSpaTests` (XCTest) | Pure logic, `APIClient` against a stub `URLProtocol`, `Router` parsing | No — runs in CI |
+| `NailSpaUITests` (XCUITest) | One smoke test per flow (below), launched with `-UITestPersona <id> -APIBaseURL http://localhost:3000`; signs in through the dev route, no UI taps on Apple/Google | Yes — local stack, run by `scripts/ios-test.sh` |
+
+Smoke flows: newcomer onboarding (phone `000000` → terms → redeem invite →
+client home); client books, reschedules and cancels; level-1 creates an invite;
+member answers a vouch; requester sees pending; owner approves a card; owner
+marks completed/paid/no-show; client ↔ owner message; removed user sees the
+neutral screen; tapping a push routes to the right screen (the test sends the
+push with `simctl` from the script before launching).
+
+`scripts/ios-test.sh [unit|ui|all]`:
+
+1. Unit only: `xcodegen generate`, resolve the first available iPhone
+   simulator by UDID (Roughly's method), `xcodebuild test -only-testing:NailSpaTests`.
+2. UI/all: also ensures Docker Postgres is up, runs `pnpm db:reset` (localhost
+   guard), starts `pnpm dev` with `DEV_AUTH=1` and fakes in the background,
+   waits for `GET /api/health`, runs `xcodebuild test -only-testing:NailSpaUITests`,
+   then stops the server — the seed is reset first so each run starts from the
+   same data.
+
+CI (`ios.yml`) runs `unit` only: GitHub's macOS runners have no Docker for the
+local Postgres. The UI smoke run is part of the Definition of Done for any
+change to an iOS flow or an API it calls (AGENTS.md).
+
+### 14.9 What keeps production untouched
+
+- Dev routes: 404 unless `NODE_ENV !== 'production'` **and** `DEV_AUTH=1`;
+  tested.
+- Fake providers: refused at startup in production; tested.
+- Seed/reset: refuse a non-localhost `DATABASE_URL`.
+- iOS: persona picker, dev API calls, ATS exception and `nailspa://` scheme
+  exist in Debug only; CI checks the Release build for all of them.
+- No dev table in the schema: the outbox is in memory, the clock is in memory.

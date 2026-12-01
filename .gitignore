@@ -1,0 +1,76 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# Key material, none of which belongs in here.
+#
+# Apple serves each .p8 exactly once: committing one means revoking the key and
+# reconfiguring every consumer of it, and a key in git history is compromised
+# whether or not the commit is reverted. These live in ~/.secrets and
+# ~/.appstoreconnect/private_keys; the scripts read them from there by path.
+#
+# Deliberately broad — a signing key dropped in the repo while debugging is the
+# likeliest way this goes wrong, and it is the mistake that cannot be undone.
+*.p8
+*.p12
+*.pem
+*.key
+*.keystore
+*.mobileprovision
+*.cer
+AuthKey_*
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+/src/generated/prisma
+!.env.example
+
+# Xcode / iOS
+# NailSpa.xcodeproj is generated from ios/project.yml by XcodeGen —
+# the spec is the source of truth, so the 3000-line pbxproj stays out of
+# review. Run `xcodegen generate` in ios/ after cloning.
+ios/NailSpa.xcodeproj/
+ios/DerivedData/
+# Tools/screenshots.sh builds here with -derivedDataPath. The root /build rule
+# above is anchored to the repo root and does not cover it.
+ios/build/
+**/xcuserdata/
+*.xcuserstate
+
+.claude/worktrees/

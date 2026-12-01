@@ -1,0 +1,21 @@
+# Nail Spa
+
+Invite-only booking for a one-chair home nail studio. Clients join only through people the owner trusts, book one appointment per day, and pay in person. Built and owned by BotGuild AI LLC.
+
+- Product: [docs/PRD.md](docs/PRD.md)
+- Architecture: [docs/architecture.md](docs/architecture.md)
+- UX: [docs/ux-design.md](docs/ux-design.md)
+- Work plan: [docs/epics.md](docs/epics.md)
+- How work moves through the repo: [AGENTS.md](AGENTS.md)
+
+Stack: SwiftUI iOS app (`ios/`, generated with XcodeGen), Next.js on Vercel (website + API), Postgres with Prisma, Twilio, APNs, Claude.
+
+## Run it locally
+
+```bash
+cp .env.example .env.local   # local secrets (gitignored)
+docker compose up -d         # Postgres on localhost:5433
+pnpm install
+pnpm prisma db push          # apply the schema
+pnpm dev                     # http://localhost:3000
+```

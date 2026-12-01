@@ -1,0 +1,120 @@
+// Studio-local date strings ("YYYY-MM-DD") and minutes after midnight throughout.
+// Date objects appear only as UTC scratch space, so the host time zone and DST never shift a day.
+
+import type { MemberStatus } from './membership'
+
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+export function addDays(date: string, n: number): string {
+  const m = DATE_RE.exec(date)
+  if (!m) throw new Error(`Not a YYYY-MM-DD date: ${date}`)
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + n))
+  return d.toISOString().slice(0, 10)
+}
+
+export function formatTime(minute: number): string {
+  const h24 = Math.floor(minute / 60)
+  const mm = String(minute % 60).padStart(2, '0')
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+  return `${h12}:${mm}${h24 < 12 ? 'am' : 'pm'}`
+}
+
+export function startTimes(opts: {
+  dayStartMinute: number
+  dayEndMinute: number
+  stepMinutes: number
+  durationMinutes: number
+}): number[] {
+  const { dayStartMinute, dayEndMinute, stepMinutes, durationMinutes } = opts
+  const times: number[] = []
+  // The PRD rule is that the service must *end* by close, not merely start before it.
+  for (let t = dayStartMinute; t + durationMinutes <= dayEndMinute; t += stepMinutes) times.push(t)
+  return times
+}
+
+export function bookableDates(opts: {
+  today: string
+  windowDays: number
+  closedDays: ReadonlySet<string>
+  heldDays: ReadonlySet<string>
+}): string[] {
+  const { today, windowDays, closedDays, heldDays } = opts
+  const dates: string[] = []
+  for (let date = addDays(today, 1); inWindow(date, today, windowDays); date = addDays(date, 1)) {
+    if (!closedDays.has(date) && !heldDays.has(date)) dates.push(date)
+  }
+  return dates
+}
+
+// Starts tomorrow: a home studio needs notice, and the UX doc's evening-before cutoff
+// is not built yet, so no same-day booking at all is the safe default.
+function inWindow(date: string, today: string, windowDays: number): boolean {
+  // YYYY-MM-DD strings sort chronologically, so plain comparison is safe.
+  return date > today && date <= addDays(today, windowDays)
+}
+
+export type BookingRefusal =
+  | 'not_active'
+  | 'paused'
+  | 'has_upcoming'
+  | 'day_unavailable'
+  | 'too_long'
+  | 'outside_window'
+
+export type BookingContext = {
+  today: string
+  windowDays: number
+  closedDays: ReadonlySet<string>
+  heldDays: ReadonlySet<string>
+  maxUpcoming: number
+  dayStartMinute: number
+  dayEndMinute: number
+  stepMinutes: number
+  date: string
+  startMinute: number
+  durationMinutes: number
+}
+
+// The server's final check on Book. Account problems come first so the client sees the
+// message they can act on (message Yoyo, change the visit) rather than "pick another day".
+export function canBook(
+  client: { status: MemberStatus; bookingPaused: boolean; upcomingCount: number },
+  ctx: BookingContext,
+): { ok: true } | { ok: false; reason: BookingRefusal } {
+  const refuse = (reason: BookingRefusal) => ({ ok: false as const, reason })
+
+  if (client.status !== 'ACTIVE') return refuse('not_active')
+  if (client.bookingPaused) return refuse('paused')
+  if (client.upcomingCount >= ctx.maxUpcoming) return refuse('has_upcoming')
+
+  if (!inWindow(ctx.date, ctx.today, ctx.windowDays)) return refuse('outside_window')
+  const offGrid = (ctx.startMinute - ctx.dayStartMinute) % ctx.stepMinutes !== 0
+  if (offGrid || ctx.startMinute < ctx.dayStartMinute) return refuse('outside_window')
+
+  if (ctx.closedDays.has(ctx.date) || ctx.heldDays.has(ctx.date)) return refuse('day_unavailable')
+  if (ctx.startMinute + ctx.durationMinutes > ctx.dayEndMinute) return refuse('too_long')
+  return { ok: true }
+}
+
+export type BookingStatus = 'BOOKED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'
+
+// dayHold is the unique column behind one-client-per-day. A completed visit still occupies
+// its day; cancelling or a no-show frees it so the owner's records never block a rebooking.
+export function dayHoldFor(status: BookingStatus, date: string): string | null {
+  return status === 'BOOKED' || status === 'COMPLETED' ? date : null
+}
+
+export function applyNoShow(
+  client: { noShowCount: number; bookingPaused: boolean },
+  limit: number,
+): { noShowCount: number; bookingPaused: boolean } {
+  const noShowCount = client.noShowCount + 1
+  // Clearing a pause doesn't reset the count, so one more miss pauses again straight away.
+  return { noShowCount, bookingPaused: client.bookingPaused || noShowCount >= limit }
+}
+
+// Same-day visits are excluded for the same reason same-day booking is: Yoyo plans the
+// day the evening before. The cancellation cut-off itself is still an open question.
+export function canClientChange(booking: { status: BookingStatus; date: string }, today: string): boolean {
+  return booking.status === 'BOOKED' && booking.date > today
+}
