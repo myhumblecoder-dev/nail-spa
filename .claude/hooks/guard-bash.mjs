@@ -25,7 +25,8 @@
  * Time matters: Claude Code runs the command anyway when its hook times out
  * (30s in .claude/settings.json). So each `gh` lookup gets at most 3s, all of
  * them share a 20s budget, none run once an "ask" is decided, and a lookup
- * that does not answer asks. If the guard itself crashes it exits 0 with no
+ * that does not answer asks. The one local git lookup (the current branch)
+ * runs regardless, with a 1.5s timeout, because it can still turn into a deny. If the guard itself crashes it exits 0 with no
  * output (allow): exit 2 would block every command, including the fix.
  */
 import { execSync } from 'node:child_process'
@@ -49,10 +50,18 @@ const decide = (permissionDecision, reason) => {
   pendingAsk ??= reason
 }
 
-/** A lookup's output, or '' if it fails, runs out of time, or an ask already stands. */
-const run = (cmd) => {
-  const left = Math.min(LOOKUP_MS, BUDGET_MS - (Date.now() - started))
-  if (pendingAsk !== null || left <= 0) return ''
+/**
+ * A lookup's output, or '' if it fails or runs out of time.
+ *
+ * A network (`gh`) lookup also returns '' once an ask stands or the budget is
+ * spent: an unanswered lookup only ever asks, so skipping it costs nothing.
+ * A local git lookup can turn an ask into a deny (am I on main?), so it skips
+ * that gate and gets its own short timeout instead.
+ */
+const LOCAL_LOOKUP_MS = 1500
+const run = (cmd, { local = false } = {}) => {
+  const left = local ? LOCAL_LOOKUP_MS : Math.min(LOOKUP_MS, BUDGET_MS - (Date.now() - started))
+  if (!local && (pendingAsk !== null || left <= 0)) return ''
   try {
     return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: left }).trim()
   } catch {
@@ -174,7 +183,10 @@ const stripPrefixes = (tokens) => {
 }
 
 // symbolic-ref rather than rev-parse: it also answers on a branch with no commits yet.
-const currentBranch = () => run('git symbolic-ref --short HEAD')
+// Asked once per command: every push in it sees the same answer, and a long
+// chain of pushes cannot add up to the hook timeout.
+let branch = null
+const currentBranch = () => (branch ??= run('git symbolic-ref --short HEAD', { local: true }))
 
 /** git options that take a separate value, before the subcommand and after `push`. */
 const GIT_GLOBAL_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])

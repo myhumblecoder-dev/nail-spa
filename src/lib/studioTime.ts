@@ -63,9 +63,9 @@ export function todayInStudio(now: Date, tz: string): string {
 /**
  * The instant at which the studio's wall clock reads `minute` on `date`.
  *
- * Studio hours never fall in a DST gap or overlap (both are around 02:00), so
- * those are resolved simply: a time skipped by spring-forward lands an hour
- * later, and a repeated fall-back time takes its first occurrence.
+ * A time repeated by the fall-back takes its first occurrence. A time skipped
+ * by spring-forward resolves to one side of the gap (unspecified; studio hours
+ * never fall there).
  */
 export function studioInstant(date: string, minute: number, tz: string): Date {
   if (!Number.isInteger(minute) || minute < 0 || minute >= 24 * 60) {

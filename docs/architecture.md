@@ -725,7 +725,14 @@ first. Session token in the Keychain,
 ### 10.3 Structure
 
 - `Networking/APIClient.swift` (Roughly shape: bearer only, no other
-  credentials, 401 clears the token), `Models/APIModels.swift`.
+  credentials, no cookies, an ephemeral `URLSession` with no disk cache; a
+  401 on a call that carried the session clears the token, if the store still
+  holds that same token, and awaits `onUnauthorized` on the main actor so
+  `AppState` signs out; a 401 on an unauthenticated call, or one for a token
+  already replaced by a newer sign-in, leaves the session alone; `{error, message}` bodies
+  become `APIError.server`), `Models/APIModels.swift` (`Stage` and `Role`
+  decode unknown values as `.unknown`, so a new server value never breaks a
+  live build).
 - `State/AppState.swift`: holds `me`; `RootView` switches on `me.stage`, then on
   `me.role` for `active` — owner tabs (Today, Calendar, People (Clients |
   Requests), Messages, Settings;
@@ -808,11 +815,15 @@ CI (mirrors Roughly):
   `packageManager`, dummy `DATABASE_URL` for `prisma generate`; runs
   `pnpm install --frozen-lockfile`, `lint`, `build`, `typecheck`,
   `pnpm exec vitest run` (not `pnpm test -- --run`; Roughly lesson).
-- `.github/workflows/ios.yml` — the exact inverse paths; `macos-26`; `brew
-  install xcodegen`, `xcodegen generate`, resolve the first available iPhone
-  simulator by UDID, `xcodebuild test -only-testing:NailSpaTests ...
-  CODE_SIGNING_ALLOWED=NO`; then a Release simulator build checked for no
-  dev-only keys, scheme or `/api/dev/` strings (§14.2).
+- `.github/workflows/ios.yml` — the exact inverse paths, plus
+  `scripts/ios-test.sh` (it drives the job); `macos-26`; `brew install
+  xcodegen`, then `scripts/ios-test.sh unit` (`xcodegen generate`, the first
+  available iPhone simulator by UDID, `xcodebuild test
+  -only-testing:NailSpaTests ... CODE_SIGNING_ALLOWED=NO`); then
+  `ios/scripts/check-dev-sources.sh` (and its test), and a Release
+  simulator build at `-Onone` checked by `ios/scripts/check-release-build.sh`
+  for no dev-only keys, scheme or `/api/dev/` strings (§14.2). Pointed at a
+  Debug build the check fails, which is how to test it.
 - `ios-cd.yml` (M5) — manual TestFlight upload.
 
 **Definition of Done** (exact commands in `AGENTS.md`):
@@ -886,6 +897,9 @@ nail-spa/
 │       └── *.test.ts               beside the code they test
 ├── ios/
 │   ├── project.yml                 source of truth (no .xcodeproj in git)
+│   ├── scripts/                    debug-plist.sh (Debug-only plist keys),
+│   │                               check-dev-sources.sh, check-release-build.sh
+│   │                               (CI leak checks)
 │   ├── NailSpa/                    App.swift, Networking/, State/, Models/,
 │   │                               Views/Owner/, Views/Client/, Views/Onboarding/,
 │   │                               PrivacyInfo.xcprivacy, NailSpa.entitlements
@@ -949,8 +963,24 @@ ATS stays on for the internet), and it is added **in Debug only** by a
 signing). The same phase adds the `nailspa` URL scheme (§14.6). The checked-in
 `Info.plist` has neither, so a Release build cannot carry them by mistake;
 `ios.yml` builds Release for the simulator and fails if the built `Info.plist`
-contains `NSAppTransportSecurity` or the `nailspa` scheme, or if the binary's
-strings contain `/api/dev/`.
+contains `NSAppTransportSecurity` or the `nailspa` scheme, or if the bundle
+contains the string `/api/dev/`.
+
+Dev API calls are kept out of Release by the source tree, not only by
+`#if DEBUG`:
+
+- **Every Swift file that mentions `/api/dev` lives in `ios/NailSpa/Dev/`**
+  (and wraps its code in `#if DEBUG` as well). Release excludes that folder
+  from compilation (`EXCLUDED_SOURCE_FILE_NAMES: "*/NailSpa/Dev/*"` under
+  `configs: Release` in `project.yml`).
+- `ios/scripts/check-dev-sources.sh` fails CI if `/api/dev` appears in any app
+  Swift file outside `NailSpa/Dev/`; `check-dev-sources.test.sh` proves it
+  fails on such a file.
+- The binary check is the backstop and runs on a Release build made with
+  `SWIFT_OPTIMIZATION_LEVEL=-Onone`. With optimisation on, Swift builds string
+  literals of 15 bytes or fewer (`"/api/dev/clock"`) inline as instructions,
+  so they never appear as bytes and a grep of an `-O` binary misses them.
+  `-Onone` keeps them as strings; `DEBUG` stays off.
 
 ### 14.3 Dev sign-in as personas
 
@@ -1041,7 +1071,7 @@ Anthropic SDK directly.
 |---|---|---|---|
 | Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify | Logs; accepts **`000000`** only |
 | Texts | `sendText(phone, body, key)` | Twilio Messaging Service | Console + dev outbox |
-| Push | `sendPush(token, {title, body, route})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
+| Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
 | AI | `complete(purpose, input)` | Anthropic SDK | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), no network; still writes `AiUsage` with model `fake` |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
@@ -1051,6 +1081,16 @@ production a `fake` value **throws at startup** — a misconfigured production
 must fail loudly, not text nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
 fake. Locally each real provider can be switched on singly (e.g.
 `SMS_PROVIDER=twilio` with a test number) to check that integration.
+
+In code: `getProviders()` from `src/lib/providers/index.ts` returns
+`{verify, sms, push, llm}`, chosen once when the module loads.
+`SMS_PROVIDER` covers both phone codes and texts (both are Twilio); the real
+values are `twilio`, `apns` and `anthropic`, and any other value throws rather
+than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
+the module when the Node server starts, so a production server with a `fake`
+value refuses to start. A lint rule (`no-restricted-imports` in
+`eslint.config.mjs`) keeps `twilio`, `@anthropic-ai/sdk` and `node:http2` out of
+everything but `src/lib/providers/**` and `src/lib/push.ts`.
 
 **The clock is the only source of "now".** Rules in `src/lib` take `now` as a
 parameter; routes and the cron get it from `clock.now()`. A test (or a
@@ -1066,16 +1106,20 @@ expiry signs it out ([ADR 0044](adrs/0044-clock-is-only-source-of-now.md)).
 Precedence: the runtime override (`POST /api/dev/clock`, kept on `globalThis`
 so hot reload keeps it), then `DEV_NOW`, then the real time; outside
 `devToolsEnabled()` both overrides are ignored. An unparseable `DEV_NOW` throws
-rather than silently falling back to the real time. `POST /api/dev/clock`
-requires an explicit offset or `Z` (`"2026-12-01T17:05:00-05:00"`): a bare local
-time would be read in the dev machine's zone. It answers `200 {now}`,
+rather than silently falling back to the real time. Both `DEV_NOW` and
+`POST /api/dev/clock` require an explicit offset or `Z`
+(`"2026-12-01T17:05:00-05:00"`; one parser, `clock.parseInstant`): a bare local
+time would be read in the dev machine's zone. The route answers `200 {now}`,
 `400 {error: "invalid_now"}`, or `404` outside local dev.
 
 **Dev outbox:** an in-memory ring buffer (last 500 entries, on `globalThis` so
 it survives hot reload) of every fake text, push and verification. Read it at
 `http://localhost:3000/dev/outbox` (auto-refreshing table) or
 `GET /api/dev/outbox?to=+15555550101` (JSON, for scripts and tests);
-`DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`.
+`DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`. The
+outbox belongs to the process that sent: a `pnpm tsx` script calling a fake
+records in its own outbox, not the dev server's. An unencoded `+` in `?to=`
+(which a query string reads as a space) is read back as `+`.
 
 ### 14.6 Links in the Simulator
 

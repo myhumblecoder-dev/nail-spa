@@ -107,6 +107,10 @@ const cases: Record<'deny' | 'denyOnMain' | 'allow' | 'allowOnMain' | 'ask', str
   ],
   denyOnMain: [
     'git push origin HEAD', 'git push -u origin HEAD', 'git push --set-upstream origin @', 'git push', 'git push origin',
+    // An earlier ask (an unresolvable merge, an unknown workflow) must not
+    // stop the guard learning it is on main: the push still denies.
+    'gh pr merge 99999 --squash && git push', 'gh pr merge 99999 --squash && git push origin HEAD',
+    'gh workflow run deploy.yml; git push -u origin HEAD',
     'git push -o ci.skip origin',
   ],
   allow: [
