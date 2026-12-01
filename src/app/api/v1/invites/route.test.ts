@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { after } from 'next/server'
 import { GET, POST } from './route'
 import { prisma } from '@/lib/db'
 import { authenticate } from '@/lib/apiAuth'
@@ -18,10 +19,30 @@ vi.mock('@/lib/db', () => ({
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
+// after() callbacks are held, so a test can see what ran before the response.
+vi.mock('next/server', () => ({ after: vi.fn() }))
 
 const db = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 const mockNotify = vi.mocked(notify)
+const mockAfter = vi.mocked(after)
+
+/** Runs what the route scheduled with after(), as Next does once the response is sent. */
+async function runAfter() {
+  for (const [task] of mockAfter.mock.calls) await (task as () => Promise<void>)()
+  mockAfter.mockClear()
+}
+
+// Every database and send call so far, in order, by model and method.
+function callLog() {
+  const log: string[] = []
+  for (const [model, methods] of Object.entries(db)) {
+    for (const [method, fn] of Object.entries(methods as Record<string, { mock?: { calls: unknown[] } }>)) {
+      if (fn?.mock) for (let i = 0; i < fn.mock.calls.length; i++) log.push(`${model}.${method}`)
+    }
+  }
+  return [...log, ...mockNotify.mock.calls.map(() => 'notify')].sort()
+}
 
 const NOW = new Date('2026-12-01T15:00:00Z')
 const EXPIRES = new Date('2026-12-08T15:00:00Z')
@@ -81,6 +102,9 @@ describe('POST /api/v1/invites', () => {
     const data = db.invite.create.mock.calls[0][0].data as Record<string, unknown>
     expect(data.codeHash).toBe(hashCode(code))
     expect(JSON.stringify(data)).not.toContain(code)
+    expect(mockNotify).not.toHaveBeenCalled()
+    expect(mockAfter).toHaveBeenCalledOnce()
+    await runAfter()
     expect(mockNotify).toHaveBeenCalledWith({ phone: '+15555550107' }, 'invite', {
       key: 'invite:inv_1',
       data: { inviterName: 'Kara', expiresOn: '2026-12-08', code },
@@ -122,9 +146,11 @@ describe('POST /api/v1/invites', () => {
 
   it('inviting an existing client looks like any invite and sends nothing', async () => {
     const fresh = await post({ name: 'Lee Wong', phone: '+15555550107' })
+    await runAfter()
     db.user.findUnique.mockResolvedValue({ status: 'ACTIVE' } as never)
     mockNotify.mockClear()
     const existing = await post({ name: 'Mia Chen', phone: '+15555550102' })
+    await runAfter()
 
     expect(existing.status).toBe(fresh.status)
     const [a, b] = [await fresh.json(), await existing.json()]
@@ -132,6 +158,32 @@ describe('POST /api/v1/invites', () => {
     expect(Object.keys(b.invite).sort()).toEqual(Object.keys(a.invite).sort())
     expect(b.invite.state).toBe('sent')
     expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  // Review of PR #106: the response must not wait on anything that depends on
+  // whose number it is, or its timing would tell a member's number apart.
+  it('before the response, a new number and a member, removed or blocked number cost exactly the same calls', async () => {
+    const before = async (setup: () => void, phone: string) => {
+      vi.clearAllMocks()
+      setup()
+      const res = await post({ name: 'Lee Wong', phone })
+      expect(res.status).toBe(201)
+      expect(mockAfter).toHaveBeenCalledOnce()
+      const log = callLog()
+      mockAfter.mockClear()
+      return log
+    }
+    const fresh = await before(() => db.user.findUnique.mockResolvedValue(null), '+15555550107')
+    const member = await before(() => db.user.findUnique.mockResolvedValue({ status: 'ACTIVE' } as never), '+15555550102')
+    const removed = await before(() => db.user.findUnique.mockResolvedValue({ status: 'REMOVED' } as never), '+15555550105')
+    const blocked = await before(
+      () => db.blockedIdentity.findMany.mockResolvedValue([{ kind: 'phone', valueHmac: 'x' }] as never),
+      '+15555550199'
+    )
+    expect(fresh).toEqual(['invite.create', 'rateLimit.upsert', 'settings.upsert', 'settings.upsert'])
+    expect(member).toEqual(fresh)
+    expect(removed).toEqual(fresh)
+    expect(blocked).toEqual(fresh)
   })
 
   it('the 11th invite in a day is 429, counted per user', async () => {

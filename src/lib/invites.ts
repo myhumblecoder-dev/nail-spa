@@ -58,7 +58,12 @@ export function parseInviteBody(body: unknown): InviteBody {
 
 type Inviter = { id: string; status: MemberStatus; depth: number | null; name: string | null }
 
-export type CreateResult = { ok: true; invite: Invite; link: string } | { ok: false; error: 'cannot_invite' }
+/** Everything the invite text needs, built before the response and sent after it. */
+export type InviteText = { inviteId: string; phone: string; inviterName: string; expiresOn: string; code: string }
+
+export type CreateResult =
+  | { ok: true; invite: Invite; link: string; text: InviteText }
+  | { ok: false; error: 'cannot_invite' }
 
 // Quoted in a text in the studio's voice, so a stored name from before the
 // strict rule (or a provider's) is checked again rather than trusted.
@@ -68,24 +73,11 @@ function firstNameForText(name: string | null): string | null {
 }
 
 /**
- * Whether the invite text may go to `phone`. Only to a number that is new
- * here or whose owner is still waiting to get in (PENDING). A member's number
- * gets nothing (ADR 0037), and neither does a removed member's or a blocked
- * number (ADR 0090): Yoyo removed them, so a friend's invite must not reach
- * them. The answer never changes the response.
- */
-async function mayText(phone: string): Promise<boolean> {
-  const user = await prisma.user.findUnique({ where: { phone }, select: { status: true } })
-  if (user && user.status !== 'PENDING') return false
-  const blocked = await findBlocked(candidatesFor({ phone }))
-  return blocked.length === 0
-}
-
-/**
- * Creates an invite and texts the link to the friend's number. The code is
- * returned once, as `link`, for the inviter's share sheet; only its hash is
- * stored (ADR 0047). Inviting an existing member answers the same and texts
- * nothing (ADR 0037).
+ * Creates an invite. The code is returned once, as `link`, for the inviter's
+ * share sheet; only its hash is stored (ADR 0047). Nothing here looks at who
+ * owns the number or sends anything, so the response takes the same work for
+ * every number (ADR 0037, 0090): the route hands `text` to sendInviteText
+ * after the response.
  */
 export async function createInvite(
   inviter: Inviter,
@@ -109,24 +101,46 @@ export async function createInvite(
     },
   })
 
-  if (await mayText(phone)) {
-    try {
-      await notify({ phone }, 'invite', {
-        key: `invite:${invite.id}`,
-        data: {
-          inviterName: firstNameForText(inviter.name) ?? 'A friend',
-          expiresOn: studioDateAndMinute(invite.expiresAt, settings.timezone).date,
-          code,
-        },
-      })
-    } catch (error) {
-      // The invite exists and the link goes back to the inviter for the share
-      // sheet, so a failed text must not lose it. The Notice ledger shows it.
-      console.error(`[invites] invite text for ${invite.id} failed`, error)
-    }
+  const text: InviteText = {
+    inviteId: invite.id,
+    phone,
+    inviterName: firstNameForText(inviter.name) ?? 'A friend',
+    expiresOn: studioDateAndMinute(invite.expiresAt, settings.timezone).date,
+    code,
   }
+  return { ok: true, invite, link: link(webPath.invite(code)), text }
+}
 
-  return { ok: true, invite, link: link(webPath.invite(code)) }
+/**
+ * Whether the invite text may go to `phone`. Only to a number that is new
+ * here or whose owner is still waiting to get in (PENDING). A member's number
+ * gets nothing (ADR 0037), and neither does a removed member's or a blocked
+ * number (ADR 0090): Yoyo removed them, so a friend's invite must not reach
+ * them.
+ */
+async function mayText(phone: string): Promise<boolean> {
+  const user = await prisma.user.findUnique({ where: { phone }, select: { status: true } })
+  if (user && user.status !== 'PENDING') return false
+  const blocked = await findBlocked(candidatesFor({ phone }))
+  return blocked.length === 0
+}
+
+/**
+ * Texts the invite link, unless the number must not get it. Runs after the
+ * response (`after()` in the route), so neither the lookup nor a send's
+ * latency can tell the inviter whose number it is. Never throws: there is no
+ * one left to answer, and the Notice ledger records a failed send.
+ */
+export async function sendInviteText(text: InviteText): Promise<void> {
+  try {
+    if (!(await mayText(text.phone))) return
+    await notify({ phone: text.phone }, 'invite', {
+      key: `invite:${text.inviteId}`,
+      data: { inviterName: text.inviterName, expiresOn: text.expiresOn, code: text.code },
+    })
+  } catch (error) {
+    console.error(`[invites] invite text for ${text.inviteId} failed`, error)
+  }
 }
 
 // ---- List and revoke --------------------------------------------------------
@@ -249,6 +263,12 @@ export async function redeemInvite(
         },
       })
       if (admitted.count === 0) throw new NotValid()
+
+      // The invite is a separate door (ADR 0090): once it admits someone, any
+      // join request of theirs is over, whatever its status. Deleting it (its
+      // confirmations cascade) kills the members' vouch links and keeps the
+      // cron from ever carding Yoyo or texting a decline to a member.
+      await tx.joinRequest.deleteMany({ where: { requesterId: user.id } })
     })
     return { kind: 'admitted' }
   } catch (error) {

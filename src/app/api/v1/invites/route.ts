@@ -1,9 +1,10 @@
+import { after } from 'next/server'
 import { requireMember } from '@/lib/authz'
 import { now } from '@/lib/clock'
 import { hit } from '@/lib/rateLimit'
 import { canInvite } from '@/lib/membership'
 import { inviteDto } from '@/lib/dto'
-import { INVITE_CREATE_LIMIT, createInvite, listInvites, parseInviteBody } from '@/lib/invites'
+import { INVITE_CREATE_LIMIT, createInvite, listInvites, parseInviteBody, sendInviteText } from '@/lib/invites'
 
 const NO_STORE = { 'cache-control': 'private, no-store' }
 
@@ -53,5 +54,10 @@ export async function POST(request: Request) {
 
   const result = await createInvite(user, body, at)
   if (!result.ok) return Response.json({ error: result.error }, { status: 403, headers: NO_STORE })
+  // Whether the number may be texted, and the send itself, happen after the
+  // response for every invite alike: neither the lookup nor a provider's
+  // latency can then tell the inviter whose number it is (ADR 0037, 0090).
+  const { text } = result
+  after(() => sendInviteText(text))
   return Response.json({ invite: inviteDto(result.invite, at), link: result.link }, { status: 201, headers: NO_STORE })
 }

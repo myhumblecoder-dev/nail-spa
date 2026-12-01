@@ -552,12 +552,16 @@ The invariants that matter:
   conditional update `updateMany({ where: { id, usedAt: null, revokedAt: null,
   expiresAt: { gt: now } }, data: { usedAt, usedById } })` (count 0 = already
   used/revoked/expired); admit the user `WHERE status = 'PENDING' AND phone =
-  toPhone`. Any step that finds nothing rolls the whole transaction back.
-  `usedById @unique` forbids reuse.
+  toPhone`; then delete the person's `JoinRequest` (any status; its
+  confirmations cascade), since the invite is a separate door and a declined
+  requester may still be invited. Any step that finds nothing rolls the whole
+  transaction back. `usedById @unique` forbids reuse.
 - An invite works only while its inviter is `ACTIVE`; a removed inviter's
   invites preview as `{valid:false}` and redeem as `invite_not_valid`.
 - No text goes to a number that belongs to a member, a removed member, or a
-  blocked identity; the response is the same `201` either way.
+  blocked identity; the response is the same `201` either way. The lookup and
+  the send both run in `after()`, so the response takes the same work for
+  every number.
 - The invitee name follows `src/lib/personName.ts` (text-safe); the text names
   the inviter by first name.
 

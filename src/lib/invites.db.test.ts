@@ -21,8 +21,13 @@ const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { hashCode } = await import('@/lib/codes')
 const { redeemInvite } = await import('@/lib/invites')
+const { submitJoinRequest } = await import('@/lib/joinRequests')
+const { getSettings } = await import('@/lib/settings')
 
 const RUN = `dbtest-invites-${process.pid}-${Date.now()}`
+// A name no seeded member is close to, so the request's match is ours alone.
+const JR_MEMBER = 'Philippa Quarrendon'
+let phrase = ''
 const RACERS = 8
 const TERMS = 1
 const NOW = new Date()
@@ -72,9 +77,13 @@ const userRow = (id: string) =>
 const inviteRow = (id: string) =>
   prisma.invite.findUniqueOrThrow({ where: { id }, select: { usedAt: true, usedById: true } })
 
-beforeAll(() => assertLocalDatabase(process.env.DATABASE_URL))
+beforeAll(async () => {
+  assertLocalDatabase(process.env.DATABASE_URL)
+  phrase = (await getSettings()).secretPhrase
+})
 afterAll(async () => {
   await prisma.invite.deleteMany({ where: { id: { startsWith: RUN } } })
+  await prisma.rateLimit.deleteMany({ where: { key: { contains: RUN } } })
   // Children before parents: invitedById points at the inviters.
   await prisma.user.updateMany({ where: { id: { startsWith: RUN } }, data: { invitedById: null } })
   await prisma.user.deleteMany({ where: { id: { startsWith: RUN } } })
@@ -174,6 +183,77 @@ describe('redeemInvite (Postgres)', () => {
     expect(await redeemInvite(redeemer(nina), `${RUN}-g`, NOW, TERMS)).toEqual({ kind: 'not_valid' })
     expect(await inviteRow(inv.id)).toEqual({ usedAt: null, usedById: null })
     expect((await userRow(nina.id)).status).toBe('PENDING')
+  })
+
+  // Owner ruling (review of PR #106): the invite is a separate door. Admission
+  // through it ends a live join request in the same transaction, so the
+  // member's vouch link goes dead and no card ever reaches Yoyo.
+  it('admission through an invite deletes a live join request and its confirmations', async () => {
+    const kara = await prisma.user.update({
+      where: { id: (await member('kara-i', 1)).id },
+      data: { name: JR_MEMBER },
+    })
+    const nina = await pending('nina-i')
+    const filed = await submitJoinRequest(
+      { ...nina, status: 'PENDING' },
+      { phrase, name: 'Nina Newcomer', knownMembers: [JR_MEMBER, 'Jen S.'] },
+      NOW,
+      `${RUN}-ip`
+    )
+    expect(filed.stage).toBe('request_pending')
+    const request = await prisma.joinRequest.findUniqueOrThrow({
+      where: { requesterId: nina.id },
+      include: { confirmations: true },
+    })
+    expect(request.confirmations.map((c) => c.memberId)).toContain(kara.id)
+
+    await invite('i', kara.id, nina.phone!)
+    expect(await redeemInvite(redeemer(nina), `${RUN}-i`, NOW, TERMS)).toEqual({ kind: 'admitted' })
+
+    expect(await userRow(nina.id)).toMatchObject({ status: 'ACTIVE', depth: 2, invitedById: kara.id, joinedVia: 'INVITE' })
+    expect(await prisma.joinRequest.findUnique({ where: { id: request.id } })).toBeNull()
+    expect(await prisma.joinConfirmation.count({ where: { requestId: request.id } })).toBe(0)
+    // Nothing about the request was sent or queued for Yoyo.
+    expect(await prisma.notice.count({ where: { key: { contains: request.id } } })).toBe(0)
+  })
+
+  it('a declined requester can still be admitted by an invite (a separate door); the old request goes', async () => {
+    const kara = await member('kara-j', 1)
+    const nina = await pending('nina-j')
+    await prisma.joinRequest.create({
+      data: {
+        id: `${RUN}-jr-j`,
+        requesterId: nina.id,
+        nameGiven: 'Nina Declined',
+        phraseOk: true,
+        status: 'DECLINED',
+        deadlineAt: NOW,
+      },
+    })
+    await invite('j', kara.id, nina.phone!)
+
+    expect(await redeemInvite(redeemer(nina), `${RUN}-j`, NOW, TERMS)).toEqual({ kind: 'admitted' })
+    expect(await prisma.joinRequest.findUnique({ where: { id: `${RUN}-jr-j` } })).toBeNull()
+  })
+
+  it('a refused redeem leaves the join request alone', async () => {
+    const kara = await member('kara-k', 1)
+    const nina = await pending('nina-k')
+    const other = await pending('other-k')
+    await prisma.joinRequest.create({
+      data: {
+        id: `${RUN}-jr-k`,
+        requesterId: nina.id,
+        nameGiven: 'Nina Waiting',
+        phraseOk: true,
+        status: 'CONFIRMING',
+        deadlineAt: new Date(NOW.getTime() + DAY),
+      },
+    })
+    await invite('k', kara.id, other.phone!)
+
+    expect(await redeemInvite(redeemer(nina), `${RUN}-k`, NOW, TERMS)).toEqual({ kind: 'not_valid' })
+    expect(await prisma.joinRequest.findUnique({ where: { id: `${RUN}-jr-k` } })).not.toBeNull()
   })
 
   it('a removal committing while the redeem waits on the inviter lock wins', async () => {

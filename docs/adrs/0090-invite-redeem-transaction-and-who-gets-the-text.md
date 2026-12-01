@@ -28,6 +28,17 @@ it does not say what happens for a removed member's or a blocked number.
   'PENDING' AND phone = toPhone`. If any step finds nothing, the whole
   transaction rolls back. A `P2002` on `usedById` (the same person winning
   another invite at the same moment) is the same refusal.
+- **Admission through an invite ends the person's join request** (owner
+  ruling, review of PR #106). In the same transaction, after the admit, their
+  `JoinRequest` is deleted whatever its status, and its confirmations go with
+  it (`onDelete: Cascade`). A member's vouch link then resolves to the generic
+  not-found, and no card reaches Yoyo. FILTERED and DECLINED rows are deleted
+  too, not left behind: the cron would otherwise decline a FILTERED row on its
+  clock and text "declined" to someone who is now a member, and a DECLINED row
+  is no use once its requester is a member. The invite is a separate door, so
+  **a declined requester can still be admitted by an invite** sent to their
+  verified number. "One request per account, ever" still holds while they are
+  not a member.
 - **An invite works only while its inviter is ACTIVE.** Preview answers
   `{valid:false}` and redeem `403 invite_not_valid` once the inviter is
   removed or deleted. The `FOR SHARE` lock means a removal that commits while
@@ -43,7 +54,10 @@ it does not say what happens for a removed member's or a blocked number.
 - **No invite text to a number that is a member, a removed member, or
   blocked.** The invite row is still created and the response is the same
   `201 {invite, link}`; only a number that is new here, or whose owner is
-  still `PENDING`, is texted.
+  still `PENDING`, is texted. **Both the lookup and the send run after the
+  response** (`after()` in the route, `sendInviteText`), so every invite does
+  the same work before answering and neither a lookup nor a provider's latency
+  shows whose number it is (review of PR #106).
 - **Names in the invite text are text-safe.** The invitee name must pass
   `src/lib/personName.ts` (letters, marks, spaces, `'’-.`, 2–60, no digits,
   links or line breaks) or the request is `400 bad_name`. The text names the
@@ -66,9 +80,12 @@ it does not say what happens for a removed member's or a blocked number.
   old stored name fails the rule is "A friend" in texts until they re-enter it.
 - Follow-ups: the S8.1 removal flow may also revoke the removed member's
   unused invites so their list reads `revoked`; this ADR does not depend on
-  it. The S7 approve transaction should likewise admit only `WHERE status =
-  'PENDING'`, since an invite can now admit someone whose join request is
-  still open.
+  it. The S7 approve and cron transactions should still act only on a request
+  that exists and a requester `WHERE status = 'PENDING'`: one racing a redeem
+  may find the request already deleted, and must then do nothing.
+- Negative: a vouch a member already gave for that request is discarded
+  with it. The member's link reads as not found, which is the right outcome
+  now that the person is in.
 
 ## Alternatives considered
 

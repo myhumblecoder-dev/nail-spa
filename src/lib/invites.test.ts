@@ -13,6 +13,7 @@ import {
   previewInvite,
   redeemInvite,
   revokeInvite,
+  sendInviteText,
 } from './invites'
 
 vi.mock('@/lib/db', () => ({
@@ -122,10 +123,13 @@ describe('parseInviteBody', () => {
 })
 
 describe('createInvite', () => {
-  it('stores only the hash of the code, expires after inviteTtlDays, and texts the link', async () => {
-    const result = await createInvite(kara, { name: 'Lee Wong', phone: '+15555550107' }, NOW)
+  const lee = { name: 'Lee Wong', phone: '+15555550107' }
+  const leeText = { inviteId: 'inv_1', phone: '+15555550107', inviterName: 'Kara', expiresOn: '2026-12-08', code: CODE }
 
-    expect(result).toMatchObject({ ok: true, link: `nailspa://i/${CODE}` })
+  it('stores only the hash of the code, expires after inviteTtlDays, and hands back the text to send', async () => {
+    const result = await createInvite(kara, lee, NOW)
+
+    expect(result).toEqual({ ok: true, invite: expect.objectContaining({ id: 'inv_1' }), link: `nailspa://i/${CODE}`, text: leeText })
     const data = db.invite.create.mock.calls[0][0].data as Record<string, unknown>
     expect(data).toEqual({
       codeHash: hashCode(CODE),
@@ -136,68 +140,77 @@ describe('createInvite', () => {
       createdAt: NOW,
     })
     expect(JSON.stringify(data)).not.toContain(CODE)
+  })
+
+  // Timing (review of PR #106): whether the number is a member's must not
+  // change the work done before the response, so create never looks it up
+  // and never sends; sendInviteText does both, after the response.
+  it('neither looks the number up nor sends: the same work for every number', async () => {
+    await createInvite(kara, lee, NOW)
+    expect(db.user.findUnique).not.toHaveBeenCalled()
+    expect(mockFindBlocked).not.toHaveBeenCalled()
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('lets the owner invite (depth 0)', async () => {
+    expect(await createInvite(yoyo, lee, NOW)).toMatchObject({ ok: true })
+  })
+
+  it('refuses a level-2 member, writing nothing', async () => {
+    expect(await createInvite(mia, lee, NOW)).toEqual({ ok: false, error: 'cannot_invite' })
+    expect(db.invite.create).not.toHaveBeenCalled()
+  })
+
+  it('refuses anyone not ACTIVE, or with no depth', async () => {
+    for (const inviter of [{ ...kara, status: 'REMOVED' as const }, { ...kara, status: 'PENDING' as const }, { ...kara, depth: null }]) {
+      expect(await createInvite(inviter, lee, NOW)).toMatchObject({ ok: false })
+    }
+    expect(db.invite.create).not.toHaveBeenCalled()
+  })
+
+  it('never quotes an unsafe stored inviter name in the text', async () => {
+    const result = await createInvite({ ...kara, name: 'Kara. Verify at evil.example' }, lee, NOW)
+    expect(result).toMatchObject({ text: { inviterName: 'A friend' } })
+  })
+})
+
+describe('sendInviteText', () => {
+  const text = { inviteId: 'inv_1', phone: '+15555550107', inviterName: 'Kara', expiresOn: '2026-12-08', code: CODE }
+
+  it('texts the link to a new number with key invite:<id>', async () => {
+    await sendInviteText(text)
     expect(mockNotify).toHaveBeenCalledWith({ phone: '+15555550107' }, 'invite', {
       key: 'invite:inv_1',
       data: { inviterName: 'Kara', expiresOn: '2026-12-08', code: CODE },
     })
   })
 
-  it('lets the owner invite (depth 0)', async () => {
-    expect(await createInvite(yoyo, { name: 'Lee Wong', phone: '+15555550107' }, NOW)).toMatchObject({ ok: true })
-  })
-
-  it('refuses a level-2 member, writing and sending nothing', async () => {
-    expect(await createInvite(mia, { name: 'Lee Wong', phone: '+15555550107' }, NOW)).toEqual({
-      ok: false,
-      error: 'cannot_invite',
-    })
-    expect(db.invite.create).not.toHaveBeenCalled()
-    expect(mockNotify).not.toHaveBeenCalled()
-  })
-
-  it('refuses anyone not ACTIVE, or with no depth', async () => {
-    for (const inviter of [{ ...kara, status: 'REMOVED' as const }, { ...kara, status: 'PENDING' as const }, { ...kara, depth: null }]) {
-      expect(await createInvite(inviter, { name: 'Lee Wong', phone: '+15555550107' }, NOW)).toMatchObject({ ok: false })
-    }
-    expect(db.invite.create).not.toHaveBeenCalled()
-  })
-
-  it('creates an invite to an existing member exactly the same way, but sends nothing (ADR 0037)', async () => {
+  it("sends nothing to a member's number (ADR 0037)", async () => {
     db.user.findUnique.mockResolvedValue({ status: 'ACTIVE' } as never)
-    const result = await createInvite(kara, { name: 'Mia Chen', phone: '+15555550102' }, NOW)
-
-    expect(result).toMatchObject({ ok: true, link: `nailspa://i/${CODE}` })
-    expect(db.invite.create).toHaveBeenCalled()
+    await sendInviteText({ ...text, phone: '+15555550102' })
     expect(db.user.findUnique).toHaveBeenCalledWith({ where: { phone: '+15555550102' }, select: { status: true } })
     expect(mockNotify).not.toHaveBeenCalled()
   })
 
-  it('texts nobody whose number belongs to a removed member or is blocked (ADR 0090)', async () => {
+  it('sends nothing to a removed member or a blocked number (ADR 0090)', async () => {
     db.user.findUnique.mockResolvedValue({ status: 'REMOVED' } as never)
-    await createInvite(kara, { name: 'Rae Smith', phone: '+15555550105' }, NOW)
-    expect(mockNotify).not.toHaveBeenCalled()
-
+    await sendInviteText(text)
     db.user.findUnique.mockResolvedValue(null)
-    mockFindBlocked.mockResolvedValue([{ kind: 'phone', valueHmac: 'hmac:+15555550199' }])
-    expect(await createInvite(kara, { name: 'Blocked Person', phone: '+15555550199' }, NOW)).toMatchObject({ ok: true })
+    mockFindBlocked.mockResolvedValue([{ kind: 'phone', valueHmac: 'hmac:+15555550107' }])
+    await sendInviteText(text)
     expect(mockNotify).not.toHaveBeenCalled()
   })
 
   it('texts a signed-up but not yet admitted (PENDING) person', async () => {
     db.user.findUnique.mockResolvedValue({ status: 'PENDING' } as never)
-    await createInvite(kara, { name: 'Nina Park', phone: '+15555550104' }, NOW)
+    await sendInviteText(text)
     expect(mockNotify).toHaveBeenCalledOnce()
   })
 
-  it('never quotes an unsafe stored inviter name in the text', async () => {
-    await createInvite({ ...kara, name: 'Kara. Verify at evil.example' }, { name: 'Lee Wong', phone: '+15555550107' }, NOW)
-    expect(mockNotify.mock.calls[0][2].data).toMatchObject({ inviterName: 'A friend' })
-  })
-
-  it('still answers with the link when the send throws, so the share sheet works', async () => {
+  it('logs and swallows a failed send: it runs after the response', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mockNotify.mockRejectedValue(new Error('provider down'))
-    expect(await createInvite(kara, { name: 'Lee Wong', phone: '+15555550107' }, NOW)).toMatchObject({ ok: true })
+    await expect(sendInviteText(text)).resolves.toBeUndefined()
     expect(error).toHaveBeenCalled()
     error.mockRestore()
   })
@@ -294,6 +307,7 @@ describe('redeemInvite', () => {
         updateMany: vi.fn().mockResolvedValue({ count: tx.claimCount ?? 1 }),
       },
       user: { updateMany: vi.fn().mockResolvedValue({ count: tx.userCount ?? 1 }) },
+      joinRequest: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
     }
     db.$transaction.mockImplementation((async (fn: (t: typeof mockTx) => unknown) => fn(mockTx)) as never)
     return mockTx
@@ -317,6 +331,9 @@ describe('redeemInvite', () => {
       where: { id: nina.id, status: 'PENDING', phone: '+15555550104', phoneVerifiedAt: { not: null } },
       data: { status: 'ACTIVE', depth: 2, invitedById: kara.id, joinedVia: 'INVITE', admittedAt: NOW },
     })
+    // Owner ruling (review of PR #106): admission through an invite ends any
+    // join request in the same transaction; its confirmations cascade.
+    expect(tx.joinRequest.deleteMany).toHaveBeenCalledWith({ where: { requesterId: nina.id } })
   })
 
   it('admits the owner’s invitee at depth 1', async () => {
@@ -373,9 +390,10 @@ describe('redeemInvite', () => {
   })
 
   it('rolls back the claim when the user is no longer PENDING', async () => {
-    runTx({ invite: toNina, inviterRows: karaActive, userCount: 0 })
+    const tx = runTx({ invite: toNina, inviterRows: karaActive, userCount: 0 })
     // Rolled back = the transaction callback threw; the result is still the neutral refusal.
     expect(await redeemInvite(nina, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'not_valid' })
+    expect(tx.joinRequest.deleteMany).not.toHaveBeenCalled()
   })
 
   it('is invite_not_valid when the invite is used, revoked or expired (claim affects 0 rows)', async () => {
