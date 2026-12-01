@@ -44,10 +44,16 @@ CRON_SECRET=dev-cron-secret
 IDENTITY_HMAC_KEY=dev-only-identity-key
 AUTH_SECRET=dev-only-auth-secret
 LINK_BASE=nailspa://       # links in texts open the Simulator app
-# SMS_PROVIDER / PUSH_PROVIDER / LLM_PROVIDER default to "fake" outside production.
+# SMS_PROVIDER / PUSH_PROVIDER / LLM_PROVIDER default to "fake" outside production;
+# leave them unset (see below).
 # SIM_PUSH=1               # also deliver fake pushes to the booted Simulator
 # DEV_NOW=2026-12-01T17:05:00-05:00   # start with the clock set
 ```
+
+Leave `SMS_PROVIDER`, `PUSH_PROVIDER` and `LLM_PROVIDER` unset in `.env.local`.
+`pnpm dev` already picks the fakes, while `pnpm build` and `next start` run with
+`NODE_ENV=production`, where a `fake` selector is refused: once routes import
+the providers, `next build` fails on it, and `next start` refuses to boot.
 
 `pnpm db:reset` prints the personas and the dev invite link. Re-run it whenever
 you want the data back to a known state. Stop Postgres with

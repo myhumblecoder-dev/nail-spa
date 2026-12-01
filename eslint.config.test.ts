@@ -3,35 +3,86 @@ import { describe, it, expect } from 'vitest'
 import { ESLint } from 'eslint'
 import { fileURLToPath } from 'node:url'
 
-// The provider seam (ADR 0056) is only as strong as the lint rule behind it:
-// this proves the rule bites outside src/lib/providers/** and push.ts, and
-// stays quiet inside them.
+// The provider seam (ADR 0056) is only as strong as the lint rules behind it:
+// this proves they bite outside src/lib/providers/** and push.ts, and stay
+// quiet inside them.
 const eslint = new ESLint({ cwd: fileURLToPath(new URL('.', import.meta.url)) })
 
-async function restrictedImportErrors(code: string, filePath: string) {
+const BOUNDARY_RULES = new Set(['no-restricted-imports', 'no-restricted-syntax'])
+
+async function boundaryErrors(code: string, filePath: string) {
   const [result] = await eslint.lintText(code, { filePath })
-  return result.messages.filter((m) => m.ruleId === 'no-restricted-imports')
+  // A snippet that doesn't parse would report no boundary errors and pass
+  // vacuously; fail loudly instead.
+  const fatal = result.messages.filter((m) => m.fatal)
+  if (fatal.length) throw new Error(`snippet did not parse: ${fatal[0].message}`)
+  return result.messages.filter((m) => m.ruleId && BOUNDARY_RULES.has(m.ruleId))
 }
 
-describe('eslint provider boundary', () => {
-  it.each([
-    "import twilio from 'twilio'\nvoid twilio\n",
-    "import Anthropic from '@anthropic-ai/sdk'\nvoid Anthropic\n",
-    "import type { Message } from '@anthropic-ai/sdk/resources'\nexport type M = Message\n",
-    "import { connect } from 'node:http2'\nvoid connect\n",
-    "import { connect } from 'http2'\nvoid connect\n",
-  ])('rejects %j outside the providers', async (code) => {
-    expect(await restrictedImportErrors(code, 'src/lib/notify.ts')).toHaveLength(1)
-    expect(await restrictedImportErrors(code, 'src/app/api/v1/cron/tick/route.ts')).toHaveLength(1)
-  }, 60_000)
+const SDK_IMPORTS = [
+  "import twilio from 'twilio'\nvoid twilio\n",
+  "import Anthropic from '@anthropic-ai/sdk'\nvoid Anthropic\n",
+  "import type { Message } from '@anthropic-ai/sdk/resources'\nexport type M = Message\n",
+  "import { connect } from 'node:http2'\nvoid connect\n",
+  "import { connect } from 'http2'\nvoid connect\n",
+]
 
-  it.each(['src/lib/providers/twilio.ts', 'src/lib/providers/fake/push.ts', 'src/lib/push.ts'])(
-    'allows them in %s',
-    async (filePath) => {
-      const code =
-        "import twilio from 'twilio'\nimport Anthropic from '@anthropic-ai/sdk'\nimport { connect } from 'node:http2'\nvoid twilio; void Anthropic; void connect\n"
-      expect(await restrictedImportErrors(code, filePath)).toEqual([])
+const SDK_REQUIRES_AND_DYNAMIC_IMPORTS = [
+  "const twilio = require('twilio')\nvoid twilio\n",
+  "const sdk = require('@anthropic-ai/sdk')\nvoid sdk\n",
+  "const h = require('node:http2')\nvoid h\n",
+  "const h = require('http2')\nvoid h\n",
+  "export const load = () => import('twilio')\n",
+  "export const load = () => import('@anthropic-ai/sdk')\n",
+  "export const load = () => import('@anthropic-ai/sdk/resources')\n",
+  "export const load = () => import('node:http2')\n",
+  "export const load = () => import('http2')\n",
+]
+
+const PUSH_IMPORTS = [
+  "import { sendPushNotification } from '@/lib/push'\nvoid sendPushNotification\n",
+  "import { sendPushNotification } from './push'\nvoid sendPushNotification\n",
+  "import { sendPushNotification } from '../lib/push'\nvoid sendPushNotification\n",
+  "export const load = () => import('@/lib/push')\n",
+]
+
+const OUTSIDE = ['src/lib/notify.ts', 'src/app/api/v1/cron/tick/route.ts']
+
+describe('eslint provider boundary', () => {
+  it.each([...SDK_IMPORTS, ...SDK_REQUIRES_AND_DYNAMIC_IMPORTS, ...PUSH_IMPORTS])(
+    'rejects %j outside the providers',
+    async (code) => {
+      for (const filePath of OUTSIDE) expect(await boundaryErrors(code, filePath)).toHaveLength(1)
     },
     60_000
   )
+
+  it.each(['src/lib/providers/twilio.ts', 'src/lib/providers/fake/push.ts', 'src/lib/push.ts'])(
+    'allows the SDKs in %s',
+    async (filePath) => {
+      for (const code of [...SDK_IMPORTS, ...SDK_REQUIRES_AND_DYNAMIC_IMPORTS]) {
+        expect(await boundaryErrors(code, filePath)).toEqual([])
+      }
+    },
+    60_000
+  )
+
+  it.each(['src/lib/providers/apns.ts', 'src/lib/providers/fake/push.test.ts'])(
+    'allows the APNs sender in %s',
+    async (filePath) => {
+      expect(await boundaryErrors(PUSH_IMPORTS[0], filePath)).toEqual([])
+    },
+    60_000
+  )
+
+  it('lets push.test.ts import ./push but still not the SDKs', async () => {
+    expect(await boundaryErrors(PUSH_IMPORTS[1], 'src/lib/push.test.ts')).toEqual([])
+    expect(await boundaryErrors(SDK_IMPORTS[0], 'src/lib/push.test.ts')).toHaveLength(1)
+    expect(await boundaryErrors(SDK_REQUIRES_AND_DYNAMIC_IMPORTS[0], 'src/lib/push.test.ts')).toHaveLength(1)
+  }, 60_000)
+
+  it('leaves unrelated requires and dynamic imports alone', async () => {
+    const code = "const fs = require('node:fs')\nvoid fs\nexport const load = () => import('zod')\n"
+    expect(await boundaryErrors(code, 'src/lib/notify.ts')).toEqual([])
+  }, 60_000)
 })
