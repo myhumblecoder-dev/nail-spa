@@ -343,7 +343,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}` |
 | `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). Never the address |
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
-| `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0076](adrs/0076-client-booking-writes-keys-and-upcoming.md)) |
+| `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages` / `POST` | C | My thread with Yoyo |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
@@ -429,7 +429,7 @@ The invariants that matter:
   This lives in `src/lib/bookingService.ts`; texts and pushes go out only
   after the commit. Upcoming means `BOOKED` from today on. Each client change
   bumps `Booking.changeCount`, which names its notices
-  (`booking-change:<id>:<n>`, [ADR 0076](adrs/0076-client-booking-writes-keys-and-upcoming.md)).
+  (`booking-change:<id>:<n>`, [ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)).
 - **The service must end by `dayEndMinute`:** `startMinute + durationMinutes ≤
   dayEndMinute`, `startMinute ≥ dayStartMinute`,
   `(startMinute − dayStartMinute) % slotStepMinutes == 0`. Pure function,
@@ -1117,6 +1117,11 @@ a seed from last month is not stale. It creates:
   `src/lib/blocklist.ts`), and an apple `Account` row linking that sub to her.
 - The App Review account (`persona_demo`) is depth 2 (`joinedVia REQUEST`), so it
   can never invite and text a number a reviewer types.
+- A fake device for Yoyo (`DeviceToken` `dev-owner-device`, `sandbox`), so
+  owner pushes reach `/dev/outbox`.
+- It deletes the `Notice` rows whose keys name a seeded booking id, because
+  those ids are reused on every seed; otherwise a re-seeded booking's change or
+  cancel text would be skipped as a duplicate.
 
 Every `dayHold` comes from `booking.dayHoldFor`. `prisma db seed` runs the same
 script (`migrations.seed` in `prisma.config.ts`).

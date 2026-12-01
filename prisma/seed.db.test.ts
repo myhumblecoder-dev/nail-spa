@@ -62,6 +62,7 @@ async function counts() {
     notes: await prisma.clientNote.count(),
     blocked: await prisma.blockedIdentity.count(),
     settings: await prisma.settings.count(),
+    devices: await prisma.deviceToken.count(),
   }
 }
 
@@ -192,6 +193,32 @@ describe('seed', () => {
     expect(rows.some((r) => r.kind === 'email')).toBe(true)
     for (const r of rows) expect(r.valueHmac).toMatch(/^[0-9a-f]{64}$/)
   })
+
+  it('gives Yoyo one fake sandbox device, so owner pushes reach /dev/outbox', async () => {
+    const devices = await prisma.deviceToken.findMany({ where: { userId: 'persona_owner' } })
+    expect(devices).toEqual([
+      expect.objectContaining({ token: 'dev-owner-device', platform: 'ios', apnsEnv: 'sandbox' }),
+    ])
+  })
+
+  it('forgets the Notice rows that name seeded bookings, so their texts send again after a re-seed', async () => {
+    const stale = [
+      'booking-change:bk_kara_tomorrow:1',
+      'owner-booking-moved:bk_kara_tomorrow:1',
+      'booking-cancel:bk_kara_tomorrow',
+      `reminder:bk_kara_tomorrow:${addDays(TODAY, 1)}`,
+      'booking-confirm:bk_mia_last_week',
+    ]
+    const keep = [`test-keep:${process.pid}`, 'booking-cancel:bk_kara_tomorrow_not_seeded']
+    await prisma.notice.createMany({ data: [...stale, ...keep].map((key) => ({ key, channel: 'sms', status: 'sent' })) })
+    try {
+      seed(NOW)
+      const left = (await prisma.notice.findMany({ where: { key: { in: [...stale, ...keep] } } })).map((n) => n.key)
+      expect(left.sort()).toEqual([...keep].sort())
+    } finally {
+      await prisma.notice.deleteMany({ where: { key: { in: [...stale, ...keep] } } })
+    }
+  }, 60_000)
 
   it('is idempotent: a second run leaves every count unchanged', async () => {
     const before = await counts()

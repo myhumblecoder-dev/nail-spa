@@ -187,6 +187,12 @@ Every fake text, push and code lands in the **outbox**:
 - `http://localhost:3000/dev/outbox` — a live table.
 - `curl -s 'localhost:3000/api/dev/outbox?to=%2B15555550101' | jq` — JSON.
 
+The seed gives Yoyo a fake device (`dev-owner-device`, sandbox), so owner
+pushes ("New booking", "Booking moved", "Cancelled") show up in the outbox. The
+seed also deletes Notice rows that name seeded bookings (`bk_kara_tomorrow`
+and the rest), so after a re-seed changing or cancelling Kara's visit texts
+again instead of being skipped as a duplicate.
+
 To make the **server** send something, through the real `notify()` (Notice
 ledger, copy, channels), post to the dev-only notify route. A `pnpm tsx` script
 calling `notify()` records in its own process's outbox, not the dev server's,

@@ -1,4 +1,4 @@
-# 0076. Client booking writes: a change count names each change, sends follow the commit, upcoming starts today
+# 0077. Client booking writes: a change count names each change, sends follow the commit, upcoming starts today
 
 - Status: Accepted
 - Date: 2026-12-01
@@ -42,20 +42,20 @@ saying where `n` comes from. The per-client rules also need a precise
   `409 same_day_change`); `400 service_unavailable` for an unknown or retired
   service; `400 invalid_body` for a body that is not a booking. Each carries a
   `message`.
-- **No immediate reminder** for a booking for tomorrow made after 17:00: the
-  next hourly tick sends it (architecture §6.2, S11.3).
+- **The booking API sends no reminder itself.** A booking for tomorrow made
+  after 17:00 must get its reminder immediately after the confirmation
+  (ux §8.5, owner ruling); that is S11.3's job, not this API's.
 
 ## Consequences
 
 - Positive: every change gets exactly one text however often the request is
   retried; the ledger shows which change each text belongs to.
-- Negative: one more column on `Booking`. Re-seeding a local database without
-  `db:reset` recreates `bk_kara_tomorrow` with its old id while its Notice rows
-  survive, so the seeded booking's change/cancel texts show as `duplicate`
-  until the ledger is cleared; real booking ids are never reused.
-- Follow-ups: S11.3 sends the late-booking reminder on the next tick; if the
-  owner wants it at once (ux §8.5), call the reminder job after the
-  confirmation.
+- Negative: one more column on `Booking`. Seeded bookings have fixed ids, so
+  the seed deletes the Notice rows that name them; otherwise a re-seed would
+  leave their change/cancel texts reading as `duplicate`. Real booking ids are
+  never reused.
+- Follow-ups: S11.3 sends the reminder for a booking for tomorrow made after
+  17:00 immediately after its confirmation (ux §8.5), not on the next tick.
 
 ## Alternatives considered
 
