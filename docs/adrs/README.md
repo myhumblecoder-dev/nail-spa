@@ -91,3 +91,4 @@ link to it.
 | [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted | Integrations |
 | [0076](0076-ui-tests-seed-without-reset.md) | The iOS UI-test harness seeds without a reset and runs its own server on a chosen port | Accepted | Process |
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted | Data & time |
+| [0085](0085-owner-settings-edits-never-move-bookings.md) | Owner settings and menu edits are validated up front and never move or cancel a booking | Accepted | Data & time |
