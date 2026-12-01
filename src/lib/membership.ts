@@ -34,7 +34,46 @@ export function phraseMatches(input: string, phrase: string): boolean {
   return timingSafeEqual(digest(normalizePhrase(input)), digest(want))
 }
 
-export type InviteState = 'valid' | 'expired' | 'used' | 'revoked'
+// The one stage both clients render (architecture §2.5, ADR 0032). Clients
+// never derive it from raw fields.
+export type Stage =
+  | 'needs_phone'
+  | 'needs_terms'
+  | 'needs_door'
+  | 'request_pending'
+  | 'request_declined'
+  | 'active'
+  | 'removed'
+
+export type RequestStatus = 'CONFIRMING' | 'WITH_OWNER' | 'FILTERED' | 'APPROVED' | 'DECLINED'
+
+export function admissionStage(
+  user: { status: MemberStatus; phoneVerifiedAt: Date | null; termsVersion: number | null },
+  joinRequest: { status: RequestStatus } | null,
+  currentTermsVersion: number,
+): Stage {
+  // Removal outranks every gate: a removed member sees the neutral screen and
+  // nothing else (ADR 0069). A deleted account has no sessions, so this is only
+  // a safe answer should one ever be asked about.
+  if (user.status === 'REMOVED' || user.status === 'DELETED') return 'removed'
+  if (!user.phoneVerifiedAt) return 'needs_phone'
+  if (user.termsVersion === null || user.termsVersion < currentTermsVersion) return 'needs_terms'
+  if (user.status === 'ACTIVE') return 'active'
+
+  switch (joinRequest?.status) {
+    case undefined:
+      return 'needs_door'
+    case 'DECLINED':
+      return 'request_declined'
+    // FILTERED looks live until the cron declines it on the real clock (ADR
+    // 0069). APPROVED on a PENDING user means the approval has not committed:
+    // only status ACTIVE admits anyone.
+    default:
+      return 'request_pending'
+  }
+}
+
+export type InviteState ='valid' | 'expired' | 'used' | 'revoked'
 
 // Precedence is revoked > used > expired. Revoking is a deliberate act (by the inviter, the
 // owner, or removal of the inviter) and must never be masked by a passive state; it normally

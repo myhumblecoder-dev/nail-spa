@@ -1,0 +1,52 @@
+import type { Prisma, Settings } from '@prisma/client'
+import { admissionStage, canInvite, type Stage } from '@/lib/membership'
+import { maskPhone } from '@/lib/phone'
+
+// Every client response is built here from an explicit select, never a raw
+// row (ADR 0036). Each builder names its output fields one by one, so a field
+// added to the schema, or a row handed in whole, cannot ride along.
+// Owner-only, never in a client DTO: notes, invitedBy/invitedById, depth,
+// noShowCount, other people's phones, the phrase, the address (ADR 0068),
+// request facts.
+
+/** What `/me` reads: enough to compute the stage, nothing owner-only. */
+export const ME_SELECT = {
+  id: true,
+  name: true,
+  role: true,
+  status: true,
+  phone: true,
+  phoneVerifiedAt: true,
+  termsVersion: true,
+  depth: true,
+  isDemo: true,
+  joinRequest: { select: { status: true } },
+} satisfies Prisma.UserSelect
+
+export type MeUser = Prisma.UserGetPayload<{ select: typeof ME_SELECT }>
+
+export type MeDto = {
+  id: string
+  name: string | null
+  role: MeUser['role']
+  stage: Stage
+  canInvite: boolean
+  termsVersionRequired: number
+  phoneMasked: string | null
+  isDemo: boolean
+}
+
+export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): MeDto {
+  const stage = admissionStage(user, user.joinRequest, settings.termsVersion)
+  return {
+    id: user.id,
+    name: user.name,
+    role: user.role,
+    stage,
+    // depth is used, never returned: the client only learns the yes/no.
+    canInvite: stage === 'active' && user.depth !== null && canInvite({ status: user.status, depth: user.depth }),
+    termsVersionRequired: settings.termsVersion,
+    phoneMasked: maskPhone(user.phone),
+    isDemo: user.isDemo,
+  }
+}

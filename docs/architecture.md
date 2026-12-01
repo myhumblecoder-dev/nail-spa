@@ -135,7 +135,13 @@ first and the `ns_session` cookie second, and both resolve the same row.
   lookup.
 - 30-day expiry, enforced at read time (Roughly). Sign-out deletes the row.
   Removal and deletion delete all the user's rows, signing every device out.
-- Cookie: `ns_session`, `HttpOnly; Secure; SameSite=Lax; Path=/`.
+- Cookie: `ns_session`, `HttpOnly; Secure; SameSite=Lax; Path=/`, `Max-Age` 30
+  days (`sessionCookie`). `Secure` is dropped only when `APP_URL` is
+  `http://localhost` / `127.0.0.1`, where Safari would refuse to store it.
+- A request carrying an `Authorization` header is decided by it alone: an
+  invalid bearer does not fall back to the cookie. An expired row is deleted
+  when presented; a `DELETED` account's session never authenticates (a
+  `REMOVED` one does, so `/me` can say `removed`).
 - **CSRF:** a mutating request authenticated *by cookie* must carry an `Origin`
   header equal to `APP_URL`. Bearer-authenticated requests are exempt (a
   browser cannot attach the header on its own).
@@ -238,6 +244,12 @@ both clients render the screen for that stage, nothing else.
   status=DELETED ──▶ (no sessions exist; a new sign-in is a new person)
 ```
 
+- **Precedence in `admissionStage()`:** `REMOVED`/`DELETED` → `removed`
+  first; then no verified phone → `needs_phone`; then terms below
+  `Settings.termsVersion` → `needs_terms` (owner included); then `ACTIVE` →
+  `active`; a `PENDING` user is `needs_door` with no request, `request_declined`
+  when `DECLINED`, else `request_pending` (`FILTERED` looks live until it is
+  declined; `APPROVED` alone never admits — only `status ACTIVE` does).
 - **Order follows the PRD:** sign in → phone → terms → admitted. An invite code
   is held by the client until then (web: the `/i/<code>` page stores it in a
   short-lived cookie; iOS: in memory from the universal link) and redeemed by
@@ -300,7 +312,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/auth/{apple,google}/start` | — (web) | Set state/nonce cookie, redirect to provider |
 | `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set `ns_session`, 303 back |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
-| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, ...}` |
+| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo}` (`meDto`; `phoneMasked` like `•••-•••-0101`) |
 | `PATCH /api/v1/me` | S | Change name |
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
 | `POST /api/v1/phone/start` | S | `{phone}` → Twilio Verify send. Same response for every number |
