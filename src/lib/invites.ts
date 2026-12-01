@@ -19,8 +19,6 @@ const DAY = 24 * HOUR
 
 /** `invites:create:user:<id>`, 10 a day: each one may text a stranger's number. */
 export const INVITE_CREATE_LIMIT = { limit: 10, windowMs: DAY, key: (userId: string) => `invites:create:user:${userId}` }
-/** `invite-preview:ip:<ip>`, 30 an hour. Codes are unguessable; this only caps load. */
-export const INVITE_PREVIEW_LIMIT = { limit: 30, windowMs: HOUR, key: (ip: string) => `invite-preview:ip:${ip}` }
 
 // ---- What the inviter sees --------------------------------------------------
 

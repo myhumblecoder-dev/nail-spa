@@ -34,12 +34,22 @@ describe('/i/[code] — invite link without the app (ux §4.1)', () => {
     expect(preview).toHaveBeenCalledWith('DEVINVITE0000000000000', '203.0.113.9', expect.any(Date))
   })
 
-  it('every unusable link gets the one generic message and no name (ADR 0037)', async () => {
+  it('a usable invite with no usable inviter name is a generic invitation, not a broken link', async () => {
+    preview.mockResolvedValue({ valid: true })
+    const { container } = render(await InvitePage(params('DEVINVITE0000000000000')))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent("You're invited to book with Yoyo.")
+    expect(screen.getByText('After installing, tap your link again.')).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/isn't working|couldn't check/)
+  })
+
+  it('a link that can’t be used gets one neutral message that blames nobody (ADR 0037)', async () => {
     preview.mockResolvedValue({ valid: false })
     const { container } = render(await InvitePage(params('EXPIRED')))
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent("This invite link isn't working.")
-    expect(screen.getByText('Ask your friend to send you a new one.')).toBeInTheDocument()
-    expect(container.textContent).not.toMatch(/Kara|invited you/)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent("We couldn't check this invite right now.")
+    expect(
+      screen.getByText('Try again in a little while, or ask your friend to send it again.'),
+    ).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/Kara|invited you|isn't working/)
     // Still a way in: request to join in the app (ux §4.1).
     expect(screen.getByText(/secret phrase/)).toBeInTheDocument()
   })

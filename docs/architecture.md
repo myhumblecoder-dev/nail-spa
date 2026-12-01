@@ -85,9 +85,12 @@ onboarding, booking, messages or account. Public pages:
   shown disabled with "Coming soon to the App Store".
 - `/i/[code]` and `/m/[id]`: the universal-link URLs, opened without the app.
   The landing layout with one message, the badge, and "After installing, tap
-  your link again." `/i` names the inviter's first name only when
-  `src/lib/invitePreview.ts` says the link is usable (ADR 0037), else the one
-  generic message; `/m` never looks its id up. Both set `no-referrer`.
+  your link again." `/i` reads `previewInvite` (`src/lib/invites.ts`) through
+  the thin wrapper `src/lib/invitePreview.ts` and names the inviter's first
+  name only when the link is usable and the name passes the person-name rule
+  (else "You're invited…"). Unusable links, too many tries and database
+  errors all get one neutral message (ADR 0037). `/m` never looks its id up.
+  Both set `no-referrer`.
 - `/privacy`, `/terms`, `/support`: placeholder text pages (`LegalPage`)
   until the owner's final wording; `/terms` shows the live studio terms.
 - Components: `SiteFrame` / `Landing` / `HowItWorks` (`src/components/Landing.tsx`),
@@ -807,7 +810,7 @@ future, only later.
 | `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `phone-check:ip:<ip>` | 50 / day | same |
 | `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
-| `invite-preview:ip:<ip>` | 30 / hour | 429 (the `/i/[code]` page counts in the same bucket and shows the generic "isn't working" page instead, ADR 0091) |
+| `invite-preview:ip:<ip>` | 30 / hour (`INVITE_PREVIEW_LIMIT`, one constant for the API and the page) | 429 (the `/i/[code]` page counts in the same bucket and shows its one neutral message instead, ADR 0091) |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
 

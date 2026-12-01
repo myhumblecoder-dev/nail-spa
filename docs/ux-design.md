@@ -105,7 +105,7 @@ The website is a landing page for the iOS app; every client and owner screen liv
 | Route | Screen | Notes |
 |---|---|---|
 | `/` | Landing | "Book with Yoyo — by invitation." + a short warm line, the badge, "Have the secret phrase from a friend? You can ask to join in the app." |
-| `/i/{code}` | Invite link without the app | "{Inviter first name} invited you to book with Yoyo." + badge + "After installing, tap your link again." Any link that can't be used (expired, used, revoked, unknown) → the one generic message "This invite link isn't working. Ask your friend to send you a new one." (+ "Have the secret phrase? Get the app and ask to join there.") |
+| `/i/{code}` | Invite link without the app | "{Inviter first name} invited you to book with Yoyo." + badge + "After installing, tap your link again." If the inviter's name can't be quoted safely: "You're invited to book with Yoyo." Any link that can't be used (expired, used, revoked, unknown), and also too many tries or a server problem → one neutral message "We couldn't check this invite right now. Try again in a little while, or ask your friend to send it again." (+ "Have the secret phrase? Get the app and ask to join there."). In the app, a failed redeem still shows "This invite link isn't working…" (§4.1). |
 | `/m/{confirmationId}` | Confirmation link without the app | "Open this in the Yoyo's app" + badge + "After installing, tap your link again." Says nothing about who asked; the id is not looked up |
 | `/privacy`, `/terms`, `/support` | Text pages | Marked as placeholders until Yoyo's final text; `/terms` shows the current studio terms |
 

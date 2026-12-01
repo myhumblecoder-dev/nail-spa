@@ -29,12 +29,21 @@ app, and accepted that Android users cannot join in v1.
   universal-link URLs (ADR 0024). Without the app they show the landing layout
   with one focused message, the download badge, and "After installing, tap
   your link again."
-  - `/i/[code]` says only what the invite preview says (ADR 0037): "{first
-    name} invited you to book with {owner}." when the link is usable, else the
-    one generic "This invite link isn't working. Ask your friend to send you a
-    new one." for every other case. The page reads the preview server-side
-    (`src/lib/invitePreview.ts`, rate-limited `invite-preview:ip` 30/hour like
-    the API; over the limit every code reads as not usable).
+  - `/i/[code]` says only what the invite preview says (ADR 0037), read
+    server-side through `previewInvite` in `src/lib/invites.ts` (the same
+    function as `POST /api/v1/invites/preview`). `src/lib/invitePreview.ts`
+    is a thin wrapper: it refuses codes that can't be ours, counts in the one
+    `INVITE_PREVIEW_LIMIT` bucket (`src/lib/rateLimit.ts`, 30 an hour per IP,
+    shared with the API), and turns over-the-limit and database errors into
+    `{valid:false}`.
+  - A usable link shows "{first name} invited you to book with {owner}." The
+    name is checked by the strict person-name rule (`firstNameForText`); a
+    name that fails it shows "You're invited to book with {owner}." instead.
+  - Every other case (unusable link, over the limit, database down) shows one
+    neutral message, the same bytes each time: "We couldn't check this invite
+    right now. Try again in a little while, or ask your friend to send it
+    again." It blames neither the link nor the reader, since the page can't
+    say which case it is.
   - `/m/[id]` never looks the id up and says only "Open this in the {studio}
     app".
   - Both pages send `Referrer-Policy: no-referrer` (meta), and the badge link
