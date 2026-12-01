@@ -1,0 +1,184 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { POST } from './route'
+import { prisma } from '@/lib/db'
+import { createBearerSession } from '@/lib/apiAuth'
+import { signInWithIdentity } from '@/lib/signIn'
+import { hit } from '@/lib/rateLimit'
+import { signTestIdToken, testJwks } from '@/lib/identity.testkit'
+
+// The token is really verified (jose against the testkit's key set through
+// the dev-only AUTH_JWKS_OVERRIDE); the user lookup, session and counter are
+// mocked and have their own tests (signIn, apiAuth, rateLimit).
+
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    user: { findUnique: vi.fn() },
+    settings: { upsert: vi.fn() },
+  },
+}))
+vi.mock('@/lib/apiAuth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/apiAuth')>()),
+  createBearerSession: vi.fn(),
+}))
+vi.mock('@/lib/signIn', () => ({ signInWithIdentity: vi.fn() }))
+vi.mock('@/lib/rateLimit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/rateLimit')>()),
+  hit: vi.fn(),
+}))
+
+const mockPrisma = vi.mocked(prisma, true)
+const mockSession = vi.mocked(createBearerSession)
+const mockSignIn = vi.mocked(signInWithIdentity)
+const mockHit = vi.mocked(hit)
+
+const BUNDLE_ID = 'dev.myhumblecoder.nailspa'
+const EXPIRES = new Date('2026-12-31T00:00:00Z')
+
+const ninaRow = {
+  id: 'u-nina',
+  name: 'Nina Park',
+  role: 'CLIENT',
+  status: 'PENDING',
+  phone: null,
+  phoneVerifiedAt: null,
+  termsVersion: null,
+  depth: null,
+  isDemo: false,
+  joinRequest: null,
+}
+
+const post = (body: unknown, headers: Record<string, string> = {}) =>
+  POST(
+    new Request('http://localhost:3000/api/v1/auth/apple', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.7, 10.0.0.1', ...headers },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    })
+  )
+
+const appleToken = (extra: Partial<Parameters<typeof signTestIdToken>[0]> = {}) =>
+  signTestIdToken({ provider: 'apple', sub: '001.abc', aud: BUNDLE_ID, ...extra })
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.stubEnv('DEV_AUTH', '1')
+  vi.stubEnv('AUTH_JWKS_OVERRIDE', testJwks())
+  vi.stubEnv('AUTH_APPLE_BUNDLE_ID', BUNDLE_ID)
+  mockHit.mockResolvedValue({ allowed: true, count: 1, resetAt: new Date() })
+  mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1, secretPhrase: 'x', address: 'y' } as never)
+  mockSession.mockResolvedValue({ sessionToken: 'tok-123', expires: EXPIRES })
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
+
+describe('POST /api/v1/auth/apple', () => {
+  it('signs in a first-time Apple user: 200 {token, expires, me} at needs_phone', async () => {
+    mockSignIn.mockResolvedValue({ kind: 'user', userId: 'u-nina' })
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow as never)
+
+    const res = await post({ identityToken: await appleToken({ email: 'n@privaterelay.appleid.com', emailVerified: true }), fullName: 'Nina Park' })
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+    const body = await res.json()
+    expect(body).toEqual({
+      token: 'tok-123',
+      expires: EXPIRES.toISOString(),
+      me: expect.objectContaining({ id: 'u-nina', name: 'Nina Park', stage: 'needs_phone', canInvite: false }),
+    })
+    expect(mockSignIn).toHaveBeenCalledWith(
+      { provider: 'apple', sub: '001.abc', email: 'n@privaterelay.appleid.com', emailVerified: true },
+      { fullName: 'Nina Park' }
+    )
+    expect(mockSession).toHaveBeenCalledWith('u-nina')
+  })
+
+  it('passes no email on when the token does not say it is verified', async () => {
+    mockSignIn.mockResolvedValue({ kind: 'user', userId: 'u-nina' })
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow as never)
+
+    const res = await post({ identityToken: await appleToken({ email: 'rae@example.com', emailVerified: 'false' }) })
+    expect(res.status).toBe(200)
+    expect(mockSignIn).toHaveBeenCalledWith({ provider: 'apple', sub: '001.abc' }, { fullName: undefined })
+  })
+
+  it('answers a blocked identity 200 with stage "removed", the same shape, and no session row', async () => {
+    mockSignIn.mockResolvedValue({ kind: 'blocked' })
+
+    const res = await post({ identityToken: await appleToken() })
+
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(Object.keys(body).sort()).toEqual(['expires', 'me', 'token'])
+    expect(body.token).toMatch(/^[0-9a-f]{64}$/)
+    expect(body.me).toEqual({
+      id: '',
+      name: null,
+      role: 'CLIENT',
+      stage: 'removed',
+      canInvite: false,
+      termsVersionRequired: 1,
+      phoneMasked: null,
+      isDemo: false,
+    })
+    expect(mockSession).not.toHaveBeenCalled()
+  })
+
+  it('is 401 invalid_token for a wrong audience, without the verifier\'s reason', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const res = await post({ identityToken: await appleToken({ aud: 'com.someone.else' }) })
+
+    expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'invalid_token' })
+    expect(mockSignIn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('is 401 invalid_token for a Google token sent to the Apple route', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const google = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: BUNDLE_ID })
+    const res = await post({ identityToken: google })
+    expect(res.status).toBe(401)
+  })
+
+  it('is 429 too_many_attempts over the per-IP limit, counted before the token is read', async () => {
+    mockHit.mockResolvedValue({ allowed: false, count: 31, resetAt: new Date() })
+
+    const res = await post({ identityToken: 'anything' })
+
+    expect(res.status).toBe(429)
+    await expect(res.json()).resolves.toEqual({ error: 'too_many_attempts' })
+    expect(mockHit).toHaveBeenCalledWith('signin:ip:203.0.113.7', 30, 60 * 60 * 1000, expect.any(Date))
+    expect(mockSignIn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['no token', {}],
+    ['an empty token', { identityToken: '' }],
+    ['a non-string name', { identityToken: 'x', fullName: 42 }],
+    ['not JSON', 'nope{'],
+  ])('is 400 invalid_request for %s', async (_label, body) => {
+    const res = await post(body)
+    expect(res.status).toBe(400)
+    await expect(res.json()).resolves.toMatchObject({ error: 'invalid_request' })
+  })
+
+  it('accepts a null fullName (the app sends one when Apple gave none)', async () => {
+    mockSignIn.mockResolvedValue({ kind: 'user', userId: 'u-nina' })
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow as never)
+
+    const res = await post({ identityToken: await appleToken(), fullName: null })
+    expect(res.status).toBe(200)
+    expect(mockSignIn).toHaveBeenCalledWith(expect.anything(), { fullName: null })
+  })
+
+  it('is 503 when the Bundle ID is not configured, rather than accepting any audience', async () => {
+    vi.stubEnv('AUTH_APPLE_BUNDLE_ID', '')
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await post({ identityToken: await appleToken() })
+    expect(res.status).toBe(503)
+    await expect(res.json()).resolves.toEqual({ error: 'sign_in_unavailable' })
+    error.mockRestore()
+  })
+})
