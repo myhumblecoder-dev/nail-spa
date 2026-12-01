@@ -26,7 +26,7 @@ BUDDY=/usr/libexec/PlistBuddy
 
 # Appended rather than replacing CFBundleURLTypes: Google Sign-In's reversed
 # client ID scheme lives there too (architecture §10.1) and must survive.
-if ! "$BUDDY" -c "Print :CFBundleURLTypes" "$PLIST" 2>/dev/null | grep -q "nailspa$"; then
+if ! "$BUDDY" -c "Print :CFBundleURLTypes" "$PLIST" 2>/dev/null | grep -qE '^ *nailspa$'; then
   "$BUDDY" -c "Add :CFBundleURLTypes array" "$PLIST" 2>/dev/null || true
   COUNT=$("$BUDDY" -c "Print :CFBundleURLTypes" "$PLIST" | grep -c "^    Dict {" || true)
   "$BUDDY" -c "Add :CFBundleURLTypes:${COUNT} dict" "$PLIST"

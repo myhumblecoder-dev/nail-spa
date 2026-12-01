@@ -27,7 +27,7 @@ final class StubURLProtocol: URLProtocol {
 final class APIClientTests: XCTestCase {
     private var store: InMemoryTokenStore!
     private var client: APIClient!
-    private var signedOut = 0
+    private var signOuts: SignOutRecorder!
 
     private let meJSON = """
     {"id":"u_kara","name":"Kara Lee","role":"CLIENT","stage":"active","canInvite":true,
@@ -39,12 +39,13 @@ final class APIClientTests: XCTestCase {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
         store = InMemoryTokenStore(token: "session-abc")
-        signedOut = 0
+        let recorder = SignOutRecorder()
+        signOuts = recorder
         client = APIClient(
             baseURL: URL(string: "http://localhost:3000")!,
             session: URLSession(configuration: config),
             tokenStore: store,
-            onUnauthorized: { [unowned self] in self.signedOut += 1 }
+            onUnauthorized: { recorder.record(onMain: Thread.isMainThread) }
         )
     }
 
@@ -148,7 +149,7 @@ final class APIClientTests: XCTestCase {
             XCTAssertEqual(error as? APIError, .unauthorized)
         }
         XCTAssertNil(store.read())
-        XCTAssertEqual(signedOut, 1)
+        XCTAssertEqual(signOuts.count, 1)
     }
 
     /// A 401 on a call that sent no session (a sign-in attempt with a bad
@@ -157,6 +158,50 @@ final class APIClientTests: XCTestCase {
         respond(401, #"{"error":"unauthorized"}"#)
         _ = try? await client.health()
         XCTAssertEqual(store.read(), "session-abc")
-        XCTAssertEqual(signedOut, 0)
+        XCTAssertEqual(signOuts.count, 0)
     }
+
+    /// AppState is main-actor UI state; signing out from URLSession's queue
+    /// would mutate it off the main thread.
+    func testSignOutRunsOnTheMainActor() async {
+        respond(401, #"{"error":"unauthorized"}"#)
+        _ = try? await client.me()
+        XCTAssertEqual(signOuts.onMain, [true])
+    }
+
+    /// A request sent with an old session can come back 401 after the user
+    /// has signed in again. That 401 is about the old token: it must not clear
+    /// the new one or sign the new session out.
+    func testAStale401DoesNotClearANewerSession() async {
+        StubURLProtocol.handler = { [store] _ in
+            store!.write("session-new")
+            return (401, Data(#"{"error":"unauthorized"}"#.utf8))
+        }
+        do {
+            _ = try await client.me()
+            XCTFail("expected unauthorized")
+        } catch {
+            XCTAssertEqual(error as? APIError, .unauthorized)
+        }
+        XCTAssertEqual(store.read(), "session-new")
+        XCTAssertEqual(signOuts.count, 0)
+    }
+
+    // MARK: - Default session
+
+    /// Responses carry personal data (names, appointments): nothing is written
+    /// to a disk cache or served from one, and no cookie jar is kept.
+    func testTheDefaultSessionKeepsNothingOnDisk() {
+        let config = APIClient.defaultSession.configuration
+        XCTAssertEqual(config.urlCache?.diskCapacity ?? 0, 0)
+        XCTAssertEqual(config.requestCachePolicy, .reloadIgnoringLocalCacheData)
+        XCTAssertFalse(config.httpShouldSetCookies)
+    }
+}
+
+/// Records sign-out calls from the client's main-actor callback.
+final class SignOutRecorder: @unchecked Sendable {
+    private(set) var onMain: [Bool] = []
+    var count: Int { onMain.count }
+    func record(onMain isMain: Bool) { onMain.append(isMain) }
 }

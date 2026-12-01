@@ -7,8 +7,14 @@
 #
 #   ios/scripts/check-release-build.sh path/to/NailSpa.app
 #
-# ios.yml runs it on a Release simulator build. Pointed at a Debug build it
-# must fail, which is how to check the check.
+# ios.yml runs it on a Release simulator build made with
+# SWIFT_OPTIMIZATION_LEVEL=-Onone. With optimisation on, string literals of
+# 15 bytes or fewer ("/api/dev/clock") are built inline as instructions and
+# never appear as bytes, so the string check would pass on a leak; -Onone
+# keeps them as strings and leaves DEBUG off. The real guard is the source
+# rule (check-dev-sources.sh + NailSpa/Dev/ excluded from Release); this is
+# the backstop. Pointed at a Debug build it must fail, which is how to check
+# the check.
 set -euo pipefail
 
 APP="${1:?usage: check-release-build.sh path/to/NailSpa.app}"

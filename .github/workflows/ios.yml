@@ -41,9 +41,21 @@ jobs:
       - name: Unit tests
         run: scripts/ios-test.sh unit
 
-      # A Release build for the simulator: no signing, no device, but the same
-      # Info.plist processing and the same compiled code a store build gets.
-      - name: Build Release for the simulator
+      # Dev routes live only in NailSpa/Dev/, which Release does not compile
+      # (project.yml). The test proves the check fails on a file that breaks
+      # the rule; then the check runs on the real sources.
+      - name: Dev paths only in NailSpa/Dev/
+        working-directory: ios
+        run: |
+          scripts/check-dev-sources.test.sh
+          scripts/check-dev-sources.sh
+
+      # A Release build for the simulator: Release settings and Info.plist
+      # processing, DEBUG off, NailSpa/Dev/ excluded. Built at -Onone because
+      # the optimiser materialises string literals of 15 bytes or fewer
+      # ("/api/dev/clock") inline as instructions, which no grep can see.
+      # -Onone keeps them as strings without turning DEBUG on.
+      - name: Build Release (-Onone) for the simulator
         working-directory: ios
         run: |
           set -euo pipefail
@@ -53,6 +65,7 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build \
+            SWIFT_OPTIMIZATION_LEVEL=-Onone \
             CODE_SIGNING_ALLOWED=NO
 
       # No NSAppTransportSecurity, no nailspa scheme, no "/api/dev/" strings

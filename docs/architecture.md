@@ -722,9 +722,11 @@ first. Session token in the Keychain,
 ### 10.3 Structure
 
 - `Networking/APIClient.swift` (Roughly shape: bearer only, no other
-  credentials, no cookies; a 401 on a call that carried the session clears
-  the token and calls `onUnauthorized` so `AppState` signs out; a 401 on an
-  unauthenticated call leaves the session alone; `{error, message}` bodies
+  credentials, no cookies, an ephemeral `URLSession` with no disk cache; a
+  401 on a call that carried the session clears the token, if the store still
+  holds that same token, and awaits `onUnauthorized` on the main actor so
+  `AppState` signs out; a 401 on an unauthenticated call, or one for a token
+  already replaced by a newer sign-in, leaves the session alone; `{error, message}` bodies
   become `APIError.server`), `Models/APIModels.swift` (`Stage` and `Role`
   decode unknown values as `.unknown`, so a new server value never breaks a
   live build).
@@ -814,10 +816,11 @@ CI (mirrors Roughly):
   `scripts/ios-test.sh` (it drives the job); `macos-26`; `brew install
   xcodegen`, then `scripts/ios-test.sh unit` (`xcodegen generate`, the first
   available iPhone simulator by UDID, `xcodebuild test
-  -only-testing:NailSpaTests ... CODE_SIGNING_ALLOWED=NO`); then a Release
-  simulator build checked by `ios/scripts/check-release-build.sh` for no
-  dev-only keys, scheme or `/api/dev/` strings (§14.2). Pointed at a Debug
-  build the check fails, which is how to test it.
+  -only-testing:NailSpaTests ... CODE_SIGNING_ALLOWED=NO`); then
+  `ios/scripts/check-dev-sources.sh` (and its test), and a Release
+  simulator build at `-Onone` checked by `ios/scripts/check-release-build.sh`
+  for no dev-only keys, scheme or `/api/dev/` strings (§14.2). Pointed at a
+  Debug build the check fails, which is how to test it.
 - `ios-cd.yml` (M5) — manual TestFlight upload.
 
 **Definition of Done** (exact commands in `AGENTS.md`):
@@ -892,7 +895,8 @@ nail-spa/
 ├── ios/
 │   ├── project.yml                 source of truth (no .xcodeproj in git)
 │   ├── scripts/                    debug-plist.sh (Debug-only plist keys),
-│   │                               check-release-build.sh (CI leak check)
+│   │                               check-dev-sources.sh, check-release-build.sh
+│   │                               (CI leak checks)
 │   ├── NailSpa/                    App.swift, Networking/, State/, Models/,
 │   │                               Views/Owner/, Views/Client/, Views/Onboarding/,
 │   │                               PrivacyInfo.xcprivacy, NailSpa.entitlements
@@ -956,8 +960,24 @@ ATS stays on for the internet), and it is added **in Debug only** by a
 signing). The same phase adds the `nailspa` URL scheme (§14.6). The checked-in
 `Info.plist` has neither, so a Release build cannot carry them by mistake;
 `ios.yml` builds Release for the simulator and fails if the built `Info.plist`
-contains `NSAppTransportSecurity` or the `nailspa` scheme, or if the binary's
-strings contain `/api/dev/`.
+contains `NSAppTransportSecurity` or the `nailspa` scheme, or if the bundle
+contains the string `/api/dev/`.
+
+Dev API calls are kept out of Release by the source tree, not only by
+`#if DEBUG`:
+
+- **Every Swift file that mentions `/api/dev` lives in `ios/NailSpa/Dev/`**
+  (and wraps its code in `#if DEBUG` as well). Release excludes that folder
+  from compilation (`EXCLUDED_SOURCE_FILE_NAMES: "*/NailSpa/Dev/*"` under
+  `configs: Release` in `project.yml`).
+- `ios/scripts/check-dev-sources.sh` fails CI if `/api/dev` appears in any app
+  Swift file outside `NailSpa/Dev/`; `check-dev-sources.test.sh` proves it
+  fails on such a file.
+- The binary check is the backstop and runs on a Release build made with
+  `SWIFT_OPTIMIZATION_LEVEL=-Onone`. With optimisation on, Swift builds string
+  literals of 15 bytes or fewer (`"/api/dev/clock"`) inline as instructions,
+  so they never appear as bytes and a grep of an `-O` binary misses them.
+  `-Onone` keeps them as strings; `DEBUG` stays off.
 
 ### 14.3 Dev sign-in as personas
 

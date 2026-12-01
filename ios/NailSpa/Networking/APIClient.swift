@@ -8,15 +8,26 @@ final class APIClient {
     private let baseURL: URL
     private let session: URLSession
     private let tokenStore: TokenStoring
-    /// Called after a 401 on an authenticated call has cleared the token, so
-    /// the app state can drop `me` and show sign-in (AppState, S4.2).
-    private let onUnauthorized: (() -> Void)?
+    /// Called on the main actor after a 401 has cleared the session, so the
+    /// app state can drop `me` and show sign-in (AppState, S4.2).
+    private let onUnauthorized: (@MainActor @Sendable () -> Void)?
+
+    /// Ephemeral, so responses (names, appointments) never reach a disk cache
+    /// and no cookie jar is kept; and every request goes to the server, since
+    /// a cached `/me` would show a stage the server has already moved past.
+    static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        return URLSession(configuration: config)
+    }()
 
     init(
         baseURL: URL,
-        session: URLSession = .shared,
+        session: URLSession = defaultSession,
         tokenStore: TokenStoring,
-        onUnauthorized: (() -> Void)? = nil
+        onUnauthorized: (@MainActor @Sendable () -> Void)? = nil
     ) {
         self.baseURL = baseURL
         self.session = session
@@ -46,14 +57,19 @@ final class APIClient {
         body: (any Encodable)? = nil,
         authenticated: Bool = true
     ) async throws -> T {
-        let request = try makeRequest(path, method: method, body: body, authenticated: authenticated)
+        var sentToken: String?
+        if authenticated {
+            guard let token = tokenStore.read() else { throw APIError.notSignedIn }
+            sentToken = token
+        }
+        let request = try makeRequest(path, method: method, body: body, token: sentToken)
         let (data, response) = try await session.data(for: request)
-        try validate(response, data, authenticated: authenticated)
+        try await validate(response, data, sentToken: sentToken)
         return try JSONDecoder.api.decode(T.self, from: data)
     }
 
     private func makeRequest(
-        _ path: String, method: String, body: (any Encodable)?, authenticated: Bool
+        _ path: String, method: String, body: (any Encodable)?, token: String?
     ) throws -> URLRequest {
         // Resolved relative to the base rather than appended as a path
         // component: appendingPathComponent percent-encodes "?", so a query
@@ -64,8 +80,7 @@ final class APIClient {
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        if authenticated {
-            guard let token = tokenStore.read() else { throw APIError.notSignedIn }
+        if let token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let body {
@@ -75,16 +90,20 @@ final class APIClient {
         return request
     }
 
-    private func validate(_ response: URLResponse, _ data: Data, authenticated: Bool) throws {
+    private func validate(_ response: URLResponse, _ data: Data, sentToken: String?) async throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if (200..<300).contains(status) { return }
 
-        // Only a call that carried the session says anything about it. A 401
-        // from, say, a sign-in attempt with a bad provider token must not
-        // sign out whoever is already signed in.
-        if status == 401, authenticated {
-            tokenStore.clear()
-            onUnauthorized?()
+        if status == 401, let sentToken {
+            // Only the session this request carried is known to be dead. If the
+            // user signed in again while it was in flight, the store holds a
+            // newer token that this 401 says nothing about. And a call that
+            // sent no session (a sign-in with a bad provider token, say) never
+            // gets here, so it cannot sign anyone out.
+            if tokenStore.read() == sentToken {
+                tokenStore.clear()
+                await onUnauthorized?()
+            }
             throw APIError.unauthorized
         }
         if let failure = try? JSONDecoder.api.decode(Failure.self, from: data) {
