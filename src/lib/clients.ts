@@ -4,7 +4,7 @@
 //
 // "A client" is a CLIENT who was admitted: ACTIVE, or REMOVED (kept for
 // history and notes, ux §4.7). Not the owner, not a pending requester (their
-// card is the request), not a deleted tombstone.
+// card is the request), not a deleted tombstone, not the App Review demo account.
 
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
@@ -24,9 +24,12 @@ import {
   type OwnerNoteDto,
 } from '@/lib/dto'
 
+// The App Review demo account is not a real client (owner ruling): it is in no
+// list or search, and its id is a 404 on every owner client route.
 const CLIENT_WHERE = {
   role: 'CLIENT',
   status: { in: ['ACTIVE', 'REMOVED'] },
+  isDemo: false,
 } satisfies Prisma.UserWhereInput
 
 export type ClientSort = 'name' | 'last_visit'
@@ -215,7 +218,7 @@ export async function clearClientPause(
 ): Promise<{ id: string; noShowCount: number; bookingPaused: boolean; pauseClearedAt: string } | null> {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} FOR NO KEY UPDATE`
-    const client = await tx.user.findFirst({ where: { id, role: 'CLIENT', status: 'ACTIVE' }, select: { id: true } })
+    const client = await tx.user.findFirst({ where: { id, role: 'CLIENT', status: 'ACTIVE', isDemo: false }, select: { id: true } })
     if (!client) return null
     const updated = await tx.user.update({
       where: { id },

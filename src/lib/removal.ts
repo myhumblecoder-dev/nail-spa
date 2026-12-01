@@ -81,8 +81,9 @@ export async function removeClient(clientId: string, at: Date = now()): Promise<
       },
     })
     // A deleted account has nothing left to block; a person never admitted is
-    // declined through their request, not removed.
-    if (!user || user.status === 'DELETED' || user.status === 'PENDING') return notFound()
+    // declined through their request, not removed (owner ruling); the App
+    // Review demo account is not a real client.
+    if (!user || user.status === 'DELETED' || user.status === 'PENDING' || user.isDemo) return notFound()
     if (user.role === 'OWNER') return isOwner()
     if (user.status === 'REMOVED') {
       return { ok: true as const, sent: false, client: { id: user.id, removedAt: user.removedAt ?? at }, cancelled: [] }

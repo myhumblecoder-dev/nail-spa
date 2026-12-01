@@ -179,6 +179,7 @@ describe('removeClient', () => {
     ['missing', null],
     ['a deleted account (nothing left to block)', { ...mia, status: 'DELETED' }],
     ['someone not admitted (a requester is declined, not removed)', { ...mia, status: 'PENDING' }],
+    ['the App Review demo account (not a real client)', { ...mia, isDemo: true }],
   ])('%s is 404 not_found, nothing written', async (_name, row) => {
     db.user.findUnique.mockResolvedValue(row as never)
     const result = await removeClient('persona_x', AT)

@@ -102,7 +102,7 @@ describe('listClients', () => {
     bookings: [],
   })
 
-  it('reads clients only (never the owner, a pending requester or a deleted tombstone), active and removed split', async () => {
+  it('reads clients only (never the owner, a pending requester, a deleted tombstone or the App Review demo account), active and removed split', async () => {
     db.user.findMany.mockResolvedValue([
       row('persona_l2', 'Mia Chen', 'ACTIVE'),
       row('persona_removed', 'Rae', 'REMOVED', new Date('2026-11-11T00:00:00Z')),
@@ -110,7 +110,7 @@ describe('listClients', () => {
     ] as never)
     const result = await listClients({ q: '', sort: 'name' })
     expect(db.user.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { role: 'CLIENT', status: { in: ['ACTIVE', 'REMOVED'] } } }),
+      expect.objectContaining({ where: { role: 'CLIENT', status: { in: ['ACTIVE', 'REMOVED'] }, isDemo: false } }),
     )
     expect(result.clients.map((c) => c.id)).toEqual(['persona_l1', 'persona_l2'])
     expect(result.removed.map((c) => c.id)).toEqual(['persona_removed'])
@@ -195,11 +195,11 @@ describe('getClient', () => {
     joinRequest: null,
   }
 
-  it('is null for anyone who is not a client (owner, pending, deleted, unknown)', async () => {
+  it('is null for anyone who is not a client (owner, pending, deleted, the App Review demo account, unknown)', async () => {
     db.user.findFirst.mockResolvedValue(null)
     expect(await getClient('persona_owner')).toBeNull()
     expect(db.user.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'persona_owner', role: 'CLIENT', status: { in: ['ACTIVE', 'REMOVED'] } } }),
+      expect.objectContaining({ where: { id: 'persona_owner', role: 'CLIENT', status: { in: ['ACTIVE', 'REMOVED'] }, isDemo: false } }),
     )
   })
 
@@ -285,7 +285,7 @@ describe('clearClientPause (ADR 0006, 0088)', () => {
     db.user.findFirst.mockResolvedValue(null)
     expect(await clearClientPause('persona_owner', AT)).toBeNull()
     expect(db.user.findFirst).toHaveBeenCalledWith({
-      where: { id: 'persona_owner', role: 'CLIENT', status: 'ACTIVE' },
+      where: { id: 'persona_owner', role: 'CLIENT', status: 'ACTIVE', isDemo: false },
       select: { id: true },
     })
     expect(db.user.update).not.toHaveBeenCalled()
@@ -300,7 +300,7 @@ describe('notes', () => {
     db.clientNote.create.mockResolvedValue(note as never)
     expect(await addNote('persona_l2', 'Hi')).toEqual({ id: 'n1', body: 'Hi', createdAt: AT.toISOString(), updatedAt: AT.toISOString() })
     expect(db.user.findFirst).toHaveBeenCalledWith({
-      where: { id: 'persona_l2', role: 'CLIENT', status: { in: ['ACTIVE', 'REMOVED'] } },
+      where: { id: 'persona_l2', role: 'CLIENT', status: { in: ['ACTIVE', 'REMOVED'] }, isDemo: false },
       select: { id: true },
     })
     expect(db.clientNote.create).toHaveBeenCalledWith({ data: { clientId: 'persona_l2', body: 'Hi' } })

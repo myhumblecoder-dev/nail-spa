@@ -39,13 +39,15 @@ which leave a few scope questions the PRD and architecture don't answer.
   email and every Apple/Google sub (`createMany` with `skipDuplicates`). A
   member already removed gets a 200 that changes and sends nothing. Only an
   `ACTIVE` client can be removed: the owner is `400 cannot_remove_owner`; a
-  `PENDING` person (declined through their request instead) or a `DELETED`
-  tombstone (nothing left to block) is 404.
+  `PENDING` person (owner ruling: declining their request covers it), a
+  `DELETED` tombstone (nothing left to block) or the App Review demo account
+  is 404.
 - **Who is "a client" on the owner routes.** Role `CLIENT`, status `ACTIVE` or
-  `REMOVED`. Removed clients are listed apart (`removed`) and keep their notes,
-  which Yoyo can still add to and edit. Clear-pause is for `ACTIVE` clients
-  only. The App Review account is in the list, flagged `isDemo`, and left out
-  of the tree.
+  `REMOVED`, and not the App Review demo account (owner ruling: it isn't a
+  real client). Removed clients are listed apart (`removed`) and keep their
+  notes, which Yoyo can still add to and edit. Clear-pause is for `ACTIVE`
+  clients only. The demo account is in no list, search or tree, and its id is
+  a 404 on every owner client route, since nothing needs to reach it there.
 - **The tree** is `{roots: [...]}`: Yoyo first, then anyone with no inviter
   (a requester approved with no YES, [0070](0070-approved-requester-invited-by-first-confirmer.md))
   as a root of their own, so no one is dropped. Removed and deleted members
