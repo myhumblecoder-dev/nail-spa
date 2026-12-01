@@ -78,12 +78,22 @@ beforeAll(async () => {
   })
 })
 
-afterAll(async () => {
-  const bookings = await prisma.booking.findMany({ where: { clientId: { in: clientIds } }, select: { id: true } })
+/**
+ * Deletes bookings this file made, and first every Notice row that names them
+ * (confirmations, owner pushes, change/cancel/paused texts), so a run leaves
+ * nothing behind in the shared ledger.
+ */
+async function removeBookings(where: { id?: string; clientId?: string | { in: string[] }; date?: string }) {
+  const doomed = await prisma.booking.findMany({ where, select: { id: true } })
+  if (doomed.length === 0) return
   await prisma.notice.deleteMany({
-    where: { OR: bookings.map((b) => ({ key: { contains: b.id } })) },
+    where: { OR: doomed.flatMap((b) => [{ key: { endsWith: `:${b.id}` } }, { key: { contains: `:${b.id}:` } }]) },
   })
-  await prisma.booking.deleteMany({ where: { clientId: { in: clientIds } } })
+  await prisma.booking.deleteMany({ where: { id: { in: doomed.map((b) => b.id) } } })
+}
+
+afterAll(async () => {
+  await removeBookings({ clientId: { in: clientIds } })
   await prisma.user.deleteMany({ where: { id: { in: clientIds } } })
   await prisma.$disconnect()
 })
@@ -104,7 +114,7 @@ describe('createBooking (Postgres)', () => {
     expect(await prisma.booking.count({ where: { date: day, clientId: { in: clientIds } } })).toBe(1)
 
     // Leave the other tests clients with no upcoming visit.
-    await prisma.booking.deleteMany({ where: { date: day, clientId: { in: clientIds } } })
+    await removeBookings({ date: day, clientId: { in: clientIds } })
   })
 
   it(`one client double-tapping ${maxUpcoming + 2} different days at once: exactly maxUpcoming (${maxUpcoming}) win, the rest 409 max_upcoming`, async () => {
@@ -116,7 +126,7 @@ describe('createBooking (Postgres)', () => {
     for (const r of results.filter((r) => !r.ok)) expect(r).toMatchObject({ status: 409, error: 'max_upcoming' })
     expect(await prisma.booking.count({ where: { clientId: client, status: 'BOOKED' } })).toBe(maxUpcoming)
 
-    await prisma.booking.deleteMany({ where: { clientId: client } })
+    await removeBookings({ clientId: client })
   })
 })
 
