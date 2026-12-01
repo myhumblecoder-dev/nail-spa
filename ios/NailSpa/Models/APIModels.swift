@@ -36,20 +36,25 @@ enum Role: String, Decodable, Equatable {
 }
 
 /// `meDto` (epics S2.4). Fields the server adds later are ignored by the
-/// decoder; fields that can be absent before phone and terms are optional.
+/// decoder; `name` and `phoneMasked` are null until the user has given them.
 struct Me: Decodable, Equatable {
     let id: String
     let name: String?
     let role: Role
     let stage: Stage
     let canInvite: Bool
-    let termsVersionRequired: Int?
+    let termsVersionRequired: Int
     let phoneMasked: String?
     let isDemo: Bool
 }
 
 /// `GET /api/health`.
 struct Health: Decodable, Equatable {
+    let ok: Bool
+}
+
+/// `{ok: true}`, the body of a call that answers nothing else.
+struct Ack: Decodable, Equatable {
     let ok: Bool
 }
 

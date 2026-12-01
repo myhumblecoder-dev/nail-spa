@@ -1,0 +1,133 @@
+import XCTest
+@testable import NailSpa
+
+@MainActor
+final class AppStateTests: XCTestCase {
+    private var store: InMemoryTokenStore!
+    private var state: AppState!
+
+    private let meJSON = """
+    {"id":"persona_l1","name":"Kara Lee","role":"CLIENT","stage":"active","canInvite":true,
+     "termsVersionRequired":1,"phoneMasked":"•••• 0101","isDemo":false}
+    """
+
+    override func setUp() async throws {
+        try await super.setUp()
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        store = InMemoryTokenStore()
+        state = AppState(
+            baseURL: URL(string: "http://localhost:3000")!,
+            tokenStore: store,
+            session: URLSession(configuration: config)
+        )
+    }
+
+    override func tearDown() async throws {
+        StubURLProtocol.handler = nil
+        StubURLProtocol.recorded = []
+        try await super.tearDown()
+    }
+
+    private func respond(_ routes: [String: (Int, String)]) {
+        StubURLProtocol.handler = { request in
+            let (status, body) = routes[request.url?.path ?? ""] ?? (404, "")
+            return (status, Data(body.utf8))
+        }
+    }
+
+    private var paths: [String] { StubURLProtocol.recorded.compactMap { $0.url?.path } }
+
+    func testItStartsLaunching() {
+        XCTAssertEqual(state.phase, .launching)
+        XCTAssertNil(state.me)
+    }
+
+    func testStartWithoutASessionIsSignedOutWithoutCallingTheServer() async {
+        await state.start()
+        XCTAssertEqual(state.phase, .signedOut)
+        XCTAssertTrue(paths.isEmpty)
+    }
+
+    func testStartWithASessionLoadsMe() async {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON)])
+        await state.start()
+
+        XCTAssertEqual(state.me?.id, "persona_l1")
+        XCTAssertEqual(state.screen, .client(tabs: [.visit, .messages, .invite, .account]))
+    }
+
+    func testADeadSessionAtLaunchSignsOut() async {
+        store.write("tok")
+        respond(["/api/v1/me": (401, #"{"error":"unauthorized"}"#)])
+        await state.start()
+
+        XCTAssertEqual(state.phase, .signedOut)
+        XCTAssertNil(store.read())
+        XCTAssertEqual(state.screen, .signIn)
+    }
+
+    /// Offline or a server error is not a sign-out: the session may be fine,
+    /// so it is kept and the app offers to try again.
+    func testAnUnreachableServerKeepsTheSession() async {
+        store.write("tok")
+        respond(["/api/v1/me": (502, "<html>bad gateway</html>")])
+        await state.start()
+
+        XCTAssertEqual(state.phase, .unreachable)
+        XCTAssertEqual(store.read(), "tok")
+    }
+
+    func testSignInStoresTheTokenAndLoadsMe() async {
+        respond(["/api/v1/me": (200, meJSON)])
+        await state.signIn(token: "fresh")
+
+        XCTAssertEqual(store.read(), "fresh")
+        XCTAssertEqual(state.me?.name, "Kara Lee")
+        XCTAssertEqual(
+            StubURLProtocol.recorded.last?.value(forHTTPHeaderField: "Authorization"), "Bearer fresh"
+        )
+    }
+
+    /// A 401 on any later call (here a refresh) drops `me` through the
+    /// client's onUnauthorized hook.
+    func testA401WhileSignedInSignsOut() async {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON)])
+        await state.start()
+        XCTAssertNotNil(state.me)
+
+        respond(["/api/v1/me": (401, "")])
+        await state.refresh()
+
+        XCTAssertEqual(state.phase, .signedOut)
+        XCTAssertNil(store.read())
+    }
+
+    func testSignOutRevokesTheSessionAndClearsIt() async {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/auth/signout": (200, #"{"ok":true}"#)])
+        await state.start()
+        await state.signOut()
+
+        let signout = StubURLProtocol.recorded.last
+        XCTAssertEqual(signout?.url?.path, "/api/v1/auth/signout")
+        XCTAssertEqual(signout?.httpMethod, "POST")
+        XCTAssertEqual(signout?.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+        XCTAssertNil(store.read())
+        XCTAssertEqual(state.phase, .signedOut)
+    }
+
+    /// Signing out must work offline: the phone forgets the session even if
+    /// the server never hears about it.
+    func testSignOutClearsTheSessionEvenIfTheServerFails() async {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/auth/signout": (500, "")])
+        await state.start()
+        await state.signOut()
+
+        XCTAssertNil(store.read())
+        XCTAssertEqual(state.phase, .signedOut)
+    }
+}
