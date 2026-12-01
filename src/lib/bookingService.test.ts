@@ -3,14 +3,15 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { notify, notifyOwner } from '@/lib/notify'
-import { createBooking, changeBooking, cancelBooking, listBookings } from './bookingService'
+import { createBooking, changeBooking, cancelBooking, listBookings, ownerUpdateBooking } from './bookingService'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     $transaction: vi.fn(),
     $queryRaw: vi.fn(),
+    $executeRaw: vi.fn(),
     settings: { upsert: vi.fn() },
-    user: { findUniqueOrThrow: vi.fn() },
+    user: { findUniqueOrThrow: vi.fn(), update: vi.fn() },
     service: { findUnique: vi.fn() },
     closedDay: { findUnique: vi.fn() },
     booking: { count: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -35,9 +36,10 @@ const settings = {
   slotStepMinutes: 30,
   bookingWindowDays: 28,
   maxUpcoming: 1,
+  noShowLimit: 2,
   address: '1 Secret Lane',
 }
-const kara = { id: 'persona_l1', name: 'Kara Lee', status: 'ACTIVE', bookingPaused: false, isDemo: false }
+const kara = { id: 'persona_l1', name: 'Kara Lee', status: 'ACTIVE', bookingPaused: false, isDemo: false, noShowCount: 0 }
 const gel = { id: 'svc_gel', name: 'Gel manicure', priceCents: 4500, durationMinutes: 60, active: true }
 const fullset = { id: 'svc_fullset', name: 'Gel full set', priceCents: 7500, durationMinutes: 90, active: true }
 const karaTomorrow = {
@@ -58,6 +60,8 @@ const p2002 = (target: unknown = ['dayHold']) =>
   new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: '6', meta: { target } })
 
 let committed: boolean
+let latestChangeCount = 1
+let latestStatus = 'BOOKED'
 let sentBeforeCommit: boolean
 
 beforeEach(() => {
@@ -72,6 +76,7 @@ beforeEach(() => {
     return result
   }) as never)
   db.$queryRaw.mockResolvedValue([] as never)
+  db.$executeRaw.mockResolvedValue(1 as never)
   db.user.findUniqueOrThrow.mockResolvedValue(kara as never)
   db.service.findUnique.mockResolvedValue(gel as never)
   db.closedDay.findUnique.mockResolvedValue(null)
@@ -138,9 +143,20 @@ describe('createBooking', () => {
 
   it("locks the client's row before reading anything the rules depend on", async () => {
     await book()
-    expect(lockQuery()).toMatch(/SELECT .* FROM "User" WHERE "id" = \? FOR UPDATE/)
+    // NO KEY UPDATE: serialises this client's writes without blocking the
+    // foreign-key share locks every Booking/Notice insert for them takes.
+    expect(lockQuery()).toMatch(/SELECT .* FROM "User" WHERE "id" = \? FOR NO KEY UPDATE/)
     expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.booking.count.mock.invocationCallOrder[0])
     expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.user.findUniqueOrThrow.mock.invocationCallOrder[0])
+  })
+
+  it('locks the day being booked after the client, before reading whether it is closed or held', async () => {
+    await book()
+    const [strings, ...values] = db.$executeRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]]
+    expect(strings.join('?')).toMatch(/pg_advisory_xact_lock/)
+    expect(values).toContain(`day:${PLUS3}`)
+    expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.$executeRaw.mock.invocationCallOrder[0])
+    expect(db.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(db.closedDay.findUnique.mock.invocationCallOrder[0])
   })
 
   it('counts upcoming visits as BOOKED from today on', async () => {
@@ -221,6 +237,17 @@ describe('createBooking', () => {
       })
     })
 
+    it('max_upcoming says how many when more than one is allowed', async () => {
+      db.settings.upsert.mockResolvedValue({ ...settings, maxUpcoming: 2 } as never)
+      db.booking.count.mockResolvedValue(2)
+      expect(await book()).toEqual({
+        ok: false,
+        status: 409,
+        error: 'max_upcoming',
+        message: 'You can have 2 visits booked at a time. Change one of them instead?',
+      })
+    })
+
     it('closed day: 409 day_closed, checked before taken', async () => {
       db.closedDay.findUnique.mockResolvedValue({ date: PLUS3, note: 'Away' } as never)
       db.booking.findUnique.mockResolvedValue({ id: 'someone' } as never)
@@ -274,6 +301,11 @@ describe('changeBooking', () => {
   beforeEach(() => {
     db.booking.findFirst.mockResolvedValue(karaTomorrow as never)
     db.booking.count.mockResolvedValue(1) // Kara's one upcoming visit is the one being moved
+    latestChangeCount = 1
+    latestStatus = 'BOOKED'
+    // findUnique answers both the day-hold read (null: free) and the re-read of changeCount after the commit.
+    db.booking.findUnique.mockImplementation((async (args: { select?: { changeCount?: boolean } }) =>
+      args.select?.changeCount ? { changeCount: latestChangeCount, status: latestStatus } : null) as never)
   })
 
   it('moving is never refused for having a visit: tomorrow → +5 with maxUpcoming 1', async () => {
@@ -387,6 +419,27 @@ describe('changeBooking', () => {
     expect(sentBeforeCommit).toBe(false)
   })
 
+  it("skips a change's notices when a later change has already committed, so texts never arrive out of order", async () => {
+    // Two quick changes from the same client: this one committed as change 1, but
+    // change 2 committed before its sends ran. Change 2 sends its own notices.
+    latestChangeCount = 2
+    const result = await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: PLUS5 })
+    expect(result).toMatchObject({ ok: true })
+    expect(db.booking.findUnique).toHaveBeenCalledWith({
+      where: { id: 'bk_kara_tomorrow' },
+      select: { changeCount: true, status: true },
+    })
+    expect(notify).not.toHaveBeenCalled()
+    expect(notifyOwner).not.toHaveBeenCalled()
+  })
+
+  it('skips a change\'s notices when the visit was cancelled before they went out, so "moved" never follows "cancelled"', async () => {
+    latestStatus = 'CANCELLED'
+    expect(await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: PLUS5 })).toMatchObject({ ok: true })
+    expect(notify).not.toHaveBeenCalled()
+    expect(notifyOwner).not.toHaveBeenCalled()
+  })
+
   it('a change to exactly what it already is writes and sends nothing', async () => {
     const result = await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: TOMORROW, startMinute: 600, serviceId: 'svc_gel' })
     expect(result).toMatchObject({ ok: true, booking: { id: 'bk_kara_tomorrow', date: TOMORROW } })
@@ -455,5 +508,224 @@ describe('listBookings', () => {
     expect(upcoming.map((b) => b.id)).toEqual(['today', 'bk_kara_tomorrow'])
     expect(past.map((b) => b.id)).toEqual(['cancelled', 'old', 'older'])
     expect(JSON.stringify({ upcoming, past })).not.toContain('Secret Lane')
+  })
+})
+
+describe('ownerUpdateBooking', () => {
+  const mia = { id: 'persona_l2', name: 'Mia Chen', status: 'ACTIVE', bookingPaused: false, isDemo: false, noShowCount: 1 }
+  const miaToday = {
+    id: 'bk_mia_today',
+    clientId: 'persona_l2',
+    client: { name: 'Mia Chen' },
+    date: TODAY,
+    startMinute: 600,
+    serviceName: 'Gel manicure',
+    durationMinutes: 60,
+    priceCents: 4500,
+    status: 'BOOKED',
+    paidAt: null,
+  }
+  // 11:00 in New York: Mia's 10:00 visit has started.
+  const NOW = new Date('2026-12-01T16:00:00Z')
+
+  beforeEach(() => {
+    vi.mocked(now).mockReturnValue(NOW)
+    db.booking.findUnique.mockResolvedValue({ clientId: 'persona_l2' } as never)
+    db.booking.findFirst.mockResolvedValue(miaToday as never)
+    db.user.findUniqueOrThrow.mockResolvedValue(mia as never)
+    db.booking.update.mockImplementation((async ({ data }: { data: Record<string, unknown> }) => ({ ...miaToday, ...data })) as never)
+    db.user.update.mockResolvedValue({} as never)
+  })
+
+  const act = (action: 'cancel' | 'complete' | 'no_show' | 'paid' | 'unpaid', id = 'bk_mia_today') => ownerUpdateBooking(id, action)
+
+  it('a missing booking is 404 not_found and opens no transaction', async () => {
+    db.booking.findUnique.mockResolvedValue(null)
+    expect(await act('complete', 'nope')).toEqual({ ok: false, status: 404, error: 'not_found', message: "We couldn't find that visit." })
+    expect(db.$transaction).not.toHaveBeenCalled()
+  })
+
+  it("locks the client's row first, so a no-show and that client's own booking can't interleave", async () => {
+    await act('complete')
+    expect(lockQuery()).toMatch(/FOR NO KEY UPDATE/)
+    expect(db.$queryRaw.mock.calls[0]).toContain('persona_l2')
+    expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.booking.findFirst.mock.invocationCallOrder[0])
+    expect(db.booking.findFirst).toHaveBeenCalledWith({
+      where: { id: 'bk_mia_today', clientId: 'persona_l2' },
+      select: expect.objectContaining({ id: true, clientId: true, paidAt: true }),
+    })
+  })
+
+  it('complete: COMPLETED keeps the day held, sends nothing, and answers the owner DTO', async () => {
+    const result = await act('complete')
+    expect(db.booking.update).toHaveBeenCalledWith({
+      where: { id: 'bk_mia_today' },
+      data: { status: 'COMPLETED', dayHold: TODAY },
+      select: expect.objectContaining({ id: true }),
+    })
+    expect(result).toEqual({
+      ok: true,
+      booking: {
+        id: 'bk_mia_today',
+        clientId: 'persona_l2',
+        clientName: 'Mia Chen',
+        date: TODAY,
+        startMinute: 600,
+        serviceName: 'Gel manicure',
+        durationMinutes: 60,
+        priceCents: 4500,
+        status: 'COMPLETED',
+        paidAt: null,
+      },
+    })
+    expect(notify).not.toHaveBeenCalled()
+    expect(notifyOwner).not.toHaveBeenCalled()
+  })
+
+  it('second no-show: NO_SHOW frees the day, Mia is paused at the limit and gets the "we missed you" text after the commit', async () => {
+    const result = await act('no_show')
+    expect(db.booking.update).toHaveBeenCalledWith({
+      where: { id: 'bk_mia_today' },
+      data: { status: 'NO_SHOW', dayHold: null },
+      select: expect.objectContaining({ id: true }),
+    })
+    expect(db.user.update).toHaveBeenCalledWith({
+      where: { id: 'persona_l2' },
+      data: { noShowCount: 2, bookingPaused: true },
+    })
+    expect(notify).toHaveBeenCalledWith('persona_l2', 'booking_paused', { key: 'booking-paused:bk_mia_today', data: {} })
+    expect(sentBeforeCommit).toBe(false)
+    expect(result).toMatchObject({ ok: true, booking: { status: 'NO_SHOW' } })
+  })
+
+  it('a first no-show counts but does not pause, and sends nothing', async () => {
+    db.user.findUniqueOrThrow.mockResolvedValue({ ...mia, noShowCount: 0 } as never)
+    await act('no_show')
+    expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'persona_l2' }, data: { noShowCount: 1, bookingPaused: false } })
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('a no-show for a client already paused counts but does not text again', async () => {
+    db.user.findUniqueOrThrow.mockResolvedValue({ ...mia, noShowCount: 2, bookingPaused: true } as never)
+    await act('no_show')
+    expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'persona_l2' }, data: { noShowCount: 3, bookingPaused: true } })
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('cancel: CANCELLED by OWNER, the day freed, and the client gets "Yoyo has had to cancel" after the commit', async () => {
+    vi.mocked(now).mockReturnValue(NOW)
+    await act('cancel')
+    expect(db.booking.update).toHaveBeenCalledWith({
+      where: { id: 'bk_mia_today' },
+      data: { status: 'CANCELLED', dayHold: null, cancelledBy: 'OWNER', cancelledAt: NOW },
+      select: expect.objectContaining({ id: true }),
+    })
+    expect(notify).toHaveBeenCalledWith('persona_l2', 'booking_cancelled_by_owner', {
+      key: 'booking-cancel:bk_mia_today',
+      data: { bookingId: 'bk_mia_today', date: TODAY },
+    })
+    // Yoyo did it herself: no push to her about it.
+    expect(notifyOwner).not.toHaveBeenCalled()
+    expect(sentBeforeCommit).toBe(false)
+  })
+
+  it('a demo booking cancelled by the owner still never holds a day', async () => {
+    db.user.findUniqueOrThrow.mockResolvedValue({ ...mia, isDemo: true } as never)
+    await act('complete')
+    expect(db.booking.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'COMPLETED', dayHold: null } }))
+  })
+
+  it('paid sets paidAt to now; unpaid clears it; neither touches status or sends', async () => {
+    vi.mocked(now).mockReturnValue(NOW)
+    const paid = await act('paid')
+    expect(db.booking.update).toHaveBeenLastCalledWith({ where: { id: 'bk_mia_today' }, data: { paidAt: NOW }, select: expect.anything() })
+    expect(paid).toMatchObject({ ok: true, booking: { paidAt: NOW.toISOString() } })
+
+    db.booking.findFirst.mockResolvedValue({ ...miaToday, paidAt: NOW } as never)
+    await act('unpaid')
+    expect(db.booking.update).toHaveBeenLastCalledWith({ where: { id: 'bk_mia_today' }, data: { paidAt: null }, select: expect.anything() })
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('complete and no_show wait for the start time: a visit at 11:30 is 409 at 11:00 (owner ruling)', async () => {
+    db.booking.findFirst.mockResolvedValue({ ...miaToday, startMinute: 690 } as never)
+    expect(await act('complete')).toMatchObject({ status: 409, error: 'bad_transition' })
+    expect(await act('no_show')).toMatchObject({ status: 409, error: 'bad_transition' })
+    expect(db.booking.update).not.toHaveBeenCalled()
+  })
+
+  it('paid is refused for a visit whose day has not come: no prepayment (owner ruling)', async () => {
+    db.booking.findFirst.mockResolvedValue({ ...miaToday, date: TOMORROW } as never)
+    expect(await act('paid')).toMatchObject({ status: 409, error: 'bad_transition', message: "That visit can't be marked paid." })
+    expect(db.booking.update).not.toHaveBeenCalled()
+  })
+
+  it('an illegal transition is 409 bad_transition and writes nothing', async () => {
+    db.booking.findFirst.mockResolvedValue({ ...miaToday, status: 'CANCELLED' } as never)
+    const result = await act('complete')
+    expect(result).toEqual({ ok: false, status: 409, error: 'bad_transition', message: "That visit can't be marked done now." })
+    for (const [action, visit, message] of [
+      ['cancel', { status: 'BOOKED', date: '2026-11-30' }, "That visit can't be cancelled now."],
+      ['no_show', { status: 'BOOKED', date: TOMORROW }, "That visit can't be marked a no-show now."],
+      ['paid', { status: 'NO_SHOW' }, "That visit can't be marked paid."],
+    ] as const) {
+      db.booking.findFirst.mockResolvedValue({ ...miaToday, ...visit } as never)
+      expect(await act(action)).toMatchObject({ error: 'bad_transition', message })
+    }
+    expect(db.booking.update).not.toHaveBeenCalled()
+    expect(db.user.update).not.toHaveBeenCalled()
+  })
+
+  describe('undoing a mistaken no-show (complete on a NO_SHOW)', () => {
+    beforeEach(() => {
+      db.booking.findFirst.mockResolvedValue({ ...miaToday, date: '2026-11-24', status: 'NO_SHOW' } as never)
+      db.user.findUniqueOrThrow.mockResolvedValue({ ...mia, noShowCount: 2, bookingPaused: true } as never)
+    })
+
+    it('marks it COMPLETED without re-holding the day, takes the miss off and lifts the pause below the limit', async () => {
+      const result = await act('complete')
+      expect(db.booking.update).toHaveBeenCalledWith({
+        where: { id: 'bk_mia_today' },
+        data: { status: 'COMPLETED', dayHold: null },
+        select: expect.objectContaining({ id: true }),
+      })
+      expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'persona_l2' }, data: { noShowCount: 1, bookingPaused: false } })
+      expect(result).toMatchObject({ ok: true, booking: { status: 'COMPLETED' } })
+    })
+
+    it('reads the client after taking their lock, so it undoes from the counts as they are now', async () => {
+      await act('complete')
+      expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.user.findUniqueOrThrow.mock.invocationCallOrder[0])
+    })
+
+    it('after a clear-pause in between (count 0, not paused), the undo leaves 0 and not paused', async () => {
+      db.user.findUniqueOrThrow.mockResolvedValue({ ...mia, noShowCount: 0, bookingPaused: false } as never)
+      await act('complete')
+      expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'persona_l2' }, data: { noShowCount: 0, bookingPaused: false } })
+    })
+
+    it('sends the client nothing', async () => {
+      await act('complete')
+      expect(notify).not.toHaveBeenCalled()
+      expect(notifyOwner).not.toHaveBeenCalled()
+    })
+
+    it('reads the visit under the client lock, so a second concurrent tap sees COMPLETED and is a no-op', async () => {
+      await act('complete')
+      expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.booking.findFirst.mock.invocationCallOrder[0])
+      vi.mocked(db.user.update).mockClear()
+      db.booking.findFirst.mockResolvedValue({ ...miaToday, date: '2026-11-24', status: 'COMPLETED' } as never)
+      expect(await act('complete')).toMatchObject({ ok: true })
+      expect(db.user.update).not.toHaveBeenCalled()
+    })
+  })
+
+  it('repeating an outcome is 200 with the booking as it is: no second count, no second text', async () => {
+    db.booking.findFirst.mockResolvedValue({ ...miaToday, status: 'NO_SHOW' } as never)
+    const result = await act('no_show')
+    expect(result).toMatchObject({ ok: true, booking: { status: 'NO_SHOW' } })
+    expect(db.booking.update).not.toHaveBeenCalled()
+    expect(db.user.update).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
   })
 })
