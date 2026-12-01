@@ -1,8 +1,8 @@
-# 0073. `notify()` owns channels; a retry re-claims a failed key; one delivered channel counts as sent
+# 0075. `notify()` owns channels; a retry re-claims a failed key; one delivered channel counts as sent
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-30
-- Deciders: server-engineer (S2.5); for the orchestrator and owner to accept
+- Deciders: server-engineer (S2.5), orchestrator (accepted with the copy decisions)
 - Related: [0055](0055-idempotent-sends-via-notice.md) (elaborates), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0051](0051-push-payloads-carry-route.md), [0068](0068-address-never-shown-in-app.md), [architecture §9](../architecture.md#9-notifications), [ux-design §6](../ux-design.md#6-copy)
 
 ## Context
@@ -49,8 +49,8 @@ unwritten or in tension with [0049](0049-twilio-verify-and-messaging-a2p-10dlc.m
 - Negative: a notice whose text failed but whose push worked never gets the
   text (accepted, as in 0055: missing beats duplicate). A web-only client gets
   no signal for a message from Yoyo until a text for it is agreed.
-- Follow-ups: S11.x (cron) retries by re-running due jobs; the owner reviews
-  the three copy decisions above.
+- Follow-ups: S11.x (cron) retries by re-running due jobs. The copy decisions
+  above were accepted with this ADR.
 
 ## Alternatives considered
 

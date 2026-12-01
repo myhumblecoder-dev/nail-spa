@@ -568,7 +568,7 @@ after the confirmation (or on the next tick at the latest).
 violation means another run owns it: skip. After sending: `sent`, or `failed`
 with `lastError`; the tick retries `failed` rows up to 3 attempts by calling
 `notify` again with the same key, which takes back only a `failed` row with
-attempts left (`src/lib/notices.ts`; [ADR 0073](adrs/0073-notify-channels-retries-and-partial-delivery.md):
+attempts left (`src/lib/notices.ts`; [ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md):
 a notice with one channel delivered is `sent`, so a failed text never causes a
 second push). Two
 overlapping ticks therefore cannot double-text anyone, and a crashed tick leaves
@@ -709,7 +709,7 @@ or rename needs a written plan and the owner's OK.
   null. Owner alerts are push (and text only for the request card and the
   briefing if she has no device), and none is sent about the demo account. The
   channel table is in the file's header; the words are in `src/lib/copy.ts`,
-  routes and links in `src/lib/links.ts` ([ADR 0073](adrs/0073-notify-channels-retries-and-partial-delivery.md)).
+  routes and links in `src/lib/links.ts` ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
 - **Every push carries a route**, so a tap opens the right screen:
 
   ```json
