@@ -2,6 +2,48 @@
 import XCTest
 @testable import NailSpa
 
+/// A failed persona sign-in keeps the session that was there (S4.2 review):
+/// a typo in a persona id, or the dev server being down, should not cost
+/// the developer the session they had.
+@MainActor
+final class DevSignInTests: XCTestCase {
+    private let meJSON = """
+    {"id":"persona_l1","name":"Kara Lee","role":"CLIENT","stage":"active","canInvite":true,
+     "termsVersionRequired":1,"phoneMasked":"•••• 0101","isDemo":false}
+    """
+
+    override func tearDown() async throws {
+        StubURLProtocol.handler = nil
+        StubURLProtocol.recorded = []
+        try await super.tearDown()
+    }
+
+    func testAFailedPersonaSignInKeepsTheExistingSession() async {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let store = InMemoryTokenStore(token: "tok")
+        let state = AppState(
+            baseURL: URL(string: "http://localhost:3000")!, tokenStore: store, session: URLSession(configuration: config)
+        )
+        let me = Data(meJSON.utf8)
+        StubURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/v1/me": (200, me)
+            case "/api/v1/auth/signout": (200, Data(#"{"ok":true}"#.utf8))
+            default: (404, Data(#"{"error":"not_found"}"#.utf8))
+            }
+        }
+        await state.start()
+
+        let ok = await state.signIn(asPersona: "persona_typo")
+
+        XCTAssertFalse(ok)
+        XCTAssertEqual(store.read(), "tok")
+        XCTAssertEqual(state.me?.id, "persona_l1")
+        XCTAssertFalse(StubURLProtocol.recorded.contains { $0.url?.path == "/api/v1/auth/signout" })
+    }
+}
+
 /// `-UITestPersona <id>` signs in at launch (Debug only; architecture §14.8).
 final class DevLaunchTests: XCTestCase {
     func testReadsThePersonaAfterTheFlag() {
@@ -10,6 +52,13 @@ final class DevLaunchTests: XCTestCase {
             DevLaunch.persona(in: ["NailSpa", "-APIBaseURL", "http://localhost:3001", "-UITestPersona", "persona_owner"]),
             "persona_owner"
         )
+    }
+
+    /// `-UITestResetSession`: a UI test that does not sign in as a persona
+    /// must not inherit the last test's session from the Keychain.
+    func testReadsTheResetFlag() {
+        XCTAssertTrue(DevLaunch.resetSession(in: ["NailSpa", "-UITestResetSession"]))
+        XCTAssertFalse(DevLaunch.resetSession(in: ["NailSpa", "-UITestPersona", "persona_l1"]))
     }
 
     func testNoFlagOrNoValueIsNoPersona() {

@@ -25,6 +25,8 @@
 // | owner_new_message            | owner  | -          | yes  | /owner/threads/<clientId> |
 // | owner_briefing               | owner  | if no push | yes  | /owner/briefing/<date>    |
 // | owner_unpaid_nudge           | owner  | -          | yes  | /owner/today              |
+// | sign_in_added                | member | yes        | -    | -                         |
+// | owner_sign_in_added          | owner  | -          | yes  | /owner/today              |
 //
 // A text goes only to a phone that has not replied STOP (`smsOptedOutAt`); a
 // push goes to every device token the user has. The App Review demo account
@@ -69,6 +71,8 @@ export type EventData = {
   owner_new_message: { clientId: string; clientName: string; text: string }
   owner_briefing: { date: string; visit: BriefingVisit | null; notes: number }
   owner_unpaid_nudge: { clientId: string; clientName: string }
+  sign_in_added: Record<string, never>
+  owner_sign_in_added: Record<string, never>
 }
 
 export type NotifyEvent = keyof EventData
@@ -182,6 +186,11 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
     (_s, d) => copy.unpaidNudgePush(d),
     () => appRoute.ownerToday,
     { aboutClient: (d) => d.clientId }
+  ),
+  sign_in_added: textOnly((s) => copy.signInAddedText(s)),
+  owner_sign_in_added: ownerPush(
+    (s) => copy.ownerSignInAddedPush(s),
+    () => appRoute.ownerToday
   ),
 }
 

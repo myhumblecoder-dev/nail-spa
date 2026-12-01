@@ -2372,6 +2372,7 @@ Feature: Twilio
 
 **Acceptance criteria**
 - [ ] `src/lib/providers/twilioVerify.ts`, `src/lib/providers/twilioSms.ts` (REST via `fetch` with basic auth or the `twilio` SDK — only here); Messaging Service SID as sender; status mapping for 21610, 21211 (bad number), 20404, 60202 (max attempts → `too_many_codes`).
+- [ ] The Verify service is configured with **max 5 check attempts per verification** (documented with the other Verify settings). Since ADR 0086 there is no per-number guess limit of our own; this cap is what stops guessing one live code from many accounts.
 - [ ] Production startup asserts all `TWILIO_*` vars present.
 
 **Definition of done**

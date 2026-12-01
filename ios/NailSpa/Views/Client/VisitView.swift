@@ -13,37 +13,37 @@ struct VisitView: View {
         self.onMessageYoyo = onMessageYoyo
     }
 
+    /// The tab's NavigationStack is the Router's (ClientTabs), so routed
+    /// destinations push onto it; this view is only the stack's root.
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    if let paused = store.paused {
-                        PausedNotice(message: paused, ownerName: store.ownerName, onMessage: onMessageYoyo)
-                    }
-                    content
-                    pastVisits
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                if let paused = store.paused {
+                    PausedNotice(message: paused, ownerName: store.ownerName, onMessage: onMessageYoyo)
                 }
-                .padding(Theme.gutter)
+                content
+                pastVisits
             }
-            .background(Theme.bg.ignoresSafeArea())
-            .refreshable { await store.refresh() }
-            .navigationTitle("My appointment")
-            // A large title this long truncates at accessibility sizes.
-            .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .automatic)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showingBook = true } label: {
-                        Label("Book a visit", systemImage: "calendar.badge.plus")
-                    }
-                    .accessibilityIdentifier("visit.bookToolbar")
+            .padding(Theme.gutter)
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .refreshable { await store.refresh() }
+        .navigationTitle("My appointment")
+        // A large title this long truncates at accessibility sizes.
+        .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .automatic)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showingBook = true } label: {
+                    Label("Book a visit", systemImage: "calendar.badge.plus")
                 }
+                .accessibilityIdentifier("visit.bookToolbar")
             }
-            .sheet(isPresented: $showingBook) {
-                BookView(store: store, onMessageYoyo: {
-                    showingBook = false
-                    onMessageYoyo()
-                })
-            }
+        }
+        .sheet(isPresented: $showingBook) {
+            BookView(store: store, onMessageYoyo: {
+                showingBook = false
+                onMessageYoyo()
+            })
         }
         .task { await store.refresh() }
     }

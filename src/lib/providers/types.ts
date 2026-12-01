@@ -3,7 +3,12 @@
 // it never imports Twilio, APNs or the Anthropic SDK itself.
 
 export type StartVerificationResult = { ok: boolean; error?: string }
-export type CheckVerificationResult = { approved: boolean; error?: string }
+/**
+ * `expired`: there is no live verification for the number (Twilio answers 404:
+ * expired, already approved, or out of attempts), so the person needs a new
+ * code rather than another guess.
+ */
+export type CheckVerificationResult = { approved: boolean; expired?: boolean; error?: string }
 
 /** Phone codes (Twilio Verify). We never generate or store a code ourselves. */
 export interface VerifyProvider {
