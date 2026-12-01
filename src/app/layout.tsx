@@ -34,8 +34,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className="min-h-dvh bg-bg text-body text-ink antialiased">
-        {/* Mobile-first single column: 480px max, centred, 16px gutter (ux §2.3). */}
-        <div className="mx-auto w-full max-w-content px-gutter">{children}</div>
+        {/* Each page sets its own width: Screen is the 480px app column (ux
+            §2.3), the landing frame is wider on desktop (ADR 0091). */}
+        {children}
       </body>
     </html>
   )

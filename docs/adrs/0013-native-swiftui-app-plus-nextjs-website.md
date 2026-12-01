@@ -1,6 +1,6 @@
 # 0013. Native SwiftUI iOS app plus a Next.js website for Android and web
 
-- Status: Accepted
+- Status: Accepted; website and Android parts superseded by [0091](0091-website-is-a-landing-page-ios-only-client.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [PRD §11](../PRD.md#11-platforms), [architecture §1](../architecture.md#1-system-overview), [0014](0014-one-ios-app-two-modes.md), [0015](0015-nextjs-api-routes-on-vercel-pro.md), [0024](0024-universal-links-with-web-fallback.md)

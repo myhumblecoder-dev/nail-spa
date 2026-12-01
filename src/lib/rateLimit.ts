@@ -19,6 +19,13 @@ export const SIGNIN_LIMIT = { limit: 30, windowMs: HOUR, key: (ip: string) => `s
  */
 export const JOIN_REQUEST_LIMIT = { limit: 20, windowMs: 24 * HOUR, key: (ip: string) => `join-request:ip:${ip}` }
 
+/**
+ * `invite-preview:ip:<ip>`, 30 an hour, shared by `POST /api/v1/invites/preview`
+ * and the `/i/[code]` page. A code is 128 random bits, so this is not what
+ * keeps codes secret; it only caps load.
+ */
+export const INVITE_PREVIEW_LIMIT = { limit: 30, windowMs: HOUR, key: (ip: string) => `invite-preview:ip:${ip}` }
+
 export function windowStart(now: Date, windowMs: number): Date {
   return new Date(Math.floor(now.getTime() / windowMs) * windowMs)
 }

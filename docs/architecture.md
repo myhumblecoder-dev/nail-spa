@@ -21,12 +21,11 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
   Yoyo (owner)  ─────▶ │  ios/  XcodeGen          │  chosen by `role` from /me
                        └────────────┬─────────────┘
                                     │ HTTPS, Authorization: Bearer <session>
-  Android / any        ┌────────────▼─────────────────────────────────────────┐
-  browser ───────────▶ │ Next.js on Vercel (one project, one deployment)       │
-     cookie session    │  ├─ website: /, /i/<code>, /join, /book, /account,    │
-                       │  │   /messages, /privacy, /terms, /support            │
-                       │  ├─ /api/v1/*   JSON API used by BOTH app and website  │
-                       │  ├─ /api/auth/* web sign-in callbacks (Apple, Google) │
+  any browser          ┌────────────▼─────────────────────────────────────────┐
+  (no sign-in) ──────▶ │ Next.js on Vercel (one project, one deployment)       │
+                       │  ├─ website: landing page /, /i/<code>, /m/<id>,      │
+                       │  │   /privacy, /terms, /support (ADR 0091)            │
+                       │  ├─ /api/v1/*   JSON API used by the iOS app          │
                        │  ├─ /api/cron/tick   hourly, Vercel Cron              │
                        │  └─ src/lib/*   all rules live here (pure + tested)   │
                        └──┬──────────┬───────────┬───────────┬────────────┬───┘
@@ -44,7 +43,7 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
 | Piece | Decision | Why | Rejected |
 |---|---|---|---|
 | iOS | One SwiftUI app; mode decided by the server's `role` | One binary to review and ship; Yoyo can't "switch into" being a client by accident | Separate owner app (two App Store records, two reviews) |
-| Web | Next.js App Router in the **same** project as the API; Tailwind 4 + our own components | One deploy, one domain, cookies are first-party | A separate SPA (CORS, second deploy); shadcn/ui (see Website UI) |
+| Web | A landing page ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)) in the **same** Next.js App Router project as the API; Tailwind 4 + our own components | One deploy, one domain | A separate SPA (CORS, second deploy); shadcn/ui (see Website UI) |
 | API | `/api/v1/*` route handlers, shared by web and iOS. **All mutations go through these routes**; no Server Actions | One authorization surface and one CSRF story. Server Components may *read* through the same `src/lib` query functions | Server Actions for the web + routes for iOS (two write paths to keep in agreement) |
 | DB | Postgres on Neon via the Vercel Marketplace, Prisma 6 | Roughly's stack; Neon branches give previews their own database cheaply | Supabase/Firebase (a second platform to learn) |
 | Text | Twilio **Verify** for codes; Twilio **Messaging Service** for everything else | Verify handles code generation, expiry, retries and fraud guard; we never store a code | Rolling our own codes in a table |
@@ -75,6 +74,30 @@ plain components. No shadcn/ui in v1.**
   (an accessible combobox, say), add that one component then, mapped onto our
   tokens, rather than adopting the kit.
 
+**The website is a landing page (S5.2, [ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)).**
+All client and owner use is in the iOS app; there is no web sign-in,
+onboarding, booking, messages or account. Public pages:
+
+- `/`: studio name and mark, "Book with {owner} — by invitation.", how it
+  works in three steps, and the "Download on the App Store" badge
+  (`AppStoreBadge`). It links to `APP_STORE_URL` once that is an
+  `https://apps.apple.com/…` link (`src/lib/appStore.ts`); until then it is
+  shown disabled with "Coming soon to the App Store".
+- `/i/[code]` and `/m/[id]`: the universal-link URLs, opened without the app.
+  The landing layout with one message, the badge, and "After installing, tap
+  your link again." `/i` reads `previewInvite` (`src/lib/invites.ts`) through
+  the thin wrapper `src/lib/invitePreview.ts` and names the inviter's first
+  name only when the link is usable and the name passes the person-name rule
+  (else "You're invited…"). Unusable links, too many tries and database
+  errors all get one neutral message (ADR 0037). `/m` never looks its id up.
+  Both set `no-referrer`.
+- `/privacy`, `/terms`, `/support`: placeholder text pages (`LegalPage`)
+  until the owner's final wording; `/terms` shows the live studio terms.
+- Components: `SiteFrame` / `Landing` / `HowItWorks` (`src/components/Landing.tsx`),
+  `StudioMark`, `AppStoreBadge`, `LegalPage`. Names come from Settings through
+  `src/lib/studioNames.ts`, which falls back to the schema defaults if
+  Settings can't be read. Every value is read per request (`connection()`).
+
 What exists (S5.1):
 
 - **Tokens** (`src/app/globals.css`): the 13 colours under the ux names in
@@ -86,8 +109,9 @@ What exists (S5.1):
   `min-h-button` (50), `px-gutter` (16), `max-w-content` (480). Tailwind's 4px
   spacing step gives the 4/8/12/16/24/32 scale; `tabular-nums` for times and
   prices. `globals.test.ts` checks every value and contrast pair.
-- **Layout** (`src/app/layout.tsx`): one centred 480px column with a 16px
-  gutter. The title comes from `Settings.studioName`, read per request
+- **Layout** (`src/app/layout.tsx`): no width of its own since S5.2;
+  `Screen` is the centred 480px column with a 16px gutter, and the landing
+  frame is up to 64rem wide. The title comes from `Settings.studioName`, read per request
   (`connection()`, `getSettingsCached`, so pages reuse the same read), so every
   page renders dynamically and the build needs no database. If Settings can't
   be read, the title falls back to "Nail Spa" rather than failing the page.
@@ -786,7 +810,7 @@ future, only later.
 | `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `phone-check:ip:<ip>` | 50 / day | same |
 | `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
-| `invite-preview:ip:<ip>` | 30 / hour | 429 |
+| `invite-preview:ip:<ip>` | 30 / hour (`INVITE_PREVIEW_LIMIT`, one constant for the API and the page) | 429 (the `/i/[code]` page counts in the same bucket and shows its one neutral message instead, ADR 0091) |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
 
@@ -953,8 +977,10 @@ first. Session token in the Keychain,
   and dates must be real calendar dates, or the route is unknown.
 - **Rule:** a detail story that builds an API path from a routed id
   percent-encodes it, even though the Router already restricts ids.
-- If the app is not installed, the same URL is a working web page. The website
-  can do everything a client needs, so no "install the app" wall.
+- If the app is not installed, the same URL is a landing page that says what
+  the link is (inviter's first name, or the generic message) and offers the
+  App Store download, then "After installing, tap your link again"
+  ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)).
 
 ### 10.5 Account deletion, privacy
 
@@ -1070,13 +1096,11 @@ nail-spa/
 ├── docker-compose.yml              local Postgres :5433
 ├── src/
 │   ├── app/
-│   │   ├── (site)/                 website pages (ux-design §3.2): /, /i/[code],
-│   │   │                           /welcome/phone, /welcome/terms, /join,
-│   │   │                           /join/sent, /book, /messages, /invite
-│   │   │                           (level-1 only; 404 otherwise), /account,
-│   │   │                           /m/[id] (vouch answer; id, not a credential).
-│   │   │                           No owner pages: the owner is iOS only
-│   │   ├── privacy/ terms/ support/
+│   │   ├── page.tsx                landing page with the App Store badge (ADR 0091)
+│   │   ├── i/[code]/  m/[id]/      universal-link URLs opened without the app:
+│   │   │                           landing layout + download (ux-design §3.2).
+│   │   │                           No web sign-in or client screens in v1
+│   │   ├── privacy/ terms/ support/  public placeholder pages Apple requires
 │   │   ├── dev/                    outbox + persona sign-in pages (dev only, §14)
 │   │   ├── .well-known/apple-app-site-association/route.ts
 │   │   └── api/
@@ -1108,8 +1132,9 @@ nail-spa/
 └── .claude/ agents/  hooks/guard-bash.mjs  settings.json
 ```
 
-The owner has **no web UI** in v1 (PRD §11: Yoyo runs everything from iOS).
-The owner API is still plain HTTP, so a web owner view could be added later
+Nobody has a **web UI** in v1: clients and the owner use the iOS app
+([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)). The API
+is still plain HTTP with cookie sessions, so a web client could be added later
 without server changes.
 
 ---
