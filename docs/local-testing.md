@@ -31,6 +31,16 @@ If a booking by someone else (a real sign-in) holds a day the seed needs, it
 stops, names the booking and date, and changes nothing: cancel or delete that
 booking and seed again.
 
+**Agents in parallel:** each agent uses its own database in the same container
+so re-seeds never collide (`AGENTS.md` › Definition of done):
+
+```bash
+docker exec nail-spa-db-1 createdb -U postgres nail_spa_s92     # once per worktree
+# .env.local: DATABASE_URL="postgresql://postgres:postgres@localhost:5433/nail_spa_s92?schema=public"
+pnpm db:push && pnpm db:seed
+docker exec nail-spa-db-1 dropdb -U postgres nail_spa_s92       # when done
+```
+
 Seeded service ids: `svc_gel` (Gel manicure, 60 min), `svc_polish` (Classic
 manicure, 45), `svc_pedicure` (Spa pedicure, 60), `svc_fullset` (Gel full set,
 90). The closed Sunday is the first one on or after today+6, plus Monday to
