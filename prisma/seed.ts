@@ -33,6 +33,9 @@ const DEV_INVITE_CODE = 'DEVINVITE0000000000000'
 // Also printed, so the "can't be used" message is one `simctl openurl` away.
 const EXPIRED_INVITE_CODE = 'DEVEXPIRED000000000000'
 
+const NINA_PHONE = '+15555550104'
+const RAE_APPLE_SUB = 'dev-apple-sub-rae'
+
 const HOUR = 3600_000
 const DAY = 24 * HOUR
 
@@ -58,11 +61,11 @@ const STUDIO_TERMS = `Nail Spa studio terms (v1)
 - Pay Yoyo in person or on Venmo after your visit.`
 
 const SERVICES = [
-  { id: 'svc_gel_manicure', name: 'Gel manicure', priceCents: 4500, durationMinutes: 60, sortOrder: 0 },
-  { id: 'svc_classic_manicure', name: 'Classic manicure', priceCents: 3000, durationMinutes: 45, sortOrder: 1 },
-  { id: 'svc_spa_pedicure', name: 'Spa pedicure', priceCents: 5500, durationMinutes: 60, sortOrder: 2 },
+  { id: 'svc_gel', name: 'Gel manicure', priceCents: 4500, durationMinutes: 60, sortOrder: 0 },
+  { id: 'svc_polish', name: 'Classic manicure', priceCents: 3000, durationMinutes: 45, sortOrder: 1 },
+  { id: 'svc_pedicure', name: 'Spa pedicure', priceCents: 5500, durationMinutes: 60, sortOrder: 2 },
   // 90 minutes, so a start after 12:30 cannot end by 14:00.
-  { id: 'svc_gel_full_set', name: 'Gel full set', priceCents: 7500, durationMinutes: 90, sortOrder: 3 },
+  { id: 'svc_fullset', name: 'Gel full set', priceCents: 7500, durationMinutes: 90, sortOrder: 3 },
 ]
 
 async function main() {
@@ -72,7 +75,7 @@ async function main() {
   const { todayInStudio } = await import('../src/lib/studioTime')
   const { addDays, applyNoShow, dayHoldFor } = await import('../src/lib/booking')
   const { hashCode } = await import('../src/lib/codes')
-  const { identityHmac } = await import('../src/lib/blocklist')
+  const { candidatesFor, identityHmac } = await import('../src/lib/blocklist')
 
   const now = clockNow()
   const ago = (ms: number) => new Date(now.getTime() - ms)
@@ -123,6 +126,11 @@ async function main() {
         for (const s of SERVICES) {
           await tx.service.upsert({ where: { id: s.id }, create: { ...s, active: true }, update: { ...s, active: true } })
         }
+        // Not deleted: a booking may still point at a tester's service (Restrict).
+        await tx.service.updateMany({
+          where: { id: { notIn: SERVICES.map((s) => s.id) } },
+          data: { active: false },
+        })
 
         // ---- People (parents before children, for invitedById) ----
         const admitted = (days: number) => ({
@@ -136,7 +144,9 @@ async function main() {
           { id: P.owner, role: 'OWNER', status: 'ACTIVE', name: 'Yoyo', phone: '+15555550100', depth: 0, joinedVia: 'OWNER_BOOTSTRAP', invitedById: null, ...admitted(400) },
           { id: P.kara, name: 'Kara Lee', email: 'kara@example.com', phone: '+15555550101', depth: 1, joinedVia: 'INVITE', invitedById: P.owner, ...admitted(200) },
           { id: P.mia, name: 'Mia Chen', email: 'mia@example.com', phone: '+15555550102', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(90), ...mia },
-          { id: P.demo, name: 'App Review', phone: '+15555550106', depth: 1, joinedVia: 'OWNER_BOOTSTRAP', invitedById: P.owner, isDemo: true, ...admitted(30) },
+          // Depth 2 (as an approved request): the App Review account must never be
+          // able to send an invite, which would text a number a reviewer types.
+          { id: P.demo, name: 'App Review', phone: '+15555550106', depth: 2, joinedVia: 'REQUEST', invitedById: null, isDemo: true, ...admitted(30) },
           { id: P.rae, status: 'REMOVED', name: 'Rae', email: 'rae@example.com', phone: '+15555550105', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(120), removedAt: ago(20 * DAY) },
           { id: P.priya, status: 'PENDING', name: 'Priya Shah', phone: '+15555550103', phoneVerifiedAt: ago(HOUR), termsAcceptedAt: ago(HOUR), termsVersion: 1 },
           // The start of onboarding: no phone, no terms.
@@ -172,13 +182,27 @@ async function main() {
         const service = (id: string) => SERVICES.find((s) => s.id === id)!
         const isDemo = (id: string) => users.some((u) => u.id === id && 'isDemo' in u && u.isDemo)
         const bookings = [
-          { id: 'bk_kara_tomorrow', clientId: P.kara, date: tomorrow, startMinute: 600, status: 'BOOKED', svc: 'svc_gel_manicure' },
-          { id: 'bk_kara_last_month', clientId: P.kara, date: addDays(today, -30), startMinute: 660, status: 'COMPLETED', svc: 'svc_gel_full_set', paid: true },
-          { id: 'bk_kara_cancelled', clientId: P.kara, date: addDays(today, -12), startMinute: 600, status: 'CANCELLED', svc: 'svc_classic_manicure', cancelledBy: 'CLIENT' },
-          { id: 'bk_mia_last_week', clientId: P.mia, date: addDays(today, -7), startMinute: 630, status: 'COMPLETED', svc: 'svc_spa_pedicure' },
-          { id: 'bk_mia_no_show_1', clientId: P.mia, date: addDays(today, -21), startMinute: 600, status: 'NO_SHOW', svc: 'svc_gel_manicure' },
-          { id: 'bk_mia_no_show_2', clientId: P.mia, date: addDays(today, -14), startMinute: 720, status: 'NO_SHOW', svc: 'svc_gel_manicure' },
+          { id: 'bk_kara_tomorrow', clientId: P.kara, date: tomorrow, startMinute: 600, status: 'BOOKED', svc: 'svc_gel' },
+          { id: 'bk_kara_last_month', clientId: P.kara, date: addDays(today, -30), startMinute: 660, status: 'COMPLETED', svc: 'svc_fullset', paid: true },
+          { id: 'bk_kara_cancelled', clientId: P.kara, date: addDays(today, -12), startMinute: 600, status: 'CANCELLED', svc: 'svc_polish', cancelledBy: 'CLIENT' },
+          { id: 'bk_mia_last_week', clientId: P.mia, date: addDays(today, -7), startMinute: 630, status: 'COMPLETED', svc: 'svc_pedicure' },
+          { id: 'bk_mia_no_show_1', clientId: P.mia, date: addDays(today, -21), startMinute: 600, status: 'NO_SHOW', svc: 'svc_gel' },
+          { id: 'bk_mia_no_show_2', clientId: P.mia, date: addDays(today, -14), startMinute: 720, status: 'NO_SHOW', svc: 'svc_gel' },
         ] as const
+        // Anyone else holding a day the seed needs (a user who signed in for
+        // real and booked) would hit the unique index halfway through; say
+        // which booking instead, so it can be cancelled or deleted.
+        const neededHolds = bookings
+          .map((b) => dayHoldFor(b.status, b.date, { demo: isDemo(b.clientId) }))
+          .filter((d): d is string => d !== null)
+        const clash = await tx.booking.findMany({
+          where: { dayHold: { in: neededHolds } },
+          select: { id: true, clientId: true, dayHold: true },
+        })
+        if (clash.length > 0) {
+          const list = clash.map((c) => `booking ${c.id} (client ${c.clientId}) holds ${c.dayHold}`).join('; ')
+          throw new Error(`db:seed: ${list}, a day the seed needs. Cancel or delete it, then seed again. Nothing was changed.`)
+        }
         for (const b of bookings) {
           const s = service(b.svc)
           await tx.booking.create({
@@ -201,9 +225,12 @@ async function main() {
           })
         }
 
-        // ---- Closed days: next Sunday after tomorrow, and Mon–Wed the week after ----
+        // ---- Closed days: a Sunday at least six days out, and Mon–Wed the week after ----
+        // Never sooner: later stories book and query <+3> and <+5> as open days,
+        // whatever weekday the seed runs on. The latest closed day is today+22,
+        // inside the 28-day window.
         const weekday = (date: string) => new Date(`${date}T00:00:00Z`).getUTCDay()
-        let sunday = addDays(tomorrow, 1)
+        let sunday = addDays(today, 6)
         while (weekday(sunday) !== 0) sunday = addDays(sunday, 1)
         await tx.closedDay.createMany({
           data: [
@@ -222,7 +249,7 @@ async function main() {
               codeHash: hashCode(DEV_INVITE_CODE),
               inviterId: P.kara,
               inviteeName: 'Nina',
-              toPhone: '+15555550104',
+              toPhone: NINA_PHONE,
               createdAt: ago(HOUR),
               expiresAt: ahead(studio.inviteTtlDays * DAY - HOUR),
             },
@@ -325,10 +352,21 @@ async function main() {
         })
 
         // ---- Rae's block list rows: HMACs only (ADR 0039) ----
+        // A tester who removed Kara or Mia leaves block rows for their phone or
+        // email; clear every seeded identity but Rae's so they can sign in again.
+        const others = users
+          .filter((u) => u.id !== P.rae)
+          .map((u) => ({ phone: 'phone' in u ? u.phone : null, email: 'email' in u ? u.email : null }))
+        const unblock = [
+          ...candidatesFor({ emails: others.map((u) => u.email) }),
+          ...[...others.map((u) => u.phone), NINA_PHONE].flatMap((phone) => candidatesFor({ phone })),
+        ]
+        await tx.blockedIdentity.deleteMany({ where: { OR: unblock.map(({ kind, valueHmac }) => ({ kind, valueHmac })) } })
+
         const blocked = [
           { id: 'blk_rae_phone', kind: 'phone', value: '+15555550105' },
           { id: 'blk_rae_email', kind: 'email', value: 'rae@example.com' },
-          { id: 'blk_rae_apple', kind: 'apple', value: 'dev-apple-sub-rae' },
+          { id: 'blk_rae_apple', kind: 'apple', value: RAE_APPLE_SUB },
         ] as const
         await tx.blockedIdentity.deleteMany({ where: { id: { in: blocked.map((b) => b.id) } } })
         for (const b of blocked) {
@@ -339,6 +377,13 @@ async function main() {
             update: { name: 'Rae' },
           })
         }
+
+        // Her Apple sign-in, so a test-signed token for this sub finds Rae.
+        await tx.account.upsert({
+          where: { provider_providerAccountId: { provider: 'apple', providerAccountId: RAE_APPLE_SUB } },
+          create: { id: 'acct_rae_apple', userId: P.rae, provider: 'apple', providerAccountId: RAE_APPLE_SUB, email: 'rae@example.com' },
+          update: { userId: P.rae, email: 'rae@example.com' },
+        })
 
         return { today, tomorrow, timezone: studio.timezone }
       },

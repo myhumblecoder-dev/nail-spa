@@ -16,7 +16,7 @@ import { PrismaClient } from '@prisma/client'
 import { dayHoldFor, addDays } from '@/lib/booking'
 import { hashCode } from '@/lib/codes'
 import { identityHmac } from '@/lib/blocklist'
-import { inviteState, requestStage } from '@/lib/membership'
+import { canInvite, inviteState, isBlocked, requestStage } from '@/lib/membership'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 config({ path: join(root, '.env.local'), quiet: true })
@@ -148,9 +148,32 @@ describe('seed', () => {
     expect(card?.summary).toBeTruthy()
   })
 
-  it('closes next Sunday and a three-day range the week after', async () => {
+  it('closes the first Sunday at least six days out and Mon–Wed the week after', async () => {
     const days = (await prisma.closedDay.findMany({ orderBy: { date: 'asc' } })).map((d) => d.date)
-    expect(days).toEqual(['2026-12-06', '2026-12-14', '2026-12-15', '2026-12-16'])
+    expect(days).toEqual(['2026-12-13', '2026-12-21', '2026-12-22', '2026-12-23'])
+  })
+
+  it('names the services as the epics do, and keeps only those active', async () => {
+    const active = await prisma.service.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } })
+    expect(active.map((s) => s.id)).toEqual(['svc_gel', 'svc_polish', 'svc_pedicure', 'svc_fullset'])
+    expect(active.find((s) => s.id === 'svc_fullset')?.durationMinutes).toBe(90)
+  })
+
+  it('puts the App Review account at depth 2, so it can never send an invite', async () => {
+    const demo = await prisma.user.findUniqueOrThrow({ where: { id: 'persona_demo' } })
+    expect(demo.depth).toBe(2)
+    expect(canInvite({ status: demo.status, depth: demo.depth! })).toBe(false)
+  })
+
+  it('links Rae to her blocked Apple sub through an Account row', async () => {
+    const account = await prisma.account.findUnique({
+      where: { provider_providerAccountId: { provider: 'apple', providerAccountId: 'dev-apple-sub-rae' } },
+    })
+    expect(account?.userId).toBe('persona_removed')
+    const rows = await prisma.blockedIdentity.findMany()
+    expect(rows).toContainEqual(
+      expect.objectContaining({ kind: 'apple', valueHmac: identityHmac('apple', 'dev-apple-sub-rae') }),
+    )
   })
 
   it('seeds both threads with one unread message each way, and a note on Mia', async () => {
@@ -176,11 +199,80 @@ describe('seed', () => {
     expect(await counts()).toEqual(before)
   }, 60_000)
 
+  it('unblocks every seeded identity but Rae’s on re-seed', async () => {
+    const miaPhone = { kind: 'phone', valueHmac: identityHmac('phone', '+15555550102') }
+    await prisma.blockedIdentity.create({ data: { ...miaPhone, name: 'Mia Chen' } })
+    seed(NOW)
+    const blocked = (await prisma.blockedIdentity.findMany()).map(({ kind, valueHmac }) => ({
+      kind: kind as 'phone',
+      valueHmac,
+    }))
+    expect(isBlocked([miaPhone as typeof blocked[number]], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'phone', valueHmac: identityHmac('phone', '+15555550105') }], blocked)).toBe(true)
+  }, 60_000)
+
+  it('turns off a service a tester added, so the menu is the seeded one', async () => {
+    await prisma.service.create({
+      data: { id: 'test_extra_service', name: 'Extra', priceCents: 100, durationMinutes: 30, sortOrder: 9 },
+    })
+    try {
+      seed(NOW)
+      const extra = await prisma.service.findUniqueOrThrow({ where: { id: 'test_extra_service' } })
+      expect(extra.active).toBe(false)
+    } finally {
+      await prisma.service.delete({ where: { id: 'test_extra_service' } })
+    }
+  }, 60_000)
+
+  it('refuses, naming the booking and date, when someone else holds a day the seed needs', async () => {
+    const tomorrow = addDays(TODAY, 1)
+    await prisma.booking.deleteMany({ where: { id: 'bk_kara_tomorrow' } })
+    await prisma.user.create({ data: { id: 'test_other_client', name: 'Other', status: 'ACTIVE' } })
+    await prisma.booking.create({
+      data: {
+        id: 'test_other_booking',
+        clientId: 'test_other_client',
+        serviceId: 'svc_gel',
+        date: tomorrow,
+        startMinute: 540,
+        dayHold: tomorrow,
+        serviceName: 'Gel manicure',
+        durationMinutes: 60,
+        priceCents: 4500,
+      },
+    })
+    try {
+      expect(() => seed(NOW)).toThrow(new RegExp(`test_other_booking.*${tomorrow}|${tomorrow}.*test_other_booking`))
+    } finally {
+      await prisma.booking.delete({ where: { id: 'test_other_booking' } })
+      await prisma.user.delete({ where: { id: 'test_other_client' } })
+      seed(NOW)
+    }
+  }, 60_000)
+
   it('follows the dev clock: a month later Kara’s visit is the new tomorrow, with the same counts', async () => {
     const before = await counts()
     seed(NEXT_MONTH)
     expect(await counts()).toEqual(before)
     const kara = await prisma.booking.findFirst({ where: { clientId: 'persona_l1', status: 'BOOKED' } })
     expect(kara?.date).toBe('2027-01-07')
+  }, 60_000)
+
+  // <+3> and <+5> are the open days later stories book and query (S9.1–S9.6),
+  // whatever weekday the developer seeds on.
+  it.each([
+    ['a Thursday', '2026-12-03T10:00:00-05:00', '2026-12-03'],
+    ['a Tuesday', '2026-12-08T10:00:00-05:00', '2026-12-08'],
+  ])('leaves <+3> and <+5> open when seeded on %s', async (_, devNow, today) => {
+    seed(devNow)
+    const closed = new Set((await prisma.closedDay.findMany()).map((d) => d.date))
+    const held = new Set((await prisma.booking.findMany()).map((b) => b.dayHold).filter(Boolean))
+    for (const n of [3, 5]) {
+      const date = addDays(today, n)
+      expect(closed.has(date), `${date} closed`).toBe(false)
+      expect(held.has(date), `${date} held`).toBe(false)
+    }
+    // Everything closed is still inside the 28-day booking window.
+    for (const date of closed) expect(date <= addDays(today, 28)).toBe(true)
   }, 60_000)
 })

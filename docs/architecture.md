@@ -1030,12 +1030,17 @@ host is `localhost` or `127.0.0.1`.** Idempotent: every row has a fixed id. In
 one transaction it upserts the settings row, the menu and the personas (every
 column reset, so a persona that went through a flow starts over), and deletes
 and recreates what the personas own (bookings, invites, requests, messages,
-notes) and the closed days. Users who signed in for real are left alone. All
+notes) and the closed days; it clears block-list rows for every seeded phone
+and email except Rae's, and turns off any service not in its menu. Users who
+signed in for real are left alone; if one of their bookings holds a day the
+seed needs, the seed stops and names the booking and date, changing nothing. All
 dates are relative to the dev clock's studio today (`DEV_NOW` moves them), so
 a seed from last month is not stale. It creates:
 
 - `Settings` (studio terms v1, Venmo handle, a fake address).
-- A four-item service menu (one 90-minute, to exercise end-by-14:00).
+- A four-item service menu: `svc_gel` Gel manicure, `svc_polish` Classic
+  manicure, `svc_pedicure` Spa pedicure, `svc_fullset` Gel full set (90 minutes,
+  to exercise end-by-14:00).
 - The personas above and the invite tree Yoyo → Kara → Mia.
 - An unredeemed invite from Kara to Nina's phone, with a **fixed dev code**
   printed by the seed (`nailspa://i/DEVINVITE0000000000000`), and an expired one
@@ -1049,11 +1054,15 @@ a seed from last month is not stale. It creates:
   tomorrow 10:00 (`BOOKED`, drives the reminder), and **one past** visit
   (`COMPLETED`, paid, last month); Mia last week `COMPLETED` unpaid and `NO_SHOW` twice
   (so she is paused); a `CANCELLED` one.
-- Closed days (the first Sunday after tomorrow; Monday to Wednesday the week
-  after).
+- Closed days: the first Sunday on or after today+6, and Monday to Wednesday
+  the week after (at most today+22). So `<+3>` and `<+5>` are always open,
+  whatever weekday you seed on; "next Sunday" in the stories means this one.
 - Message threads for Kara and Mia (one unread each way), owner notes on Mia.
-- Rae's `BlockedIdentity` rows for her phone, email and Apple `sub` (HMAC under
-  the dev `IDENTITY_HMAC_KEY`, through `src/lib/blocklist.ts`).
+- Rae's `BlockedIdentity` rows for her phone, email and Apple `sub`
+  `dev-apple-sub-rae` (HMAC under the dev `IDENTITY_HMAC_KEY`, through
+  `src/lib/blocklist.ts`), and an apple `Account` row linking that sub to her.
+- The App Review account (`persona_demo`) is depth 2 (`joinedVia REQUEST`), so it
+  can never invite and text a number a reviewer types.
 
 Every `dayHold` comes from `booking.dayHoldFor`. `prisma db seed` runs the same
 script (`migrations.seed` in `prisma.config.ts`).
