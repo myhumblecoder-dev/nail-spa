@@ -5,6 +5,7 @@ import SwiftUI
 struct VisitView: View {
     @State private var store: VisitStore
     @State private var showingBook = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     let onMessageYoyo: () -> Void
 
     init(api: APIClient, onMessageYoyo: @escaping () -> Void) {
@@ -27,6 +28,8 @@ struct VisitView: View {
             .background(Theme.bg.ignoresSafeArea())
             .refreshable { await store.refresh() }
             .navigationTitle("My appointment")
+            // A large title this long truncates at accessibility sizes.
+            .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .automatic)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button { showingBook = true } label: {

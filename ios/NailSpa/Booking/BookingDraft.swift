@@ -26,10 +26,19 @@ struct BookingDraft: Equatable {
     }
 
     /// Ignored unless they are for the day still selected: a slow reply for
-    /// the day tapped before must not fill in this day's times.
+    /// the day tapped before must not fill in this day's times. Fresh starts
+    /// for the same day (after a refusal) keep the time and service only if
+    /// the server still offers them together.
     mutating func setStarts(_ starts: [StartTime], for date: String) {
         guard date == self.date else { return }
         self.starts = starts
+        guard let startMinute else { return }
+        if !starts.contains(where: { $0.minute == startMinute }) {
+            self.startMinute = nil
+            serviceId = nil
+        } else if let serviceId, !fits(serviceId, at: startMinute) {
+            self.serviceId = nil
+        }
     }
 
     /// Keeps the service if it still fits the new time, else clears it
@@ -53,6 +62,11 @@ struct BookingDraft: Equatable {
         self = BookingDraft()
     }
 
+    /// The chosen service went away (retired from the menu).
+    mutating func clearService() {
+        serviceId = nil
+    }
+
     func fits(_ serviceId: String, at minute: Int) -> Bool {
         starts.first { $0.minute == minute }?.serviceIds.contains(serviceId) ?? false
     }
@@ -68,8 +82,11 @@ enum BookingRefusal: Equatable {
     case alreadyBooked
     /// No-show pause: show the paused state.
     case paused
-    /// The service was retired meanwhile: reload the menu.
+    /// The service was retired meanwhile: drop it, reload the menu and the
+    /// day's starts.
     case reloadServices
+    /// The day's starts were stale (too long for that start): reload them.
+    case reloadStarts
     /// Show the message; keep the user's choices.
     case stay
 
@@ -79,7 +96,27 @@ enum BookingRefusal: Equatable {
         case "max_upcoming": .alreadyBooked
         case "booking_paused": .paused
         case "service_unavailable": .reloadServices
+        case "too_long_for_start": .reloadStarts
         default: .stay
         }
+    }
+}
+
+/// Which day's start times are in flight. Tapping one day then another
+/// quickly starts two requests; only the latest one may end the spinner, or
+/// the first reply would hide it while the second is still loading.
+struct StartsLoad: Equatable {
+    private(set) var date: String?
+
+    mutating func begin(_ date: String) {
+        self.date = date
+    }
+
+    mutating func finish(_ date: String) {
+        if self.date == date { self.date = nil }
+    }
+
+    func isLoading(_ date: String?) -> Bool {
+        date != nil && self.date == date
     }
 }

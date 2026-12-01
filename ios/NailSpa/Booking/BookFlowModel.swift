@@ -69,7 +69,9 @@ final class BookFlowModel {
     private(set) var services: [Service] = []
     private(set) var days: [DayAvailability] = []
     private(set) var draft = BookingDraft()
-    private(set) var startsLoading = false
+    private var startsLoad = StartsLoad()
+    /// Only the selected day's own request shows (and ends) the spinner.
+    var startsLoading: Bool { startsLoad.isLoading(draft.date) }
     private(set) var startsFailed = false
     private(set) var isBooking = false
     /// The server's refusal message, shown verbatim.
@@ -120,13 +122,17 @@ final class BookFlowModel {
     }
 
     func tap(_ cell: DayCell) {
+        Task { await pick(cell) }
+    }
+
+    func pick(_ cell: DayCell) async {
         message = nil
         switch cell.kind {
         case .bookable:
             dayNote = nil
             guard cell.date != draft.date else { return }
             draft.selectDate(cell.date)
-            Task { await loadStarts(for: cell.date) }
+            await loadStarts(for: cell.date)
         case .closed: dayNote = "\(ownerName)'s closed that day."
         case .taken: dayNote = "That day's taken."
         case .today: dayNote = "Not bookable today."
@@ -145,9 +151,9 @@ final class BookFlowModel {
     }
 
     func loadStarts(for date: String) async {
-        startsLoading = true
+        startsLoad.begin(date)
         startsFailed = false
-        defer { startsLoading = false }
+        defer { startsLoad.finish(date) }
         do {
             let starts = try await api.starts(on: date)
             draft.setStarts(starts, for: date)
@@ -192,7 +198,11 @@ final class BookFlowModel {
                 store.paused = message
                 screen = .paused(message ?? "")
             case .reloadServices:
+                draft.clearService()
                 if let menu = try? await api.services() { services = menu }
+                if let date = draft.date { await loadStarts(for: date) }
+            case .reloadStarts:
+                if let date = draft.date { await loadStarts(for: date) }
             case .stay:
                 break
             }

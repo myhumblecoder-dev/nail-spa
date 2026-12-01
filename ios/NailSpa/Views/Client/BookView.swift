@@ -5,6 +5,8 @@ import SwiftUI
 /// everything on Book; its refusal messages are shown as written.
 struct BookView: View {
     @State private var model: BookFlowModel
+    /// The month page of the day grid; its header is pinned separately.
+    @State private var page = 0
     let onMessageYoyo: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -19,6 +21,9 @@ struct BookView: View {
                 .background(Theme.bg.ignoresSafeArea())
                 .navigationTitle("Book a visit")
                 .navigationBarTitleDisplayMode(.inline)
+                // A solid bar: content scrolled up must not show through it.
+                .toolbarBackground(Theme.bg, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Close") { dismiss() }
@@ -59,18 +64,30 @@ struct BookView: View {
     private var choosing: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                // The month heading is pinned: when the later steps scroll the
+                // weeks up, which month they belong to (and its arrows) stays put.
+                LazyVStack(alignment: .leading, spacing: 24, pinnedViews: [.sectionHeaders]) {
                     if model.isFullyBooked {
                         fullyBooked
                     } else {
-                        section("Pick a day") {
-                            DayGridView(months: model.months, calendar: model.calendar, selected: model.draft.date) { model.tap($0) }
+                        Section {
+                            DayGridView(
+                                months: model.months, page: page, calendar: model.calendar, selected: model.draft.date
+                            ) { model.tap($0) }
                             if let note = model.dayNote {
                                 Text(note)
                                     .font(.footnote)
                                     .foregroundStyle(Theme.secondary)
                                     .accessibilityIdentifier("book.dayNote")
                             }
+                        } header: {
+                            VStack(alignment: .leading, spacing: 12) {
+                                stepTitle("Pick a day")
+                                DayGridHeader(months: model.months, page: $page)
+                            }
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Theme.bg)
                         }
                     }
                     if model.draft.date != nil {
@@ -80,14 +97,18 @@ struct BookView: View {
                         section("Service") { servicePicker }.id(Step.service)
                     }
                 }
-                .padding(Theme.gutter)
+                .padding(.horizontal, Theme.gutter)
+                .padding(.bottom, Theme.gutter)
             }
             .safeAreaInset(edge: .bottom) { summary }
+            .onChange(of: model.months.count) { _, count in
+                if page >= count { page = max(0, count - 1) }
+            }
             // Each step appears below the last; bring it into view so it
             // isn't left under the sticky summary.
             .onChange(of: model.draft.starts) { _, starts in
                 guard !starts.isEmpty else { return }
-                withAnimation { proxy.scrollTo(Step.time, anchor: .top) }
+                withAnimation { proxy.scrollTo(Step.time, anchor: .bottom) }
             }
             .onChange(of: model.draft.startMinute) { _, minute in
                 guard minute != nil else { return }
@@ -133,9 +154,12 @@ struct BookView: View {
                     }
                 }
                 .disabled(!fits)
+                // The checkmark is drawn, not spoken, so the chosen item says so.
                 .accessibilityLabel(
                     SlotFormatter.spokenServiceOption(service) + (fits ? "" : ", too long for this start time")
                 )
+                .accessibilityValue(service.id == model.draft.serviceId ? "selected" : "")
+                .accessibilityAddTraits(service.id == model.draft.serviceId ? .isSelected : [])
             }
         } label: {
             HStack {
@@ -242,11 +266,15 @@ struct BookView: View {
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-                .accessibilityAddTraits(.isHeader)
+            stepTitle(title)
             content()
         }
+    }
+
+    private func stepTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(Theme.ink)
+            .accessibilityAddTraits(.isHeader)
     }
 }

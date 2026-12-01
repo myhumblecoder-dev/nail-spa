@@ -118,10 +118,71 @@ final class BookingDraftTests: XCTestCase {
         XCTAssertEqual(BookingRefusal.action(for: "service_unavailable"), .reloadServices)
     }
 
-    /// Anything else (too_long_for_start, a code added later) just shows the
-    /// server's message and keeps the user's choices.
-    func testOtherRefusalsStay() {
-        XCTAssertEqual(BookingRefusal.action(for: "too_long_for_start"), .stay)
+    /// The day's starts were stale: reload them, keep the day.
+    func testTooLongForStartReloadsTheStarts() {
+        XCTAssertEqual(BookingRefusal.action(for: "too_long_for_start"), .reloadStarts)
+    }
+
+    /// A code added later just shows the server's message and keeps the choices.
+    func testUnknownRefusalsStay() {
         XCTAssertEqual(BookingRefusal.action(for: "something_new"), .stay)
+    }
+
+    // MARK: - Fresh starts for the same day
+
+    func testFreshStartsKeepATimeAndServiceThatStillFit() {
+        var draft = draftOnADay()
+        draft.selectTime(750)
+        draft.selectService("svc_gel")
+        draft.setStarts([StartTime(minute: 750, serviceIds: ["svc_gel"])], for: "2026-12-04")
+        XCTAssertEqual(draft.startMinute, 750)
+        XCTAssertEqual(draft.serviceId, "svc_gel")
+    }
+
+    func testFreshStartsClearAServiceThatNoLongerFits() {
+        var draft = draftOnADay()
+        draft.selectTime(780)
+        draft.selectService("svc_gel")
+        draft.setStarts([StartTime(minute: 780, serviceIds: ["svc_polish"])], for: "2026-12-04")
+        XCTAssertEqual(draft.startMinute, 780)
+        XCTAssertNil(draft.serviceId)
+    }
+
+    func testFreshStartsClearATimeNoLongerOffered() {
+        var draft = draftOnADay()
+        draft.selectTime(795)
+        draft.selectService("svc_polish")
+        draft.setStarts([StartTime(minute: 720, serviceIds: ["svc_polish"])], for: "2026-12-04")
+        XCTAssertNil(draft.startMinute)
+        XCTAssertNil(draft.serviceId)
+    }
+
+    func testClearServiceKeepsDayAndTime() {
+        var draft = draftOnADay()
+        draft.selectTime(750)
+        draft.selectService("svc_gel")
+        draft.clearService()
+        XCTAssertEqual(draft.date, "2026-12-04")
+        XCTAssertEqual(draft.startMinute, 750)
+        XCTAssertNil(draft.serviceId)
+    }
+
+    // MARK: - Which day's times are loading
+
+    /// Tapping 4 then 5 quickly: 4's reply finishing must not hide 5's spinner.
+    func testOnlyTheLatestDaysRequestEndsLoading() {
+        var load = StartsLoad()
+        load.begin("2026-12-04")
+        load.begin("2026-12-05")
+        load.finish("2026-12-04")
+        XCTAssertTrue(load.isLoading("2026-12-05"))
+        XCTAssertFalse(load.isLoading("2026-12-04"))
+        load.finish("2026-12-05")
+        XCTAssertFalse(load.isLoading("2026-12-05"))
+    }
+
+    func testNothingIsLoadingAtFirst() {
+        XCTAssertFalse(StartsLoad().isLoading("2026-12-04"))
+        XCTAssertFalse(StartsLoad().isLoading(nil))
     }
 }

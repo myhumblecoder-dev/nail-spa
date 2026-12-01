@@ -1,17 +1,61 @@
 import SwiftUI
 
-/// Pick a day (ux-design §4.4): a Monday-first month grid from today to the
+/// The month title, arrows and weekday initials. Separate from the grid so
+/// the Book sheet can pin it while the time and service steps scroll up
+/// beneath it. Shows nothing at accessibility sizes (the list needs no month).
+struct DayGridHeader: View {
+    let months: [CalendarMonth]
+    @Binding var page: Int
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if !typeSize.isAccessibilitySize, months.indices.contains(page) {
+            VStack(spacing: 8) {
+                HStack {
+                    Text(months[page].title)
+                        .font(.headline)
+                        .foregroundStyle(Theme.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    // Arrows only when the window spans another month (ux §4.4).
+                    if months.count > 1 {
+                        Button { page -= 1 } label: { Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44) }
+                            .disabled(page == 0)
+                            .accessibilityLabel("Previous month")
+                            .accessibilityIdentifier("calendar.previous")
+                        Button { page += 1 } label: { Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44) }
+                            .disabled(page >= months.count - 1)
+                            .accessibilityLabel("Next month")
+                            .accessibilityIdentifier("calendar.next")
+                    }
+                }
+                HStack(spacing: 4) {
+                    ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { _, initial in
+                        Text(initial)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// Pick a day (ux-design §4.4): the weeks of one month page, tomorrow to the
 /// window end. Closed and taken days are dimmed, announced with their state,
 /// and say why when tapped. At accessibility text sizes the grid becomes a
 /// list of open days (ux §7).
 struct DayGridView: View {
     let months: [CalendarMonth]
+    let page: Int
     let calendar: StudioCalendar
     let selected: String?
     let onTap: (DayCell) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var page = 0
 
     var body: some View {
         if typeSize.isAccessibilitySize {
@@ -21,13 +65,9 @@ struct DayGridView: View {
         }
     }
 
-    // MARK: Grid
-
     private var grid: some View {
         VStack(spacing: 8) {
             if months.indices.contains(page) {
-                header(months[page])
-                weekdayRow
                 ForEach(Array(months[page].weeks.enumerated()), id: \.offset) { _, week in
                     HStack(spacing: 4) {
                         ForEach(0..<7, id: \.self) { index in
@@ -42,53 +82,16 @@ struct DayGridView: View {
                 }
             }
         }
-        .onChange(of: months.count) { _, count in
-            if page >= count { page = max(0, count - 1) }
-        }
     }
 
-    private func header(_ month: CalendarMonth) -> some View {
-        HStack {
-            Text(month.title)
-                .font(.headline)
-                .foregroundStyle(Theme.ink)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            // Arrows only when the window spans another month (ux §4.4).
-            if months.count > 1 {
-                Button { page -= 1 } label: { Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44) }
-                    .disabled(page == 0)
-                    .accessibilityLabel("Previous month")
-                    .accessibilityIdentifier("calendar.previous")
-                Button { page += 1 } label: { Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44) }
-                    .disabled(page >= months.count - 1)
-                    .accessibilityLabel("Next month")
-                    .accessibilityIdentifier("calendar.next")
-            }
-        }
-    }
-
-    private var weekdayRow: some View {
-        HStack(spacing: 4) {
-            ForEach(["M", "T", "W", "T", "F", "S", "S"].indices, id: \.self) { index in
-                Text(["M", "T", "W", "T", "F", "S", "S"][index])
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondary)
-                    .frame(maxWidth: .infinity)
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    // MARK: List (accessibility sizes)
-
+    /// Open days only, as "Thu 4 Dec": the label already says it's open.
     private var list: some View {
         let open = months.flatMap(\.weeks).flatMap { $0 }.compactMap { $0 }.filter { $0.kind == .bookable }
         return VStack(alignment: .leading, spacing: 8) {
             ForEach(open, id: \.date) { cell in
                 let isSelected = cell.date == selected
                 Button { onTap(cell) } label: {
-                    Text("\(SlotFormatter.date(cell.date, in: calendar)) — open")
+                    Text(SlotFormatter.date(cell.date, in: calendar))
                         .font(.body)
                         .foregroundStyle(isSelected ? Theme.onAccent : Theme.ink)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
