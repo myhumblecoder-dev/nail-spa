@@ -1,0 +1,62 @@
+name: iOS
+
+# The inverse of ci.yml, which ignores ios/** (ADR 0062): macOS minutes bill at
+# 10x Linux, so a server-only change never starts this job. The two scripts
+# that drive it are listed too, since a change to either changes what CI runs.
+on:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'ios/**'
+      - 'scripts/ios-test.sh'
+      - '.github/workflows/ios.yml'
+  push:
+    branches: [main, develop]
+    paths:
+      - 'ios/**'
+      - 'scripts/ios-test.sh'
+      - '.github/workflows/ios.yml'
+
+# A newer push to the same branch/PR makes the in-flight run obsolete.
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    # Matches ios-cd.yml (M5). Testing on a different toolchain from the one
+    # that ships is how a build passes CI and fails at upload.
+    runs-on: macos-26
+    # A clean run is a few minutes; anything past 30 is hung, not slow.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The .xcodeproj is generated, not committed (ADR 0020).
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      # xcodegen, the first available iPhone simulator by UDID, NailSpaTests:
+      # exactly what an engineer runs locally (AGENTS.md › Definition of done).
+      - name: Unit tests
+        run: scripts/ios-test.sh unit
+
+      # A Release build for the simulator: no signing, no device, but the same
+      # Info.plist processing and the same compiled code a store build gets.
+      - name: Build Release for the simulator
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project NailSpa.xcodeproj \
+            -scheme NailSpa \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO
+
+      # No NSAppTransportSecurity, no nailspa scheme, no "/api/dev/" strings
+      # (architecture §14.2, ADR 0058).
+      - name: Release carries no Debug-only keys
+        working-directory: ios
+        run: scripts/check-release-build.sh build/Build/Products/Release-iphonesimulator/NailSpa.app

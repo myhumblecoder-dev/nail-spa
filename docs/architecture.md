@@ -722,7 +722,12 @@ first. Session token in the Keychain,
 ### 10.3 Structure
 
 - `Networking/APIClient.swift` (Roughly shape: bearer only, no other
-  credentials, 401 clears the token), `Models/APIModels.swift`.
+  credentials, no cookies; a 401 on a call that carried the session clears
+  the token and calls `onUnauthorized` so `AppState` signs out; a 401 on an
+  unauthenticated call leaves the session alone; `{error, message}` bodies
+  become `APIError.server`), `Models/APIModels.swift` (`Stage` and `Role`
+  decode unknown values as `.unknown`, so a new server value never breaks a
+  live build).
 - `State/AppState.swift`: holds `me`; `RootView` switches on `me.stage`, then on
   `me.role` for `active` — owner tabs (Today, Calendar, People (Clients |
   Requests), Messages, Settings;
@@ -805,11 +810,14 @@ CI (mirrors Roughly):
   `packageManager`, dummy `DATABASE_URL` for `prisma generate`; runs
   `pnpm install --frozen-lockfile`, `lint`, `build`, `typecheck`,
   `pnpm exec vitest run` (not `pnpm test -- --run`; Roughly lesson).
-- `.github/workflows/ios.yml` — the exact inverse paths; `macos-26`; `brew
-  install xcodegen`, `xcodegen generate`, resolve the first available iPhone
-  simulator by UDID, `xcodebuild test -only-testing:NailSpaTests ...
-  CODE_SIGNING_ALLOWED=NO`; then a Release simulator build checked for no
-  dev-only keys, scheme or `/api/dev/` strings (§14.2).
+- `.github/workflows/ios.yml` — the exact inverse paths, plus
+  `scripts/ios-test.sh` (it drives the job); `macos-26`; `brew install
+  xcodegen`, then `scripts/ios-test.sh unit` (`xcodegen generate`, the first
+  available iPhone simulator by UDID, `xcodebuild test
+  -only-testing:NailSpaTests ... CODE_SIGNING_ALLOWED=NO`); then a Release
+  simulator build checked by `ios/scripts/check-release-build.sh` for no
+  dev-only keys, scheme or `/api/dev/` strings (§14.2). Pointed at a Debug
+  build the check fails, which is how to test it.
 - `ios-cd.yml` (M5) — manual TestFlight upload.
 
 **Definition of Done** (exact commands in `AGENTS.md`):
@@ -883,6 +891,8 @@ nail-spa/
 │       └── *.test.ts               beside the code they test
 ├── ios/
 │   ├── project.yml                 source of truth (no .xcodeproj in git)
+│   ├── scripts/                    debug-plist.sh (Debug-only plist keys),
+│   │                               check-release-build.sh (CI leak check)
 │   ├── NailSpa/                    App.swift, Networking/, State/, Models/,
 │   │                               Views/Owner/, Views/Client/, Views/Onboarding/,
 │   │                               PrivacyInfo.xcprivacy, NailSpa.entitlements
