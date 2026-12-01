@@ -6,6 +6,7 @@ import {
   bookableDates,
   canBook,
   dayHoldFor,
+  holdState,
   applyNoShow,
   canClientChange,
 } from './booking'
@@ -235,5 +236,18 @@ describe('canClientChange', () => {
   it('refuses visits that are no longer booked', () => {
     expect(canClientChange({ status: 'CANCELLED', date: '2026-12-04' }, today)).toBe(false)
     expect(canClientChange({ status: 'COMPLETED', date: '2026-12-04' }, today)).toBe(false)
+  })
+})
+
+describe('holdState', () => {
+  // The only shape bookingService writes: status and dayHold always travel together (ADR 0045).
+  it('pairs each status with the dayHold dayHoldFor gives it', () => {
+    expect(holdState('BOOKED', '2026-12-04', { demo: false })).toEqual({ status: 'BOOKED', dayHold: '2026-12-04' })
+    expect(holdState('CANCELLED', '2026-12-04', { demo: false })).toEqual({ status: 'CANCELLED', dayHold: null })
+    expect(holdState('NO_SHOW', '2026-12-04', { demo: false })).toEqual({ status: 'NO_SHOW', dayHold: null })
+  })
+
+  it('never holds a day for the demo account', () => {
+    expect(holdState('BOOKED', '2026-12-04', { demo: true })).toEqual({ status: 'BOOKED', dayHold: null })
   })
 })
