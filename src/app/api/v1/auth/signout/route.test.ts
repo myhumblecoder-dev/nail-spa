@@ -62,6 +62,30 @@ describe('POST /api/v1/auth/signout', () => {
 
     const res = await post({})
     expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
     expect(mockRevoke).not.toHaveBeenCalled()
+  })
+
+  it('clears a dead cookie (unknown or expired) on the 401, so the browser stops sending it', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+
+    const res = await post({ cookie: 'ns_session=expired', origin: APP_URL })
+    expect(res.status).toBe(401)
+    expect(res.headers.get('set-cookie')).toBe('ns_session=; Max-Age=0')
+  })
+
+  it('lets a removed member sign out', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_removed', status: 'REMOVED' }, via: 'bearer' } as never)
+
+    expect((await post({ authorization: 'Bearer t' })).status).toBe(200)
+    expect(mockRevoke).toHaveBeenCalled()
+  })
+
+  it('does not clear the cookie on a cross-site attempt', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_l1' }, via: 'cookie' } as never)
+
+    const res = await post({ cookie: 'ns_session=c', origin: 'https://evil.example' })
+    expect(res.status).toBe(403)
+    expect(res.headers.get('set-cookie')).toBeNull()
   })
 })

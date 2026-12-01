@@ -30,13 +30,22 @@ function originOk(request: Request) {
   return expected !== null && request.headers.get('origin') === expected
 }
 
-/** Signed in, any stage: `/me`, phone, terms, invite redeem, join request, sign-out. */
-export async function requireSignedIn(request: Request): Promise<User | Response> {
+/**
+ * Signed in, before or after admission: phone, terms, invite redeem, join
+ * request. A removed member is refused (403 forbidden) unless the route opts
+ * in with `allowRemoved` — only `/me` (so the app can show the neutral
+ * screen), sign-out and account deletion do (ADR 0074).
+ */
+export async function requireSignedIn(
+  request: Request,
+  { allowRemoved = false }: { allowRemoved?: boolean } = {}
+): Promise<User | Response> {
   const auth = await authenticate(request)
   if (!auth) return refuse(401, 'signed_out')
   if (auth.via === 'cookie' && !SAFE_METHODS.has(request.method) && !originOk(request)) {
     return refuse(403, 'bad_origin')
   }
+  if (auth.user.status === 'REMOVED' && !allowRemoved) return refuse(403, 'forbidden')
   return auth.user
 }
 

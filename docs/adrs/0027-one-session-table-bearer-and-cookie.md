@@ -1,6 +1,6 @@
 # 0027. One Session table for iOS bearer tokens and web httpOnly cookies
 
-- Status: Accepted
+- Status: Accepted; cookie name amended by [0073](0073-host-prefixed-session-cookie.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §2.1](../architecture.md#21-one-session-model-for-app-and-web), `src/lib/apiAuth.ts`, [0028](0028-session-tokens-stored-as-sha256.md), [0029](0029-cookie-csrf-origin-check.md)

@@ -49,9 +49,25 @@ describe('requireSignedIn', () => {
     await expectError(await requireSignedIn(req()), 401, 'signed_out')
   })
 
-  it('returns the user at any stage', async () => {
+  it('returns the user at any pre-admission stage', async () => {
     signedIn(nina)
     await expect(requireSignedIn(req())).resolves.toBe(nina)
+  })
+
+  it('refuses a removed member by default: phone, terms, redeem and join are not for them', async () => {
+    signedIn({ ...kara, status: 'REMOVED' })
+    await expectError(await requireSignedIn(req('POST', { authorization: 'Bearer t' })), 403, 'forbidden')
+  })
+
+  it('lets a removed member through only where a route opts in (/me, sign-out, delete account)', async () => {
+    const rae = { ...kara, status: 'REMOVED' }
+    signedIn(rae)
+    await expect(requireSignedIn(req(), { allowRemoved: true })).resolves.toBe(rae)
+  })
+
+  it('still applies the Origin check to an opted-in removed member', async () => {
+    signedIn({ ...kara, status: 'REMOVED' }, 'cookie')
+    await expectError(await requireSignedIn(req('POST'), { allowRemoved: true }), 403, 'bad_origin')
   })
 
   describe('CSRF: cookie-authenticated mutations (ADR 0029)', () => {
