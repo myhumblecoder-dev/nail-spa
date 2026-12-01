@@ -26,11 +26,14 @@ try {
   process.exit(1)
 }
 
-// The step has already printed its own error; a Node stack trace adds nothing.
+// A step that ran has already printed its own error, and a Node stack trace
+// adds nothing. One that never started (ENOENT: not on PATH) has no exit
+// status and printed nothing, so say why.
 const run = (command, args) => {
   try {
     execFileSync(command, args, { stdio: 'inherit' })
   } catch (error) {
+    if (typeof error.status !== 'number') console.error(`db:reset: ${error.message}`)
     process.exit(error.status ?? 1)
   }
 }

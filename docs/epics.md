@@ -922,7 +922,7 @@ Feature: Web shell
 - [ ] ADR added/superseded if this story makes or changes a decision (see AGENTS.md › Decisions)
 - [ ] PR into `develop` reviewed by the reviewer agent
 
-**Files**: modify `src/app/globals.css` (create if absent), create `src/app/layout.tsx`, `src/components/{Button,Field,Card,Banner,BottomNav,Screen}.tsx` with tests, `src/app/globals.test.ts`; modify `package.json`
+**Files**: modify `src/app/globals.css` (create if absent), modify the placeholder `src/app/layout.tsx` and `src/app/page.tsx` (from S1.1); create `src/components/{Button,Field,Card,Banner,BottomNav,Screen}.tsx` with tests, `src/app/globals.test.ts`; modify `package.json`
 
 ### S5.2 — Web onboarding, stage routing and the `/dev` persona page
 <!-- issue: milestone="M1 Foundation" labels="story,web" depends="S5.1,S2.4,S3.3,S3.4" -->

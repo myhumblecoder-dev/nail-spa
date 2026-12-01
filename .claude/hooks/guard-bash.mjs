@@ -12,7 +12,8 @@
  *   change to core.hooksPath (the ways past `.githooks/pre-push`, which blocks
  *   the same pushes for every tool); dispatching or re-running iOS CD (it
  *   spends a TestFlight build number for good: the owner runs it); a schema
- *   push whose inline DATABASE_URL is plainly not localhost.
+ *   push where any inline DATABASE_URL is plainly not localhost; Prisma's
+ *   AI-consent variable anywhere (that gate is the owner's alone).
  * - ask: actions that cannot be taken back or are seen by the public — a
  *   workflow the guard cannot identify, a merge whose base is not `develop`,
  *   App Store Connect writes, a schema push whose database it cannot see.
@@ -20,25 +21,40 @@
  * Guard rails for well-meaning agents, not a security boundary. It errs
  * towards asking: a false "ask" costs one prompt, a false "allow" can cost
  * production. The pre-push hook is the second layer for pushes.
+ *
+ * Time matters: Claude Code runs the command anyway when its hook times out
+ * (30s in .claude/settings.json). So each `gh` lookup gets at most 3s, all of
+ * them share a 20s budget, none run once an "ask" is decided, and a lookup
+ * that does not answer asks. If the guard itself crashes it exits 0 with no
+ * output (allow): exit 2 would block every command, including the fix.
  */
 import { execSync } from 'node:child_process'
 
-let input = ''
-for await (const chunk of process.stdin) input += chunk
-// A backslash-newline joins lines in bash, so `git push origin \` + `main`
-// is one command and must be read as one.
-const command = String(JSON.parse(input || '{}')?.tool_input?.command ?? '').replace(/\\\r?\n/g, ' ')
+const started = Date.now()
+const LOOKUP_MS = 3000
+const BUDGET_MS = 20000
 
-const decide = (permissionDecision, permissionDecisionReason) => {
+const emit = (permissionDecision, permissionDecisionReason) => {
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision, permissionDecisionReason },
   }))
   process.exit(0)
 }
 
+// A deny ends the check at once. An ask is held so a later segment can still
+// deny; the first ask's reason is the one shown.
+let pendingAsk = null
+const decide = (permissionDecision, reason) => {
+  if (permissionDecision === 'deny') emit('deny', reason)
+  pendingAsk ??= reason
+}
+
+/** A lookup's output, or '' if it fails, runs out of time, or an ask already stands. */
 const run = (cmd) => {
+  const left = Math.min(LOOKUP_MS, BUDGET_MS - (Date.now() - started))
+  if (pendingAsk !== null || left <= 0) return ''
   try {
-    return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 8000 }).trim()
+    return execSync(cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: left }).trim()
   } catch {
     return ''
   }
@@ -225,9 +241,12 @@ const checkGitPush = (tokens, envTokens = []) => {
     decide('deny', 'You are on main, so this pushes main. Switch to a feature branch.')
   }
   for (const raw of refspecs) {
-    // `main>/tmp/log` and `main)` carry shell syntax glued to the ref.
-    const spec = raw.replace(/^\+/, '').replace(/[)}<>&].*$/, '')
-    const [src, dst] = spec.includes(':') ? spec.split(':') : [spec, spec]
+    // `main>/tmp/log` and `main)` carry shell syntax glued to the ref. Cut it
+    // from each side after splitting: `main^{}:main` has a brace in its source.
+    const spec = raw.replace(/^\+/, '')
+    const cut = (ref) => ref.replace(/[)}<>&].*$/, '')
+    const colon = spec.indexOf(':')
+    const [src, dst] = colon === -1 ? [cut(spec), cut(spec)] : [cut(spec.slice(0, colon)), cut(spec.slice(colon + 1))]
     const dest = dst.replace(/^(refs\/)?heads\//, '')
     // `:` alone pushes every matching branch, main included; a glob may match it.
     if (spec === ':' || dest.includes('*') || dest === 'main' || ((dest === 'HEAD' || dest === '@') && src === dst && onMain())) {
@@ -276,20 +295,24 @@ const checkGh = (tokens, segment) => {
     decide('ask', 'Retargeting a PR at main makes its merge a production deploy.')
   }
   if (area === 'pr' && action === 'merge') {
-    if (tokens.some((t) => t === '-R' || t === '--repo' || t.startsWith('--repo='))) {
-      decide('ask', 'Merging a PR in another repository.')
-    }
     // Merging into develop is delegated (AGENTS.md, "Who may merge"); into
     // main it is a production deploy. Anything not resolvable to develop asks.
     // Skip flag values, so `--subject 1 2` resolves PR 2, not PR 1.
-    const WITH_VALUE = new Set(['-t', '--subject', '-b', '--body', '-F', '--body-file', '-A', '--author-email', '--match-head-commit'])
+    const WITH_VALUE = new Set(['-t', '--subject', '-b', '--body', '-F', '--body-file', '-A', '--author-email', '--match-head-commit', '-R', '--repo'])
     let target = ''
+    let repo = ''
     for (let k = 3; k < tokens.length; k++) {
+      if (tokens[k] === '-R' || tokens[k] === '--repo') repo = tokens[k + 1] ?? ''
+      else if (tokens[k].startsWith('--repo=')) repo = tokens[k].slice(7)
+      else if (/^-R./.test(tokens[k])) repo = tokens[k].slice(2)
       if (WITH_VALUE.has(tokens[k])) k++
-      else if (!tokens[k].startsWith('-')) { target = tokens[k]; break }
+      else if (!target && !tokens[k].startsWith('-')) target = tokens[k]
     }
+    // Both reach a shell: keep only what a PR number, URL, branch or owner/repo uses.
     target = target.replace(/[^\w#/:.-]/g, '')
-    const base = run(`gh pr view ${target} --json baseRefName --jq .baseRefName`)
+    repo = repo.replace(/[^\w/.-]/g, '')
+    // Look the PR up in the repository gh will merge it in.
+    const base = run(`gh pr view ${target}${repo ? ` -R ${repo}` : ''} --json baseRefName --jq .baseRefName`)
     if (base !== 'develop') {
       decide('ask', `Merging into ${base || 'an unresolved base'}${base === 'main' ? ', which deploys to production' : ''}. Only develop merges are delegated.`)
     }
@@ -330,29 +353,56 @@ const checkSegment = (segment, depth = 0) => {
   // so a grep for the phrase does not ask. db:reset and db:seed refuse a
   // remote host themselves (src/lib/localDbGuard.ts).
   const runner = ['npx', 'pnpm', 'yarn', 'bunx', 'pnpx', 'npm'].includes(program)
-  const runsPrisma = program === 'prisma' || (runner && tokens.slice(1, 3).includes('prisma'))
-  const runsDbPush = runner && tokens.slice(1, 3).includes('db:push')
+  // Anywhere in the runner's arguments: `pnpm --filter web prisma db push`.
+  const runsPrisma = program === 'prisma' || (runner && tokens.slice(1).includes('prisma'))
+  const runsDbPush = runner && tokens.slice(1).includes('db:push')
   if (runsDbPush || (runsPrisma && /\bprisma\s+(db\s+(push|execute)|migrate\s+(reset|deploy|dev))\b/.test(segment))) {
-    // The URL may be set inline or exported earlier in the same command.
-    const host = hostOf(words(command.match(/DATABASE_URL=(\S+)/)?.[1] ?? '').join(''))
-    if (host === null) {
+    // The URL may be set inline or exported earlier in the same command, and
+    // more than once. The guard cannot tell which one wins, so every one must
+    // be local. `\b` keeps MY_DATABASE_URL= out.
+    const hosts = [...command.matchAll(/\bDATABASE_URL=("[^"]*"|'[^']*'|\S+)/g)].map((m) => hostOf(words(m[1]).join('')))
+    if (hosts.length === 0) {
       decide('ask', 'A schema command whose database comes from .env.local. Make sure this is not the production database.')
     }
-    if (!['localhost', '127.0.0.1'].includes(host)) {
-      decide('deny', `A schema command against ${host || 'an unreadable DATABASE_URL'}. Schema pushes run only against the local Docker database (AGENTS.md, "Ask first").`)
+    const remote = hosts.find((host) => !LOCAL_HOSTS.includes(host))
+    if (remote !== undefined) {
+      decide('deny', `A schema command against ${remote || 'an unreadable DATABASE_URL'}. Schema pushes run only against the local Docker database (AGENTS.md, "Ask first").`)
     }
   }
 }
 
-/** The URL's host, '' if it cannot be read, null if there is no URL at all. */
+const LOCAL_HOSTS = ['localhost', '127.0.0.1']
+
+/**
+ * The URL's host, or '' if it cannot be read. A `host` or `hostaddr` query
+ * parameter overrides the authority in libpq and Prisma, so one makes the
+ * host unreadable, as src/lib/localDbGuard.ts treats it.
+ */
 const hostOf = (url) => {
-  if (!url) return null
   try {
-    return new URL(url).hostname.toLowerCase()
+    const parsed = new URL(url)
+    if ([...parsed.searchParams.keys()].some((k) => /^host(addr)?$/i.test(k))) return ''
+    return parsed.hostname.toLowerCase()
   } catch {
     return ''
   }
 }
 
-for (const segment of segments(command)) checkSegment(segment)
+let command = ''
+try {
+  let input = ''
+  for await (const chunk of process.stdin) input += chunk
+  // A backslash-newline joins lines in bash, so `git push origin \` + `main`
+  // is one command and must be read as one.
+  command = String(JSON.parse(input || '{}')?.tool_input?.command ?? '').replace(/\\\r?\n/g, ' ')
+  // Prisma's AI-consent gate lets a destructive command run without its
+  // prompt. Opening it is the owner's call, so any mention is refused.
+  if (command.includes('PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION')) {
+    decide('deny', "Prisma's AI-consent variable is the owner's to set, never an agent's (AGENTS.md, \"Ask first\").")
+  }
+  for (const segment of segments(command)) checkSegment(segment)
+  if (pendingAsk !== null) emit('ask', pendingAsk)
+} catch {
+  // Fail open: allow, with nothing on stdout and exit 0.
+}
 process.exit(0)
