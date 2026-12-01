@@ -19,6 +19,16 @@ function utcMidnight(date: string): number {
   return ms
 }
 
+/** A real "YYYY-MM-DD" calendar date, as a route checks a query or path value before using it. */
+export function isStudioDate(value: string): boolean {
+  try {
+    utcMidnight(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const formatters = new Map<string, Intl.DateTimeFormat>()
 
 function wallClockFormatter(tz: string): Intl.DateTimeFormat {

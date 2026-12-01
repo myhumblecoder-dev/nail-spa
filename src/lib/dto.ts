@@ -50,3 +50,48 @@ export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): M
     isDemo: user.isDemo,
   }
 }
+
+/** `GET /api/v1/studio`. Never the address, its note (ADR 0068) or the phrase. */
+export type StudioDto = Pick<
+  Settings,
+  | 'studioName'
+  | 'ownerName'
+  | 'timezone'
+  | 'dayStartMinute'
+  | 'dayEndMinute'
+  | 'slotStepMinutes'
+  | 'bookingWindowDays'
+  | 'venmoHandle'
+>
+
+export function studioDto(settings: StudioDto): StudioDto {
+  return {
+    studioName: settings.studioName,
+    ownerName: settings.ownerName,
+    timezone: settings.timezone,
+    dayStartMinute: settings.dayStartMinute,
+    dayEndMinute: settings.dayEndMinute,
+    slotStepMinutes: settings.slotStepMinutes,
+    bookingWindowDays: settings.bookingWindowDays,
+    venmoHandle: settings.venmoHandle,
+  }
+}
+
+/** One menu item as a client sees it: no `active` or `sortOrder` (the list is already both). */
+export const SERVICE_SELECT = {
+  id: true,
+  name: true,
+  priceCents: true,
+  durationMinutes: true,
+} satisfies Prisma.ServiceSelect
+
+export type ServiceDto = Prisma.ServiceGetPayload<{ select: typeof SERVICE_SELECT }>
+
+export function serviceDto(service: ServiceDto): ServiceDto {
+  return {
+    id: service.id,
+    name: service.name,
+    priceCents: service.priceCents,
+    durationMinutes: service.durationMinutes,
+  }
+}
