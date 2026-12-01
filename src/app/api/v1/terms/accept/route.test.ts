@@ -7,7 +7,7 @@ import { ME_SELECT } from '@/lib/dto'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    user: { update: vi.fn(), findUnique: vi.fn() },
+    user: { updateMany: vi.fn(), findUnique: vi.fn() },
     settings: { upsert: vi.fn() },
   },
 }))
@@ -65,6 +65,19 @@ const meRow = (user: Row, termsVersion: number) => ({
   joinRequest: null,
 })
 
+// The conditional write touched `count` rows; the re-read returns `row`.
+const stored = (row: ReturnType<typeof meRow>, count = 1) => {
+  mockPrisma.user.updateMany.mockResolvedValue({ count } as never)
+  mockPrisma.user.findUnique.mockResolvedValue(row as never)
+}
+
+// Only a row not already on the current version is written, so a repeat or a
+// racing accept can never move the first acceptance time.
+const conditionalWrite = (id: string, version: number) => ({
+  where: { id, OR: [{ termsVersion: null }, { termsVersion: { not: version } }] },
+  data: { termsVersion: version, termsAcceptedAt: NOW },
+})
+
 const signedIn = (user: object, via: 'bearer' | 'cookie' = 'bearer') =>
   mockAuthenticate.mockResolvedValue({ user, via } as never)
 
@@ -97,15 +110,12 @@ describe('POST /api/v1/terms/accept', () => {
 
   it('stores the version and the time, and answers with /me: Nina moves on to needs_door', async () => {
     signedIn(nina)
-    mockPrisma.user.update.mockResolvedValue(meRow(nina, 1) as never)
+    stored(meRow(nina, 1))
 
     const res = await post({ version: 1 })
     expect(res.status).toBe(200)
-    expect(mockPrisma.user.update).toHaveBeenCalledWith({
-      where: { id: 'persona_newcomer' },
-      data: { termsVersion: 1, termsAcceptedAt: NOW },
-      select: ME_SELECT,
-    })
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(conditionalWrite('persona_newcomer', 1))
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_newcomer' }, select: ME_SELECT })
     const body = await res.json()
     expect(body.stage).toBe('needs_door')
     expect(body.termsVersionRequired).toBe(1)
@@ -119,7 +129,7 @@ describe('POST /api/v1/terms/accept', () => {
     const res = await post({ version: 1 })
     expect(res.status).toBe(409)
     await expect(res.json()).resolves.toEqual({ error: 'terms_changed', version: 2 })
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('is 409 terms_changed for a version that is not the current one in either direction', async () => {
@@ -130,7 +140,7 @@ describe('POST /api/v1/terms/accept', () => {
     await expect(res.json()).resolves.toEqual({ error: 'terms_changed', version: 1 })
 
     expect((await post({ version: 7 })).status).toBe(409)
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('needs a verified phone first: 409 needs_phone and nothing stored', async () => {
@@ -139,7 +149,7 @@ describe('POST /api/v1/terms/accept', () => {
     const res = await post({ version: 1 })
     expect(res.status).toBe(409)
     await expect(res.json()).resolves.toEqual({ error: 'needs_phone' })
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -154,13 +164,13 @@ describe('POST /api/v1/terms/accept', () => {
     const res = await post(body)
     expect(res.status).toBe(400)
     expect((await res.json()).error).toBe('invalid_version')
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('brings an active member back from needs_terms to active on the new version', async () => {
     mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 2 } as never)
     signedIn(kara)
-    mockPrisma.user.update.mockResolvedValue(meRow(kara, 2) as never)
+    stored(meRow(kara, 2))
 
     const res = await post({ version: 2 })
     expect(res.status).toBe(200)
@@ -170,24 +180,46 @@ describe('POST /api/v1/terms/accept', () => {
   it('treats the owner like everyone else: Yoyo re-accepts a new version too', async () => {
     mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 2 } as never)
     signedIn(yoyo)
-    mockPrisma.user.update.mockResolvedValue(meRow(yoyo, 2) as never)
+    stored(meRow(yoyo, 2))
 
     expect((await post({ version: 1 })).status).toBe(409)
     expect((await post({ version: 2 })).status).toBe(200)
-    expect(mockPrisma.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { termsVersion: 2, termsAcceptedAt: NOW } }),
-    )
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledTimes(1)
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(conditionalWrite('persona_owner', 2))
   })
 
   it('keeps the first acceptance time when the same version is accepted again (a double tap)', async () => {
     signedIn(kara)
-    mockPrisma.user.findUnique.mockResolvedValue(meRow(kara, 1) as never)
+    stored(meRow(kara, 1), 0)
 
     const res = await post({ version: 1 })
     expect(res.status).toBe(200)
     expect((await res.json()).stage).toBe('active')
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    // The guard is in the WHERE, so the database leaves the row alone.
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(conditionalWrite('persona_l1', 1))
     expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_l1' }, select: ME_SELECT })
+  })
+
+  it('is race-safe: two accepts read the session before either writes, and only the first sets the time', async () => {
+    // Both requests saw Kara on v1; the other one already stored v2.
+    mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 2 } as never)
+    signedIn(kara)
+    stored(meRow(kara, 2), 0)
+
+    const res = await post({ version: 2 })
+    expect(res.status).toBe(200)
+    expect((await res.json()).stage).toBe('active')
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(conditionalWrite('persona_l1', 2))
+  })
+
+  it('is 401 signed_out if the user row vanished before the re-read', async () => {
+    signedIn(nina)
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 0 } as never)
+    mockPrisma.user.findUnique.mockResolvedValue(null)
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
   })
 
   it('refuses a removed member: 403 forbidden and nothing stored (ADR 0074)', async () => {
@@ -195,7 +227,7 @@ describe('POST /api/v1/terms/accept', () => {
 
     const res = await post({ version: 1 })
     expect(res.status).toBe(403)
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   describe('CSRF (ADR 0029)', () => {
@@ -205,12 +237,12 @@ describe('POST /api/v1/terms/accept', () => {
       const res = await post({ version: 1 }, {})
       expect(res.status).toBe(403)
       await expect(res.json()).resolves.toEqual({ error: 'bad_origin' })
-      expect(mockPrisma.user.update).not.toHaveBeenCalled()
+      expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
     })
 
     it('accepts a website post from our Origin', async () => {
       signedIn(nina, 'cookie')
-      mockPrisma.user.update.mockResolvedValue(meRow(nina, 1) as never)
+      stored(meRow(nina, 1))
 
       expect((await post({ version: 1 }, { origin: APP_URL })).status).toBe(200)
     })

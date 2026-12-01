@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { requireSignedIn } from '@/lib/authz'
 import { getSettings } from '@/lib/settings'
 import { now } from '@/lib/clock'
+import { acceptTerms } from '@/lib/terms'
 import { ME_SELECT, meDto } from '@/lib/dto'
 
 const Body = z.object({ version: z.number().int() })
@@ -38,16 +39,10 @@ export async function POST(request: Request) {
     )
   }
 
-  // Accepting the version already on record is a double tap: keep the
-  // original acceptance time, which is the record that matters.
-  const me =
-    user.termsVersion === settings.termsVersion
-      ? await prisma.user.findUnique({ where: { id: user.id }, select: ME_SELECT })
-      : await prisma.user.update({
-          where: { id: user.id },
-          data: { termsVersion: settings.termsVersion, termsAcceptedAt: now() },
-          select: ME_SELECT,
-        })
+  // A double tap or a racing request writes nothing: acceptTerms keeps the
+  // first acceptance time. Either way, answer with the row as it now stands.
+  await acceptTerms(user.id, settings.termsVersion, now())
+  const me = await prisma.user.findUnique({ where: { id: user.id }, select: ME_SELECT })
   if (!me) return Response.json({ error: 'signed_out' }, { status: 401, headers: NO_STORE })
 
   return Response.json(meDto(me, settings), { headers: NO_STORE })
