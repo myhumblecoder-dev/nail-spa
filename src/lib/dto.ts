@@ -22,6 +22,9 @@ export const ME_SELECT = {
   termsVersion: true,
   depth: true,
   isDemo: true,
+  // The client's own yes/no, so the app can show the paused notice before a
+  // refused booking. noShowCount, which sets it, stays owner-only.
+  bookingPaused: true,
   joinRequest: { select: { status: true } },
 } satisfies Prisma.UserSelect
 
@@ -36,6 +39,7 @@ export type MeDto = {
   termsVersionRequired: number
   phoneMasked: string | null
   isDemo: boolean
+  bookingPaused: boolean
 }
 
 export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): MeDto {
@@ -50,6 +54,7 @@ export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): M
     termsVersionRequired: settings.termsVersion,
     phoneMasked: maskPhone(user.phone),
     isDemo: user.isDemo,
+    bookingPaused: user.bookingPaused,
   }
 }
 

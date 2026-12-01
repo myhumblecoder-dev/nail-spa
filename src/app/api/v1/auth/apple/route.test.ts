@@ -44,6 +44,7 @@ const ninaRow = {
   termsVersion: null,
   depth: null,
   isDemo: false,
+  bookingPaused: false,
   joinRequest: null,
 }
 
@@ -121,6 +122,7 @@ describe('POST /api/v1/auth/apple', () => {
       termsVersionRequired: 1,
       phoneMasked: null,
       isDemo: false,
+      bookingPaused: false,
     })
     expect(mockSession).not.toHaveBeenCalled()
   })

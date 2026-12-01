@@ -44,6 +44,7 @@ const kara: MeUser = {
   termsVersion: 1,
   depth: 1,
   isDemo: false,
+  bookingPaused: false,
   joinRequest: null,
 }
 
@@ -73,6 +74,7 @@ describe('meDto', () => {
       termsVersionRequired: 1,
       phoneMasked: '•••-•••-0101',
       isDemo: false,
+      bookingPaused: false,
     })
   })
 
@@ -113,6 +115,10 @@ describe('meDto', () => {
     expect(meDto(nina, settings)).toMatchObject({ name: null, phoneMasked: null, stage: 'needs_phone', canInvite: false })
   })
 
+  it("tells the client their own booking is paused, so the app can say so up front (S9.7)", () => {
+    expect(meDto({ ...kara, bookingPaused: true }, settings).bookingPaused).toBe(true)
+  })
+
   it('marks the App Review account', () => {
     expect(meDto({ ...kara, isDemo: true, depth: 2 }, settings).isDemo).toBe(true)
   })
@@ -125,6 +131,11 @@ describe('ME_SELECT', () => {
       expect(keys).not.toContain(key)
     }
     expect(ME_SELECT.joinRequest).toEqual({ select: { status: true } })
+  })
+
+  it('reads bookingPaused but not noShowCount: the yes/no is the client\'s own, the count is Yoyo\'s', () => {
+    expect(ME_SELECT).toMatchObject({ bookingPaused: true })
+    expect(Object.keys(ME_SELECT)).not.toContain('noShowCount')
   })
 })
 
