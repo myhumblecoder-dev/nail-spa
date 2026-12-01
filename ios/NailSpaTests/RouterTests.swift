@@ -1,0 +1,345 @@
+import XCTest
+@testable import NailSpa
+
+/// One Router for links and push taps (architecture §9, §10.4, ADR 0051).
+/// Route strings are a contract with the server (`src/lib/links.ts`):
+/// every row of the push route table is covered here.
+@MainActor
+final class RouterTests: XCTestCase {
+    private let owner = Screen.owner(tabs: OwnerTab.allCases)
+    private let kara = Screen.client(tabs: [.visit, .messages, .invite, .account])
+    private let mia = Screen.client(tabs: [.visit, .messages, .account])
+
+    private func router() -> Router {
+        Router(webHosts: ["nailspa.example"], schemes: ["nailspa"])
+    }
+
+    // MARK: - parse(path:): the push route table
+
+    func testEveryRouteInThePushTable() {
+        XCTAssertEqual(Router.parse(path: "/owner/requests/req_priya"), .ownerRequest(id: "req_priya"))
+        XCTAssertEqual(Router.parse(path: "/owner/calendar/2026-12-04"), .ownerCalendar(date: "2026-12-04"))
+        XCTAssertEqual(Router.parse(path: "/owner/threads/persona_l1"), .ownerThread(clientId: "persona_l1"))
+        XCTAssertEqual(Router.parse(path: "/owner/briefing/2026-12-02"), .ownerBriefing(date: "2026-12-02"))
+        XCTAssertEqual(Router.parse(path: "/owner/today"), .ownerToday)
+        XCTAssertEqual(Router.parse(path: "/bookings/bk_kara_tomorrow"), .booking(id: "bk_kara_tomorrow"))
+        XCTAssertEqual(Router.parse(path: "/messages"), .messages)
+        XCTAssertEqual(Router.parse(path: "/confirmations/conf_priya_kara"), .confirmation(id: "conf_priya_kara"))
+    }
+
+    /// The website paths texts link to (`webPath` in links.ts).
+    func testWebsiteLinkPaths() {
+        XCTAssertEqual(Router.parse(path: "/i/DEVINVITE0000000000000"), .invite(code: "DEVINVITE0000000000000"))
+        // `/m/<id>` is the text link for the same screen as the push route.
+        XCTAssertEqual(Router.parse(path: "/m/conf_priya_kara"), .confirmation(id: "conf_priya_kara"))
+    }
+
+    /// links.ts builds ids with encodeURIComponent, so a harmless encoded
+    /// id still decodes.
+    func testSegmentsArePercentDecoded() {
+        XCTAssertEqual(Router.parse(path: "/owner/threads/persona%5Fl1"), .ownerThread(clientId: "persona_l1"))
+    }
+
+    /// An id from a link or push later becomes part of an API path. Only the
+    /// characters real ids use (cuid, seed ids, invite codes) get through;
+    /// anything that could walk a path or smuggle text opens the landing tab.
+    func testIdsOutsideTheSafeAlphabetAreUnknown() {
+        let long = String(repeating: "a", count: 65)
+        for path in [
+            "/owner/threads/a%2Fb",          // "/" after decoding
+            "/owner/requests/..",            // traversal
+            "/owner/requests/%2E%2E",        // traversal, encoded
+            "/bookings/a%2F..%2Fadmin",
+            "/owner/threads/a%20b",          // whitespace
+            "/owner/threads/a%09b",          // tab
+            "/confirmations/a%0Ab",          // newline
+            "/confirmations/a%00b",          // NUL
+            "/m/caf%C3%A9",                  // non-ASCII
+            "/i/abc.def",
+            "/i/a%3Fb",                      // "?"
+            "/bookings/\(long)",             // too long
+        ] {
+            XCTAssertEqual(Router.parse(path: path), .unknown, path)
+        }
+        XCTAssertEqual(Router.parse(path: "/bookings/\(String(repeating: "a", count: 64))"), .booking(id: String(repeating: "a", count: 64)))
+        XCTAssertEqual(Router.parse(path: "/owner/requests/clx-123_AB"), .ownerRequest(id: "clx-123_AB"))
+    }
+
+    /// The dates must exist on the calendar, not just look like dates.
+    func testRouteDatesMustBeRealCalendarDates() {
+        for path in [
+            "/owner/calendar/2026-13-45", "/owner/calendar/2026-00-10", "/owner/calendar/2026-02-29",
+            "/owner/calendar/2026-04-31", "/owner/briefing/2026-12-00", "/owner/briefing/0000-01-01",
+        ] {
+            XCTAssertEqual(Router.parse(path: path), .unknown, path)
+        }
+        XCTAssertEqual(Router.parse(path: "/owner/calendar/2028-02-29"), .ownerCalendar(date: "2028-02-29"))
+        XCTAssertEqual(Router.parse(path: "/owner/briefing/2026-12-31"), .ownerBriefing(date: "2026-12-31"))
+        XCTAssertEqual(Router.parse(path: "/owner/calendar/2000-02-29"), .ownerCalendar(date: "2000-02-29"))
+        XCTAssertEqual(Router.parse(path: "/owner/calendar/2100-02-29"), .unknown)
+    }
+
+    func testATrailingSlashOrQueryIsTolerated() {
+        XCTAssertEqual(Router.parse(path: "/messages/"), .messages)
+        XCTAssertEqual(Router.parse(path: "/owner/today?from=push"), .ownerToday)
+    }
+
+    func testUnknownRoutes() {
+        for path in [
+            "/nope", "", "/", "/owner", "/owner/requests", "/owner/requests/a/b",
+            "/owner/calendar/tomorrow", "/owner/briefing/2026-12", "/bookings/", "/i/", "/messages/extra",
+            "/owner/requests/%",
+        ] {
+            XCTAssertEqual(Router.parse(path: path), .unknown, path)
+        }
+    }
+
+    // MARK: - parse(url:): both link forms
+
+    func testInviteLinkParsedFromBothForms() {
+        let r = router()
+        XCTAssertEqual(r.parse(url: URL(string: "nailspa://i/DEVINVITE0000000000000")!), .invite(code: "DEVINVITE0000000000000"))
+        XCTAssertEqual(
+            r.parse(url: URL(string: "https://nailspa.example/i/DEVINVITE0000000000000")!), .invite(code: "DEVINVITE0000000000000")
+        )
+    }
+
+    func testDevSchemeCarriesAnyRoute() {
+        let r = router()
+        XCTAssertEqual(r.parse(url: URL(string: "nailspa://messages")!), .messages)
+        XCTAssertEqual(r.parse(url: URL(string: "nailspa://owner/requests/req_priya")!), .ownerRequest(id: "req_priya"))
+        XCTAssertEqual(r.parse(url: URL(string: "nailspa:///owner/today")!), .ownerToday)
+        XCTAssertEqual(r.parse(url: URL(string: "nailspa://m/conf_priya_kara")!), .confirmation(id: "conf_priya_kara"))
+        XCTAssertEqual(r.parse(url: URL(string: "https://nailspa.example/bookings/bk_1")!), .booking(id: "bk_1"))
+        XCTAssertEqual(r.parse(url: URL(string: "nailspa://nope")!), .unknown)
+    }
+
+    /// Someone else's URL (Google Sign-In's callback, another domain) is not
+    /// ours to route: nil, so another handler can take it.
+    func testForeignURLsAreNotOurs() {
+        let r = router()
+        XCTAssertNil(r.parse(url: URL(string: "https://evil.example/i/DEVINVITE0000000000000")!))
+        XCTAssertNil(r.parse(url: URL(string: "com.googleusercontent.apps.123:/oauth2redirect")!))
+        XCTAssertNil(r.parse(url: URL(string: "http://nailspa.example/i/X")!))
+    }
+
+    /// Release registers no custom scheme (ADR 0058), so a Router built
+    /// without one refuses it even if a URL somehow arrives.
+    func testWithoutTheDevSchemeNailspaLinksAreNotOurs() {
+        let release = Router(webHosts: ["nailspa.example"])
+        XCTAssertNil(release.parse(url: URL(string: "nailspa://messages")!))
+        XCTAssertEqual(release.parse(url: URL(string: "https://nailspa.example/messages")!), .messages)
+    }
+
+    // MARK: - Where each route lands, per role (ux-design §4.10)
+
+    func testOwnerTargets() {
+        XCTAssertEqual(Router.target(for: .ownerRequest(id: "r1"), on: owner), .owner(.people, [.request(id: "r1")]))
+        XCTAssertEqual(Router.target(for: .ownerCalendar(date: "2026-12-04"), on: owner), .owner(.calendar, [.day(date: "2026-12-04")]))
+        XCTAssertEqual(Router.target(for: .ownerThread(clientId: "c1"), on: owner), .owner(.messages, [.thread(clientId: "c1")]))
+        XCTAssertEqual(Router.target(for: .ownerBriefing(date: "2026-12-02"), on: owner), .owner(.today, [.briefing(date: "2026-12-02")]))
+        XCTAssertEqual(Router.target(for: .ownerToday, on: owner), .owner(.today, []))
+        XCTAssertEqual(Router.target(for: .messages, on: owner), .owner(.messages, []))
+    }
+
+    func testClientTargets() {
+        XCTAssertEqual(Router.target(for: .booking(id: "b1"), on: kara), .client(.visit, []))
+        XCTAssertEqual(Router.target(for: .messages, on: kara), .client(.messages, []))
+        XCTAssertEqual(Router.target(for: .confirmation(id: "c1"), on: kara), .client(.visit, [.confirmation(id: "c1")]))
+    }
+
+    /// Unknown routes, and routes meant for the other role, open the landing
+    /// tab: owner Today, client Visit (architecture §9).
+    func testUnknownAndOtherRoleRoutesOpenTheLandingTab() {
+        XCTAssertEqual(Router.target(for: .unknown, on: owner), .owner(.today, []))
+        XCTAssertEqual(Router.target(for: .unknown, on: mia), .client(.visit, []))
+        XCTAssertEqual(Router.target(for: .booking(id: "b1"), on: owner), .owner(.today, []))
+        XCTAssertEqual(Router.target(for: .confirmation(id: "c1"), on: owner), .owner(.today, []))
+        XCTAssertEqual(Router.target(for: .ownerRequest(id: "r1"), on: kara), .client(.visit, []))
+        XCTAssertEqual(Router.target(for: .ownerToday, on: kara), .client(.visit, []))
+        // Already a member: there is nothing to redeem.
+        XCTAssertEqual(Router.target(for: .invite(code: "X"), on: kara), .client(.visit, []))
+    }
+
+    func testNoTargetBeforeStageActive() {
+        for screen: Screen in [.signIn, .verifyPhone, .terms, .join, .requestSent, .closed] {
+            XCTAssertNil(Router.target(for: .messages, on: screen), "\(screen)")
+        }
+    }
+
+    // MARK: - Opening routes
+
+    func testOpeningARouteSelectsTheTabAndSetsItsPath() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/req_priya")
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.ownerPaths[.people], [.request(id: "req_priya")])
+    }
+
+    /// A new route replaces what that tab showed; other tabs keep theirs.
+    func testANewRouteReplacesThatTabsPath() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/threads/c1")
+        r.open(path: "/owner/requests/r1")
+        r.open(path: "/owner/requests/r2")
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.ownerPaths[.people], [.request(id: "r2")])
+        XCTAssertEqual(r.ownerPaths[.messages], [.thread(clientId: "c1")])
+    }
+
+    func testUnknownRouteShowsHome() {
+        let r = router()
+        r.update(screen: kara)
+        r.open(path: "/messages")
+        r.open(path: "/nope")
+
+        XCTAssertEqual(r.clientTab, .visit)
+        XCTAssertEqual(r.clientPaths[.visit] ?? [], [])
+    }
+
+    func testOpenURLReportsWhetherItWasOurs() {
+        let r = router()
+        r.update(screen: kara)
+        XCTAssertTrue(r.open(url: URL(string: "nailspa://messages")!))
+        XCTAssertEqual(r.clientTab, .messages)
+        XCTAssertFalse(r.open(url: URL(string: "https://evil.example/messages")!))
+    }
+
+    // MARK: - Pending routes
+
+    func testARouteWhileSignedOutIsHeldUntilStageActive() {
+        let r = router()
+        r.update(screen: .signIn)
+        r.open(path: "/messages")
+        XCTAssertEqual(r.pending, [.messages])
+
+        // Onboarding steps are not active yet: still held.
+        r.update(screen: .verifyPhone)
+        r.update(screen: .terms)
+        XCTAssertEqual(r.pending, [.messages])
+
+        r.update(screen: kara)
+        XCTAssertEqual(r.pending, [])
+        XCTAssertEqual(r.clientTab, .messages)
+    }
+
+    /// Several routes held in order: the last one is what shows.
+    func testHeldRoutesApplyInOrder() {
+        let r = router()
+        r.update(screen: .signIn)
+        r.open(path: "/owner/threads/c1")
+        r.open(path: "/owner/requests/r1")
+        r.update(screen: owner)
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.ownerPaths[.people], [.request(id: "r1")])
+        XCTAssertEqual(r.ownerPaths[.messages], [.thread(clientId: "c1")])
+        XCTAssertEqual(r.pending, [])
+    }
+
+    func testRoutesBeforeTheFirstScreenAreHeld() {
+        // A cold-launch tap arrives before /me has answered.
+        let r = router()
+        r.open(path: "/owner/today")
+        XCTAssertEqual(r.pending, [.ownerToday])
+        r.update(screen: owner)
+        XCTAssertEqual(r.ownerTab, .today)
+        XCTAssertEqual(r.pending, [])
+    }
+
+    /// The invite code survives sign-in, phone and terms (ADR 0024); the
+    /// redeem step reads it from the queue.
+    func testAHeldInviteIsVisibleThroughOnboarding() {
+        let r = router()
+        XCTAssertTrue(r.open(url: URL(string: "nailspa://i/DEVINVITE0000000000000")!))
+        r.update(screen: .verifyPhone)
+        XCTAssertEqual(r.pendingInviteCode, "DEVINVITE0000000000000")
+    }
+
+    /// Signing out forgets where the last person was: the next one starts
+    /// on their own landing tab.
+    func testLeavingActiveResetsNavigation() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+        r.update(screen: .signIn)
+        r.update(screen: owner)
+
+        XCTAssertEqual(r.ownerTab, .today)
+        XCTAssertEqual(r.ownerPaths[.people] ?? [], [])
+    }
+
+    // MARK: - Missing targets (ux-design §4.10)
+
+    func testAMissingTargetReturnsToTheTabRootWithABanner() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+        r.targetMissing(.request(id: "r1"))
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.ownerPaths[.people] ?? [], [])
+        XCTAssertEqual(r.banner, "That request has already been decided.")
+    }
+
+    func testAMissingConfirmationOnTheClientSide() {
+        let r = router()
+        r.update(screen: kara)
+        r.open(path: "/confirmations/c1")
+        r.targetMissing(.confirmation(id: "c1"))
+
+        XCTAssertEqual(r.clientTab, .visit)
+        XCTAssertEqual(r.clientPaths[.visit] ?? [], [])
+        XCTAssertEqual(r.banner, "That question has already been answered.")
+    }
+
+    /// A 404 that arrives after the user moved on must not yank them back.
+    func testAStaleMissingTargetIsIgnored() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+        r.open(path: "/owner/requests/r2")
+        r.targetMissing(.request(id: "r1"))
+
+        XCTAssertEqual(r.ownerPaths[.people], [.request(id: "r2")])
+        XCTAssertNil(r.banner)
+    }
+
+    func testA404FromTheDetailFetchDrivesTheBanner() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+
+        XCTAssertFalse(r.detailFetchFailed(APIError.badStatus(502), for: .request(id: "r1")))
+        XCTAssertEqual(r.ownerPaths[.people], [.request(id: "r1")])
+        XCTAssertNil(r.banner)
+
+        XCTAssertTrue(r.detailFetchFailed(APIError.server(status: 404, code: "not_found", message: nil), for: .request(id: "r1")))
+        XCTAssertEqual(r.ownerPaths[.people] ?? [], [])
+        XCTAssertEqual(r.banner, "That request has already been decided.")
+    }
+
+    func testOnlyA404MeansTheTargetIsGone() {
+        XCTAssertTrue(APIError.server(status: 404, code: "not_found", message: nil).isNotFound)
+        XCTAssertTrue(APIError.badStatus(404).isNotFound)
+        XCTAssertFalse(APIError.badStatus(500).isNotFound)
+        XCTAssertFalse(APIError.unauthorized.isNotFound)
+    }
+
+    // MARK: - Push payloads
+
+    /// The payload shape `apnsPayload()` builds: `{aps, route}`.
+    func testTheRouteIsReadFromAPushPayload() {
+        let userInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["title": "New request", "body": "Priya Shah"], "sound": "default"],
+            "route": "/owner/requests/req_priya",
+        ]
+        XCTAssertEqual(NotificationDelegate.route(from: userInfo), "/owner/requests/req_priya")
+        XCTAssertNil(NotificationDelegate.route(from: ["aps": [:]]))
+        XCTAssertNil(NotificationDelegate.route(from: ["route": 42]))
+    }
+}

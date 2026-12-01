@@ -105,6 +105,30 @@ final class AppStateTests: XCTestCase {
         XCTAssertNil(store.read())
     }
 
+    /// A 401 for a session that was already replaced (the user signed in
+    /// again while `/me` was in flight) says nothing about the new session:
+    /// the app reloads `/me` with it instead of signing out (S4.2 review).
+    func testAStale401AfterANewerSignInKeepsTheUserSignedIn() async {
+        store.write("old")
+        let me = Data(meJSON.utf8)
+        StubURLProtocol.handler = { [store] request in
+            switch request.value(forHTTPHeaderField: "Authorization") {
+            case "Bearer old":
+                // The newer sign-in lands while the old request is in flight.
+                store?.write("new")
+                return (401, Data())
+            case "Bearer new":
+                return (200, me)
+            default:
+                return (404, Data())
+            }
+        }
+        await state.refresh()
+
+        XCTAssertEqual(store.read(), "new")
+        XCTAssertEqual(state.me?.id, "persona_l1")
+    }
+
     func testSignOutRevokesTheSessionAndClearsIt() async {
         store.write("tok")
         respond(["/api/v1/me": (200, meJSON), "/api/v1/auth/signout": (200, #"{"ok":true}"#)])
