@@ -15,6 +15,10 @@ describe('personName', () => {
     'Zoë Renée',
     'José', // decomposed: e + combining acute accent
     '李小龙',
+    '김민지', // real Hangul syllables stay allowed
+    'さくら',
+    'Анна Петрова',
+    'نور',
     'Ngọc Anh',
     'J.R. Smith',
     'St. John',
@@ -54,6 +58,14 @@ describe('personName', () => {
     ['a right-to-left override', 'Nina‮Park'],
     ['a zero-width space', 'Nina​Park'],
     ['emoji', 'Nina 💅'],
+    // Invisible fillers that Unicode classes as letters or marks (owner
+    // ruling on #100): they would let a "name" look blank or hide text.
+    ['a Hangul filler (U+3164)', 'NinaㅤPark'],
+    ['only Hangul fillers', 'ㅤㅤ'],
+    ['a Hangul choseong filler (U+115F)', 'Nina ᅟPark'],
+    ['a Hangul jungseong filler (U+1160)', 'Nina ᅠPark'],
+    ['a halfwidth Hangul filler (U+FFA0)', 'NinaﾠPark'],
+    ['a combining grapheme joiner (U+034F)', 'Ni͏na Park'],
     ['only punctuation', "-.' "],
     ['blank', '   '],
     ['not a string', 7],

@@ -56,7 +56,10 @@ path.
 **The requester's name must be a plain person name** (`src/lib/personName.ts`):
 letters of any script, combining marks, spaces, apostrophes, hyphens and
 periods, whitespace collapsed, 2–60 characters, and no period between two
-words (that reads as a domain). It is quoted in the member's text in the
+words (that reads as a domain). Letters from every script stay allowed, but
+the invisible fillers Unicode counts as letters or marks are refused: U+3164,
+U+115F, U+1160, U+FFA0 (Hangul fillers) and U+034F (combining grapheme
+joiner). It is quoted in the member's text in the
 studio's voice, so a newline, link, digit, colon or slash would let a stranger
 write a message from the studio. Anything else is `400 missing_fields`, the
 same as any malformed body. The phone step's name (S3.3) should share this
