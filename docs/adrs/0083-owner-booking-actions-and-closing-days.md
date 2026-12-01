@@ -2,7 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-12-01
-- Deciders: Owner (BotGuild AI LLC; rulings on the no-show undo, "Former client", the 92-day range), orchestrator, server-engineer (S9.3)
+- Deciders: Owner (BotGuild AI LLC; rulings on the no-show undo, "Former client", the 92-day range, paid only once the day has come, complete/no-show only after the start time, no "moved" after "cancelled"), orchestrator, server-engineer (S9.3)
+- Supersedes: [0077](0077-client-booking-writes-keys-and-upcoming.md) in part (the client row lock is `FOR NO KEY UPDATE`, not `FOR UPDATE`; a change's notices are skipped when a later change has committed or the visit is no longer `BOOKED`, where 0077 had "every change gets exactly one text"), and [0045](0045-one-client-per-day-unique-dayhold.md) in part (an undone no-show is `COMPLETED` with `dayHold = null`, where 0045 had every `COMPLETED` visit holding its day). The rest of both stands.
 - Related: [architecture §4](../architecture.md#4-api-surface), [§5.2](../architecture.md#52-booking), [0005](0005-booking-rules-one-client-per-day.md), [0006](0006-no-show-pause.md), [0045](0045-one-client-per-day-unique-dayhold.md), [0055](0055-idempotent-sends-via-notice.md), [0077](0077-client-booking-writes-keys-and-upcoming.md) (refines its lock mode and change-notice sends)
 
 ## Context
@@ -21,11 +22,12 @@ is stronger than the job needs.
 - **One pure transition table, `ownerTransition` in `src/lib/booking.ts`.**
   Only a `BOOKED` visit gets an outcome. `cancel` while its date is today or
   later (a past unmarked visit is completed or missed, never cancelled);
-  `complete` and `no_show` once its date is today or earlier. A settled visit
-  (`COMPLETED`, `CANCELLED`, `NO_SHOW`) keeps its outcome: any other outcome is
-  `409 bad_transition`, with one exception below. `paid` for a `BOOKED` (any
-  date: Venmo can come early) or `COMPLETED` visit; `unpaid` clears `paidAt`
-  on any visit.
+  `complete` and `no_show` only once its **start time** has passed, in studio
+  time (owner ruling: not merely its day). A settled visit (`COMPLETED`,
+  `CANCELLED`, `NO_SHOW`) keeps its outcome: any other outcome is
+  `409 bad_transition`, with one exception below. `paid` for a `BOOKED` or
+  `COMPLETED` visit **whose day has come** (owner ruling: payment is in person,
+  so no prepayment in v1); `unpaid` clears `paidAt` on any visit.
 - **Undoing a mistaken no-show (owner ruling):** `complete` on a `NO_SHOW`
   visit sets it `COMPLETED`, takes the miss back off (`undoNoShow`:
   `noShowCount − 1`, never below 0) and lifts `bookingPaused` when the new
@@ -60,10 +62,14 @@ is stronger than the job needs.
   serialises one client's writes, and no longer blocks the `KEY SHARE` lock
   every `Booking` or `Notice` insert referencing that user takes. Owner
   actions take the same lock on the visit's client.
-- **A change's notices go only if it is still the latest change.** After the
-  commit, `changeBooking` re-reads `changeCount`; if a later change has
-  committed, this one sends nothing (the later one announces itself). The last
-  text a client and Yoyo get always matches the booking.
+- **A change's notices go only if it is still the latest change and the
+  visit is still `BOOKED`.** After the commit, `changeBooking` re-reads
+  `changeCount` and `status`; if a later change has committed, this one sends
+  nothing (the later one announces itself), and if the visit has been
+  cancelled meanwhile it sends nothing either, so "moved" never follows
+  "cancelled" (owner ruling). The last text a client and Yoyo get always
+  matches the booking. This replaces 0077's "every change gets exactly one
+  text": a superseded change gets none.
 - **A paused client can cancel but not move a visit.** Cancelling only gives a
   day back; moving books a day, which `canBook` refuses while paused. Intended.
 - **Owner responses use `ownerBookingDto`** (`dto.ts`): `{id, clientId,

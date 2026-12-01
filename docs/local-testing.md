@@ -166,7 +166,7 @@ curl -s -X PATCH localhost:3000/api/v1/owner/bookings/bk_kara_tomorrow -H "$H" \
 curl -s "localhost:3000/api/v1/owner/today" -H "authorization: Bearer $KARA"   # 403 forbidden
 ```
 
-`no_show` and `complete` need a visit whose day has come: book one as a
+`no_show` and `complete` need a visit whose start time has passed: book one as a
 client, then move the dev clock to that day. The miss that reaches
 `noShowLimit` (2) pauses the client and texts "we missed you"; repeating an
 action a visit already has is a no-op, so a double tap never counts twice.

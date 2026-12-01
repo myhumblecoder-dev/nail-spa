@@ -352,12 +352,13 @@ export async function changeBooking(
  * sends run after the commits and can overtake each other: change 1's
  * "moved to Friday" text could land after change 2's "moved to Monday". Only
  * the change that is still the booking's latest announces itself, so the last
- * text a client and Yoyo get always matches the booking. A cancel after the
- * change is announced by the cancel; this skip leaves it alone.
+ * text a client and Yoyo get always matches the booking. Likewise a visit
+ * cancelled (by either side) before this change's sends ran: its cancel
+ * notices tell the story, and "moved" must never follow "cancelled" (ADR 0083).
  */
 async function isLatestChange(bookingId: string, n: number): Promise<boolean> {
-  const latest = await prisma.booking.findUnique({ where: { id: bookingId }, select: { changeCount: true } })
-  return latest?.changeCount === n
+  const latest = await prisma.booking.findUnique({ where: { id: bookingId }, select: { changeCount: true, status: true } })
+  return latest?.changeCount === n && latest.status === 'BOOKED'
 }
 
 /**
@@ -440,7 +441,11 @@ export async function ownerUpdateBooking(bookingId: string, action: OwnerAction)
     })
     if (!current) return notFound()
 
-    const step = ownerTransition({ status: current.status, date: current.date, paid: current.paidAt !== null }, action, clock.today)
+    const step = ownerTransition(
+      { status: current.status, date: current.date, startMinute: current.startMinute, paid: current.paidAt !== null },
+      action,
+      clock,
+    )
     if (step.kind === 'refused') return badTransition(action)
     if (step.kind === 'noop') return { client, booking: current, paused: false, cancelled: false }
 

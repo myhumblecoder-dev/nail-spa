@@ -179,18 +179,21 @@ export type OwnerTransition =
 /**
  * What one of Yoyo's booking actions does (PATCH owner/bookings/[id]). Only a
  * BOOKED visit gets an outcome: cancelled while it is still ahead (today
- * included), done or missed once its day has come. A settled visit keeps its
- * outcome, with one exception: `complete` on a NO_SHOW undoes a mistaken
- * no-show (owner ruling). Asking for the outcome a visit already has is a
- * no-op, so a double tap never counts a second no-show or sends a second text
- * (ADR 0083).
+ * included), done or missed once its start time has passed. Paid once its day
+ * has come: payment is in person, so there is no prepayment in v1. A settled
+ * visit keeps its outcome, with one exception: `complete` on a NO_SHOW undoes
+ * a mistaken no-show. Asking for the outcome a visit already has is a no-op,
+ * so a double tap never counts a second no-show or sends a second text
+ * (owner rulings, ADR 0083). `at` is the studio's today and minute now.
  */
 export function ownerTransition(
-  booking: { status: BookingStatus; date: string; paid: boolean },
+  booking: { status: BookingStatus; date: string; startMinute: number; paid: boolean },
   action: OwnerAction,
-  today: string,
+  at: { today: string; minute: number },
 ): OwnerTransition {
-  const { status, date, paid } = booking
+  const { status, date, startMinute, paid } = booking
+  const dayHasCome = date <= at.today
+  const started = date < at.today || (date === at.today && startMinute <= at.minute)
   switch (action) {
     case 'cancel':
     case 'complete':
@@ -200,12 +203,14 @@ export function ownerTransition(
       // The one way back from a settled outcome: Yoyo marked a no-show by mistake.
       if (status === 'NO_SHOW' && action === 'complete') return { kind: 'undo_no_show' }
       if (status !== 'BOOKED') return { kind: 'refused' }
-      const allowed = action === 'cancel' ? date >= today : date <= today
+      const allowed = action === 'cancel' ? date >= at.today : started
       return allowed ? { kind: 'status', to } : { kind: 'refused' }
     }
     case 'paid':
       if (paid) return { kind: 'noop' }
-      return status === 'BOOKED' || status === 'COMPLETED' ? { kind: 'paid', paid: true } : { kind: 'refused' }
+      return (status === 'BOOKED' || status === 'COMPLETED') && dayHasCome
+        ? { kind: 'paid', paid: true }
+        : { kind: 'refused' }
     case 'unpaid':
       return paid ? { kind: 'paid', paid: false } : { kind: 'noop' }
   }

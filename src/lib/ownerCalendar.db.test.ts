@@ -31,7 +31,7 @@ const { closeDay } = await import('@/lib/ownerCalendar')
 
 const RUN = `dbtest-owner-${process.pid}-${Date.now()}`
 const ROUNDS = 6
-const clientIds = Array.from({ length: ROUNDS + 1 }, (_, i) => `${RUN}-c${i}`)
+const clientIds = Array.from({ length: ROUNDS + 2 }, (_, i) => `${RUN}-c${i}`)
 
 let freeDays: string[] = []
 let today = ''
@@ -66,10 +66,22 @@ beforeAll(async () => {
   })
 })
 
+/**
+ * Deletes bookings this file made, and first every Notice row that names them
+ * (confirmations, owner pushes, change/cancel/paused texts), so a run leaves
+ * nothing behind in the shared ledger.
+ */
+async function removeBookings(where: { id?: string; clientId?: string | { in: string[] }; date?: string }) {
+  const doomed = await prisma.booking.findMany({ where, select: { id: true } })
+  if (doomed.length === 0) return
+  await prisma.notice.deleteMany({
+    where: { OR: doomed.flatMap((b) => [{ key: { endsWith: `:${b.id}` } }, { key: { contains: `:${b.id}:` } }]) },
+  })
+  await prisma.booking.deleteMany({ where: { id: { in: doomed.map((b) => b.id) } } })
+}
+
 afterAll(async () => {
-  const bookings = await prisma.booking.findMany({ where: { clientId: { in: clientIds } }, select: { id: true } })
-  await prisma.notice.deleteMany({ where: { OR: bookings.map((b) => ({ key: { contains: b.id } })) } })
-  await prisma.booking.deleteMany({ where: { clientId: { in: clientIds } } })
+  await removeBookings({ clientId: { in: clientIds } })
   await prisma.user.deleteMany({ where: { id: { in: clientIds } } })
   await prisma.closedDay.deleteMany({ where: { date: { in: closedByUs } } })
   await prisma.$disconnect()
@@ -107,7 +119,7 @@ describe('closeDay vs createBooking (Postgres)', () => {
 
     expect(closed).toMatchObject({ ok: false, error: 'day_has_booking' })
     expect(await prisma.closedDay.count({ where: { date: day } })).toBe(0)
-    await prisma.booking.deleteMany({ where: { date: day, clientId: clientIds[0] } })
+    await removeBookings({ date: day, clientId: clientIds[0] })
   })
 
   it(`${ROUNDS} rounds of closing a day while a client books it: never both`, async () => {
@@ -127,25 +139,34 @@ describe('closeDay vs createBooking (Postgres)', () => {
   })
 })
 
+/**
+ * A BOOKED visit yesterday: its start has passed whatever the time now, so it
+ * can be marked, and the API would never book it. Set up directly because the
+ * API books only future days; it holds no day (the seed or a tester may hold
+ * yesterday).
+ */
+function pastVisit(clientId: string) {
+  const yesterday = addDays(today, -1)
+  return prisma.booking.create({
+    data: {
+      clientId,
+      serviceId: 'svc_gel',
+      date: yesterday,
+      startMinute,
+      serviceName: 'Gel manicure',
+      durationMinutes: 60,
+      priceCents: 4500,
+      ...holdState('BOOKED', yesterday, { demo: true }),
+    },
+  })
+}
+
 describe('ownerUpdateBooking no_show (Postgres)', () => {
   it("frees the day, counts the miss, pauses at the limit, and a repeat changes nothing", async () => {
     const client = clientIds[ROUNDS]
     const { noShowLimit } = await getSettings()
     await prisma.user.update({ where: { id: client }, data: { noShowCount: noShowLimit - 1 } })
-    // A visit today: the one day a no-show can be marked and the API won't book.
-    const booking = await prisma.booking.create({
-      data: {
-        clientId: client,
-        serviceId: 'svc_gel',
-        date: today,
-        startMinute,
-        serviceName: 'Gel manicure',
-        durationMinutes: 60,
-        priceCents: 4500,
-        // Not today's hold: the seed or a tester may already hold it.
-        ...holdState('BOOKED', today, { demo: true }),
-      },
-    })
+    const booking = await pastVisit(client)
 
     expect(await ownerUpdateBooking(booking.id, 'no_show')).toMatchObject({ ok: true, booking: { status: 'NO_SHOW' } })
     expect(await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } })).toMatchObject({ status: 'NO_SHOW', dayHold: null })
@@ -169,5 +190,16 @@ describe('ownerUpdateBooking no_show (Postgres)', () => {
       noShowCount: noShowLimit - 1,
       bookingPaused: false,
     })
+  })
+
+  it('an undo after a clear-pause in between leaves the count at 0 and the client unpaused', async () => {
+    const client = clientIds[ROUNDS + 1]
+    const booking = await pastVisit(client)
+    expect(await ownerUpdateBooking(booking.id, 'no_show')).toMatchObject({ ok: true })
+    // What S8's clear-pause does: both reset (ADR 0006).
+    await prisma.user.update({ where: { id: client }, data: { noShowCount: 0, bookingPaused: false } })
+
+    expect(await ownerUpdateBooking(booking.id, 'complete')).toMatchObject({ ok: true, booking: { status: 'COMPLETED' } })
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: client } })).toMatchObject({ noShowCount: 0, bookingPaused: false })
   })
 })

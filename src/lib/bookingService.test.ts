@@ -61,6 +61,7 @@ const p2002 = (target: unknown = ['dayHold']) =>
 
 let committed: boolean
 let latestChangeCount = 1
+let latestStatus = 'BOOKED'
 let sentBeforeCommit: boolean
 
 beforeEach(() => {
@@ -301,9 +302,10 @@ describe('changeBooking', () => {
     db.booking.findFirst.mockResolvedValue(karaTomorrow as never)
     db.booking.count.mockResolvedValue(1) // Kara's one upcoming visit is the one being moved
     latestChangeCount = 1
+    latestStatus = 'BOOKED'
     // findUnique answers both the day-hold read (null: free) and the re-read of changeCount after the commit.
     db.booking.findUnique.mockImplementation((async (args: { select?: { changeCount?: boolean } }) =>
-      args.select?.changeCount ? { changeCount: latestChangeCount } : null) as never)
+      args.select?.changeCount ? { changeCount: latestChangeCount, status: latestStatus } : null) as never)
   })
 
   it('moving is never refused for having a visit: tomorrow → +5 with maxUpcoming 1', async () => {
@@ -423,7 +425,17 @@ describe('changeBooking', () => {
     latestChangeCount = 2
     const result = await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: PLUS5 })
     expect(result).toMatchObject({ ok: true })
-    expect(db.booking.findUnique).toHaveBeenCalledWith({ where: { id: 'bk_kara_tomorrow' }, select: { changeCount: true } })
+    expect(db.booking.findUnique).toHaveBeenCalledWith({
+      where: { id: 'bk_kara_tomorrow' },
+      select: { changeCount: true, status: true },
+    })
+    expect(notify).not.toHaveBeenCalled()
+    expect(notifyOwner).not.toHaveBeenCalled()
+  })
+
+  it('skips a change\'s notices when the visit was cancelled before they went out, so "moved" never follows "cancelled"', async () => {
+    latestStatus = 'CANCELLED'
+    expect(await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: PLUS5 })).toMatchObject({ ok: true })
     expect(notify).not.toHaveBeenCalled()
     expect(notifyOwner).not.toHaveBeenCalled()
   })
@@ -513,9 +525,11 @@ describe('ownerUpdateBooking', () => {
     status: 'BOOKED',
     paidAt: null,
   }
-  const NOW = new Date('2026-12-01T14:00:00Z')
+  // 11:00 in New York: Mia's 10:00 visit has started.
+  const NOW = new Date('2026-12-01T16:00:00Z')
 
   beforeEach(() => {
+    vi.mocked(now).mockReturnValue(NOW)
     db.booking.findUnique.mockResolvedValue({ clientId: 'persona_l2' } as never)
     db.booking.findFirst.mockResolvedValue(miaToday as never)
     db.user.findUniqueOrThrow.mockResolvedValue(mia as never)
@@ -633,6 +647,19 @@ describe('ownerUpdateBooking', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
+  it('complete and no_show wait for the start time: a visit at 11:30 is 409 at 11:00 (owner ruling)', async () => {
+    db.booking.findFirst.mockResolvedValue({ ...miaToday, startMinute: 690 } as never)
+    expect(await act('complete')).toMatchObject({ status: 409, error: 'bad_transition' })
+    expect(await act('no_show')).toMatchObject({ status: 409, error: 'bad_transition' })
+    expect(db.booking.update).not.toHaveBeenCalled()
+  })
+
+  it('paid is refused for a visit whose day has not come: no prepayment (owner ruling)', async () => {
+    db.booking.findFirst.mockResolvedValue({ ...miaToday, date: TOMORROW } as never)
+    expect(await act('paid')).toMatchObject({ status: 409, error: 'bad_transition', message: "That visit can't be marked paid." })
+    expect(db.booking.update).not.toHaveBeenCalled()
+  })
+
   it('an illegal transition is 409 bad_transition and writes nothing', async () => {
     db.booking.findFirst.mockResolvedValue({ ...miaToday, status: 'CANCELLED' } as never)
     const result = await act('complete')
@@ -664,6 +691,17 @@ describe('ownerUpdateBooking', () => {
       })
       expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'persona_l2' }, data: { noShowCount: 1, bookingPaused: false } })
       expect(result).toMatchObject({ ok: true, booking: { status: 'COMPLETED' } })
+    })
+
+    it('reads the client after taking their lock, so it undoes from the counts as they are now', async () => {
+      await act('complete')
+      expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.user.findUniqueOrThrow.mock.invocationCallOrder[0])
+    })
+
+    it('after a clear-pause in between (count 0, not paused), the undo leaves 0 and not paused', async () => {
+      db.user.findUniqueOrThrow.mockResolvedValue({ ...mia, noShowCount: 0, bookingPaused: false } as never)
+      await act('complete')
+      expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'persona_l2' }, data: { noShowCount: 0, bookingPaused: false } })
     })
 
     it('sends the client nothing', async () => {
