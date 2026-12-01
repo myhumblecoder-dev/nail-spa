@@ -569,7 +569,18 @@ The invariants that matter:
   the max of the Levenshtein ratio and an order-insensitive token ratio
   ("Smith, Sarah" = "Sarah Smith"). The best score ≥ **0.75** wins. A **tie for
   best is no match**: asking the wrong member would show them the requester's
-  name. No model is involved in matching.
+  name. No model is involved in matching. `src/lib/nameMatch.ts` adds three
+  rules on top ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)):
+  a nickname table (`src/lib/nicknames.ts`: "Katie" = Katherine), first name +
+  last initial ("Kara L.", 0.9) and a first name alone (exactly 0.75, so two
+  members with that first name tie). Candidates are `ACTIVE` clients only:
+  never the owner or the App Review account.
+- **Same work on every path.** `submitJoinRequest` (`src/lib/joinRequests.ts`)
+  makes the same queries in the same order whatever the outcome; a `FILTERED`
+  request (wrong phrase, blocked identity, or over `join-request:ip`) stores its
+  confirmations with `memberId = null`, so no member query can surface it.
+  Member asks (`notify` key `vouch-ask:<confirmationId>`) are sent with
+  `after()`, once the `202` has gone, so a send's latency says nothing.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
@@ -760,7 +771,7 @@ future, only later.
 | `phone-start:ip:<ip>` | 20 / day | same |
 | `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `phone-check:ip:<ip>` | 50 / day | same |
-| `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
+| `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour | 429 |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
