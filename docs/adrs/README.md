@@ -93,3 +93,4 @@ link to it.
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted | Data & time |
 | [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
 | [0080](0080-dev-jwks-override-with-committed-test-key.md) | Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE` | Accepted | Auth & security |
+| [0087](0087-join-request-name-rules-and-deferred-asks.md) | Join requests: initial, nickname and first-name match rules; filtered rows attach no member; member asks go out after the response | Accepted | Auth & security |

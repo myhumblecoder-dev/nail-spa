@@ -157,7 +157,7 @@ export function isBlocked(candidates: BlockEntry[], blocked: BlockEntry[]): bool
   return candidates.some((c) => keys.has(`${c.kind}:${c.valueHmac}`))
 }
 
-function nameTokens(s: string): string[] {
+export function nameTokens(s: string): string[] {
   return s
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
@@ -193,23 +193,44 @@ export function nameSimilarity(a: string, b: string): number {
 
 export const NAME_MATCH_THRESHOLD = 0.75
 
+export type MemberMatch<M> =
+  | { kind: 'match'; member: M; score: number }
+  | { kind: 'none'; reason: 'no_candidate' | 'tie' }
+
+/**
+ * The one member `name` refers to, scored by `score` (nameSimilarity unless a
+ * caller adds rules, as nameMatch.ts does). Deterministic code only: no model
+ * is involved (ADR 0048).
+ */
+export function bestMember<M extends { name: string }>(
+  name: string,
+  members: M[],
+  score: (typed: string, memberName: string) => number = nameSimilarity,
+  threshold = NAME_MATCH_THRESHOLD,
+): MemberMatch<M> {
+  let best: { member: M; score: number } | null = null
+  let tied = false
+  for (const member of members) {
+    const s = score(name, member.name)
+    if (s < threshold) continue
+    if (!best || s > best.score) {
+      best = { member, score: s }
+      tied = false
+    } else if (s === best.score) {
+      tied = true
+    }
+  }
+  if (!best) return { kind: 'none', reason: 'no_candidate' }
+  // Asking the wrong member would show them the requester's name, so ambiguity means no match.
+  if (tied) return { kind: 'none', reason: 'tie' }
+  return { kind: 'match', ...best }
+}
+
 export function matchMember<M extends { name: string }>(
   name: string,
   members: M[],
   threshold = NAME_MATCH_THRESHOLD,
 ): { member: M; score: number } | null {
-  let best: { member: M; score: number } | null = null
-  let tied = false
-  for (const member of members) {
-    const score = nameSimilarity(name, member.name)
-    if (score < threshold) continue
-    if (!best || score > best.score) {
-      best = { member, score }
-      tied = false
-    } else if (score === best.score) {
-      tied = true
-    }
-  }
-  // Asking the wrong member would show them the requester's name, so ambiguity means no match.
-  return tied ? null : best
+  const result = bestMember(name, members, nameSimilarity, threshold)
+  return result.kind === 'match' ? { member: result.member, score: result.score } : null
 }

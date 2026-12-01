@@ -529,7 +529,18 @@ The invariants that matter:
   the max of the Levenshtein ratio and an order-insensitive token ratio
   ("Smith, Sarah" = "Sarah Smith"). The best score ≥ **0.75** wins. A **tie for
   best is no match**: asking the wrong member would show them the requester's
-  name. No model is involved in matching.
+  name. No model is involved in matching. `src/lib/nameMatch.ts` adds three
+  rules on top ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)):
+  a nickname table (`src/lib/nicknames.ts`: "Katie" = Katherine), first name +
+  last initial ("Kara L.", 0.9) and a first name alone (exactly 0.75, so two
+  members with that first name tie). Candidates are `ACTIVE` clients only:
+  never the owner or the App Review account.
+- **Same work on every path.** `submitJoinRequest` (`src/lib/joinRequests.ts`)
+  makes the same queries in the same order whatever the outcome; a `FILTERED`
+  request (wrong phrase, blocked identity, or over `join-request:ip`) stores its
+  confirmations with `memberId = null`, so no member query can surface it.
+  Member asks (`notify` key `vouch-ask:<confirmationId>`) are sent with
+  `after()`, once the `202` has gone, so a send's latency says nothing.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
