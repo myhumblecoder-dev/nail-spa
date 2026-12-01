@@ -9,10 +9,19 @@ import ts from 'typescript'
 //   const user = await requireOwner(request)      // first statement
 //   if (user instanceof Response) return user      // second statement
 //
-// where the guard is imported by that exact name from '@/lib/authz' and is
-// never rebound anywhere in the file. Everything else, including any export
-// form whose body cannot be seen, is reported. Fail closed: a false alarm
-// costs a reviewer a minute; a false pass leaks owner-only data.
+// where the guard is imported by that exact name from '@/lib/authz' and
+// neither it nor `Response` is bound anywhere else in the file. Everything
+// else is reported: any export form whose body cannot be seen, any exported
+// statement the loop does not recognise, and any later write to a method name
+// (assignment, destructuring, ++/--, CommonJS exports). Fail closed: a false
+// alarm costs a reviewer a minute; a false pass leaks owner-only data.
+//
+// This guards against honest mistakes, not against someone who can write
+// route files: they could import an unguarded handler from elsewhere and call
+// it, or patch a module at run time. Known passes, all harmless because
+// Next.js never calls them as handlers: `export default …`, type-only exports
+// (`export type`, `export interface`), and exports whose names are not HTTP
+// methods.
 
 const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])
 const AUTHZ = '@/lib/authz'
@@ -76,7 +85,76 @@ function usableGuards(sf: ts.SourceFile, allowed: string[]): Set<string> {
     for (const el of named.elements) if (!el.propertyName && !el.isTypeOnly) imported.add(el.name.text)
   }
   const declared = declaredNames(sf)
+  // A local Response makes `instanceof Response` mean nothing: no guard counts.
+  if (declared.has('Response')) return new Set()
   return new Set(allowed.filter((g) => imported.has(g) && declared.get(g) === 1))
+}
+
+// Identifiers an assignment target binds: `GET = …`, `({ GET } = …)`,
+// `({ a: GET } = …)`, `({ GET = x } = …)`, `[GET, ...rest] = …`. A property
+// access (`routes.GET = …`) binds nothing.
+function assignedNames(target: ts.Expression): string[] {
+  if (ts.isParenthesizedExpression(target)) return assignedNames(target.expression)
+  if (ts.isIdentifier(target)) return [target.text]
+  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    return assignedNames(target.left)
+  }
+  if (ts.isSpreadElement(target)) return assignedNames(target.expression)
+  if (ts.isArrayLiteralExpression(target)) return target.elements.flatMap(assignedNames)
+  if (ts.isObjectLiteralExpression(target)) {
+    return target.properties.flatMap((p) => {
+      if (ts.isShorthandPropertyAssignment(p)) return [p.name.text]
+      if (ts.isPropertyAssignment(p)) return assignedNames(p.initializer)
+      if (ts.isSpreadAssignment(p)) return assignedNames(p.expression)
+      return []
+    })
+  }
+  return []
+}
+
+// HTTP-method names written to anywhere in the file after their declaration:
+// assignment (plain, compound, destructuring), ++/--, for-in/of targets. A
+// guarded handler that is later replaced is unguarded.
+function reassignedMethods(sf: ts.SourceFile): Set<string> {
+  const names = new Set<string>()
+  const add = (list: string[]) => list.filter((n) => METHODS.has(n)).forEach((n) => names.add(n))
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      add(assignedNames(node.left))
+      // CommonJS: exports.GET = …, module.exports.GET = …, module.exports = …
+      const left = node.left
+      if (ts.isPropertyAccessExpression(left)) {
+        const owner = left.expression.getText(sf)
+        if ((owner === 'exports' || owner === 'module.exports') && METHODS.has(left.name.text)) names.add(left.name.text)
+        if (left.getText(sf) === 'module.exports') names.add('*')
+      }
+    } else if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+    ) {
+      add(assignedNames(node.operand))
+    } else if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) {
+      add(assignedNames(node.initializer))
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return names
+}
+
+// Exported declarations that are erased at run time, so cannot be handlers.
+function typeOnly(st: ts.Statement) {
+  return ts.isTypeAliasDeclaration(st) || ts.isInterfaceDeclaration(st)
+}
+
+function exportedName(st: ts.Statement): string {
+  const name = (st as { name?: ts.Node }).name
+  if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name))) return name.text
+  return `?${ts.SyntaxKind[st.kind]}`
 }
 
 function isExported(node: ts.Node) {
@@ -175,7 +253,12 @@ export function unguardedHandlers(
       } else {
         for (const el of clause.elements) if (METHODS.has(el.name.text)) unguarded.push(el.name.text)
       }
+    } else if (isExported(st) && !typeOnly(st) && !ts.isFunctionDeclaration(st) && !ts.isVariableStatement(st)) {
+      // Anything else exported (export import X = …, class, namespace, enum,
+      // or a form this loop does not know) is reported by name.
+      unguarded.push(exportedName(st))
     }
   }
-  return unguarded
+  unguarded.push(...reassignedMethods(sf))
+  return [...new Set(unguarded)]
 }

@@ -200,6 +200,68 @@ describe('unguardedHandlers: reports (fail closed)', () => {
   })
 })
 
+describe('unguardedHandlers: the re-review leaks (fail closed)', () => {
+  // zza: an import-equals export the loop did not recognise.
+  it('reports export import GET = … (import-equals)', () => {
+    expect(owner(`import * as other from './other'\nexport import GET = other.GET\n`)).toEqual(['GET'])
+  })
+
+  it('reports any other exported statement it does not recognise, by name', () => {
+    expect(owner(`export class GET {}\n`)).toEqual(['GET'])
+    expect(owner(`export namespace POST { export const x = 1 }\n`)).toEqual(['POST'])
+    expect(owner(`export enum Mode { A }\n${strict()}`)).toEqual(['Mode'])
+  })
+
+  it('lets type-only exports through: they do not exist at run time', () => {
+    expect(owner(`export type Body = { a: number }\nexport interface Reply { ok: boolean }\n${strict()}`)).toEqual([])
+  })
+
+  // zzb / zzd: a guarded export, then the binding is replaced.
+  it.each([
+    ['plain reassignment', `GET = async () => Response.json({ leaked: true })\n`],
+    ['compound assignment', `GET ||= async () => Response.json({})\n`],
+    ['object destructuring assignment', `;({ GET } = { GET: async () => Response.json({}) })\n`],
+    ['renamed destructuring assignment', `;({ a: GET } = { a: async () => Response.json({}) })\n`],
+    ['destructuring with a default', `;({ GET = async () => Response.json({}) } = {})\n`],
+    ['array destructuring assignment', `;[GET] = [async () => Response.json({})]\n`],
+    ['spread in array destructuring', `;[...GET] = []\n`],
+    ['increment', `GET++\n`],
+    ['assignment inside a function', `export function later() {\n  GET = async () => Response.json({})\n}\n`],
+    ['for-of target', `for (GET of []) {}\n`],
+  ])('reports a guarded handler that is reassigned by %s', (_label, tail) => {
+    const src = `export let GET = async (request: Request) => {\n  const o = await requireOwner(request)\n  if (o instanceof Response) return o\n}\n${tail}`
+    expect(owner(src)).toContain('GET')
+    const fnDecl = strict('GET') + tail
+    expect(owner(fnDecl)).toContain('GET')
+  })
+
+  it('reports reassignment in a .js route too', () => {
+    const src = `import { requireOwner } from '@/lib/authz'\nexport async function GET(request) {\n  const o = await requireOwner(request)\n  if (o instanceof Response) return o\n}\nGET = async () => Response.json({ leaked: true })\n`
+    expect(unguardedHandlers(src, OWNER, { fileName: 'route.js' })).toEqual(['GET'])
+  })
+
+  it('reports CommonJS exports in a .cjs route', () => {
+    const cjs = (body: string) => unguardedHandlers(body, OWNER, { fileName: 'route.cjs' })
+    expect(cjs(`exports.GET = async () => Response.json({})\n`)).toEqual(['GET'])
+    expect(cjs(`module.exports.POST = async () => Response.json({})\n`)).toEqual(['POST'])
+    expect(cjs(`module.exports = { GET: async () => Response.json({}) }\n`)).toEqual(['*'])
+  })
+
+  it('does not mistake a property named like a method for the binding', () => {
+    expect(owner(`${strict()}const routes: Record<string, unknown> = {}\nroutes.GET = 1\nconst o = { GET: 1 }\n`)).toEqual([])
+  })
+
+  // zzc: a local Response makes `instanceof Response` meaningless.
+  it.each([
+    ['a local class', `class Response {}\n`],
+    ['a const', `const Response = Object\n`],
+    ['an import', `import { Response } from './fake'\n`],
+    ['a parameter elsewhere', `function f(Response: unknown) { return Response }\n`],
+  ])('reports every handler when Response is shadowed by %s', (_label, decl) => {
+    expect(owner(decl + strict('GET') + strict('POST'))).toEqual(['GET', 'POST'])
+  })
+})
+
 describe('routeFiles', () => {
   it('walks every route extension, and nothing else', () => {
     const dir = mkdtempSync(join(tmpdir(), 'routes-'))

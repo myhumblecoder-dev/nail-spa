@@ -308,9 +308,20 @@ the signed-out handlers listed by file and method in `memberRoutes.test.ts`
 `if (x instanceof Response) return x`; the guard must be imported under its
 own name from `@/lib/authz` and bound nowhere else in the file. Anything else
 fails: work before the guard, a guard that is conditional, in `try`, in a
-helper or a nested function, a wrapped or expression-bodied handler, and any
+helper or a nested function, a wrapped or expression-bodied handler, any
 HTTP-method export whose body the parser cannot see (`let`/`var`,
-destructuring, `export { }`, re-exports, `export *`).
+destructuring, `export { }`, re-exports, `export *`, `export import`), any
+other exported statement it does not recognise (class, namespace, enum), any
+later write to a method name (assignment, destructuring, `++`/`--`,
+`exports.GET =`), and a `Response` or guard name bound anywhere else in the
+file. The guards' 401/403 responses carry `cache-control: private, no-store`.
+
+The walk catches honest mistakes. It is **not a security boundary** against
+someone who can write route files: they could call an unguarded function
+imported from elsewhere, or patch modules at run time. That is what review is
+for. Known passes, harmless because Next.js never calls them as handlers:
+`export default …`, type-only exports (`export type`, `export interface`), and
+exports whose names are not HTTP methods.
 
 **Owner data never reaches a client route.** Enforced three ways:
 

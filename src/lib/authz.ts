@@ -11,8 +11,13 @@ import { admissionStage } from '@/lib/membership'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-function refuse(status: 401 | 403, error: 'signed_out' | 'forbidden' | 'bad_origin') {
-  return Response.json({ error }, { status })
+// A refusal depends on who is asking, so no cache may keep or share it.
+function refuse(
+  status: 401 | 403,
+  error: 'signed_out' | 'forbidden' | 'bad_origin',
+  extraHeaders: Record<string, string> = {}
+) {
+  return Response.json({ error }, { status, headers: { 'cache-control': 'private, no-store', ...extraHeaders } })
 }
 
 function appOrigin() {
@@ -35,10 +40,10 @@ type SignedInOptions = {
   allowRemoved?: boolean
   /**
    * Sign-out only: a 401 also clears the session cookie, so a browser stops
-   * sending a dead one. Only when the request carried that cookie AND came
-   * from our own origin: a cross-site Lax form POST arrives without the
-   * cookie, and the browser would apply a clearing Set-Cookie to the
-   * visitor's live session.
+   * sending a dead one. Only when the request carried that cookie (and no
+   * Authorization header) AND came from our own origin: a cross-site Lax form
+   * POST arrives without the cookie, and the browser would apply a clearing
+   * Set-Cookie to the visitor's live session.
    */
   clearDeadCookie?: boolean
 }
@@ -55,8 +60,10 @@ export async function requireSignedIn(
 ): Promise<User | Response> {
   const auth = await authenticate(request)
   if (!auth) {
-    if (clearDeadCookie && hasSessionCookie(request) && originOk(request)) {
-      return Response.json({ error: 'signed_out' }, { status: 401, headers: { 'set-cookie': clearSessionCookie() } })
+    // With an Authorization header the cookie was never what was presented
+    // (authenticate reads the header alone), so it is not known to be dead.
+    if (clearDeadCookie && !request.headers.has('authorization') && hasSessionCookie(request) && originOk(request)) {
+      return refuse(401, 'signed_out', { 'set-cookie': clearSessionCookie() })
     }
     return refuse(401, 'signed_out')
   }
