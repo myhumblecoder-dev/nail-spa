@@ -397,7 +397,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `PATCH /api/v1/me` | S | Change name |
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
 | `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
-| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name trimmed, 1–60) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes`, `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
+| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes`, `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
 | `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
@@ -405,11 +405,11 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 
 | Method & path | Caller | Purpose |
 |---|---|---|
-| `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked and unknown codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs |
-| `POST /api/v1/invites/redeem` | S | `{code}` → admit at inviter depth + 1. Needs a **PENDING** redeemer, phone = `toPhone`, terms accepted. An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change (otherwise an invite sent to an existing client's number could rewrite their place in the tree). Any failure (expired, used, revoked, unknown, or sent to a different number) is one `403 {error: "invite_not_valid"}`, shown as the same generic copy |
-| `GET /api/v1/invites` | C | My invites and their state (sent / joined / expired) |
-| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → texts the link; returns the link once for the share sheet. If the number already belongs to a client, the answer is the same "Invite sent" and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md)) |
-| `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite |
+| `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked, unknown and removed-inviter codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs. `400 invalid_body` without a string code; `429 too_many_requests` over `invite-preview:ip` (30/h) |
+| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, phone = `toPhone`, terms accepted (else `409 needs_phone` / `409 needs_terms`), and an `ACTIVE` inviter. An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change (otherwise an invite sent to an existing client's number could rewrite their place in the tree). Any failure (expired, used, revoked, unknown, sent to a different number, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `GET /api/v1/invites` | C | `{invites: [{id, name, state, expiresAt}]}` (`inviteDto`), newest first; state `sent` / `joined` / `expired` / `revoked`. Never the friend's number |
+| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → `201 {invite, link}`: texts the link; returns the link once for the share sheet. `403 cannot_invite` (level 2), `400 phone_required` / `bad_phone` / `bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). If the number already belongs to a client (or a removed member, or is blocked), the answer is the same and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md), [0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite → `200 {invite}`; anyone else's, used or unknown → one `404 not_found` |
 | `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}` |
 | `GET /api/v1/confirmations` | C | Vouch questions waiting for me |
 | `POST /api/v1/confirmations/[id]` | C | `{answer: YES/NO, note?}`; only the matched member may answer |
@@ -568,9 +568,23 @@ The invariants that matter:
   ([ADR 0009](adrs/0009-invites-bound-to-mobile-number-no-email.md)).
 - Delivery: Twilio text to `toPhone`, and the link is also returned once to the
   inviter for their share sheet (iMessage from a friend is the likelier tap).
-- Redemption is one conditional update: `updateMany({ where: { id, usedAt: null,
-  revokedAt: null, expiresAt: { gt: now } }, data: { usedAt, usedById } })`;
-  count 0 = already used/expired. `usedById @unique` forbids reuse.
+- Redemption is one interactive transaction ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)):
+  lock the inviter `FOR SHARE` while `ACTIVE`; claim the invite with the
+  conditional update `updateMany({ where: { id, usedAt: null, revokedAt: null,
+  expiresAt: { gt: now } }, data: { usedAt, usedById } })` (count 0 = already
+  used/revoked/expired); admit the user `WHERE status = 'PENDING' AND phone =
+  toPhone`; then delete the person's `JoinRequest` (any status; its
+  confirmations cascade), since the invite is a separate door and a declined
+  requester may still be invited. Any step that finds nothing rolls the whole
+  transaction back. `usedById @unique` forbids reuse.
+- An invite works only while its inviter is `ACTIVE`; a removed inviter's
+  invites preview as `{valid:false}` and redeem as `invite_not_valid`.
+- No text goes to a number that belongs to a member, a removed member, or a
+  blocked identity; the response is the same `201` either way. The lookup and
+  the send both run in `after()`, so the response takes the same work for
+  every number.
+- The invitee name follows `src/lib/personName.ts` (text-safe); the text names
+  the inviter by first name.
 
 ### 5.4 Join requests
 

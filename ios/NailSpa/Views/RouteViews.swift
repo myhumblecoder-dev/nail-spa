@@ -7,8 +7,15 @@ struct RouteDestinationView: View {
     let destination: Destination
 
     var body: some View {
-        TabPlaceholder(title: title, detail: detail)
-            .accessibilityIdentifier("route.\(identifier)")
+        switch destination {
+        case .day(let date):
+            // S9.6: the day pushed by the Calendar and by `/owner/calendar/<date>`.
+            DayDetailView(date: date)
+                .accessibilityIdentifier("route.\(identifier)")
+        default:
+            TabPlaceholder(title: title, detail: detail)
+                .accessibilityIdentifier("route.\(identifier)")
+        }
     }
 
     private var title: String {

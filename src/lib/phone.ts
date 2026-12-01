@@ -1,5 +1,6 @@
 import { normalizePhone } from '@/lib/membership'
 import { hit } from '@/lib/rateLimit'
+import { personName as sharedPersonName } from '@/lib/personName'
 
 /**
  * The caller's own phone, as a client screen may show it: the last four
@@ -25,13 +26,13 @@ export function usPhone(input: unknown): string | null {
   return phone && /^\+1\d{10}$/.test(phone) ? phone : null
 }
 
-export const NAME_MAX = 60
-
-/** The name typed at the phone step: trimmed, inner spaces collapsed, 1–60 characters. */
+/**
+ * The name typed at the phone step, 1–60 characters. It becomes the inviter's
+ * name in invite texts, so it follows the shared rule for anything quoted in
+ * a text (src/lib/personName.ts): no links, digits or line breaks.
+ */
 export function personName(input: unknown): string | null {
-  if (typeof input !== 'string') return null
-  const name = input.trim().replace(/\s+/g, ' ')
-  return name.length >= 1 && name.length <= NAME_MAX ? name : null
+  return sharedPersonName(input, { min: 1 })
 }
 
 /** Twilio Verify codes are 4–10 digits; anything else cannot be one, so it is not sent on. */
