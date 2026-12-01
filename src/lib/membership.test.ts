@@ -13,6 +13,7 @@ import {
   isBlocked,
   nameSimilarity,
   matchMember,
+  bestMember,
   admissionStage,
 } from './membership'
 
@@ -259,6 +260,45 @@ describe('matchMember', () => {
 
   it('returns null on a tie rather than ask the wrong person about the requester', () => {
     expect(matchMember('Jon Park', members)).toBeNull()
+  })
+})
+
+describe('bestMember', () => {
+  const members = [
+    { id: 'm1', name: 'Sarah Smith' },
+    { id: 'm3', name: 'John Park' },
+    { id: 'm4', name: 'Joan Park' },
+  ]
+
+  it('says why there is no match: nobody close enough', () => {
+    expect(bestMember('Bob Jones', members)).toEqual({ kind: 'none', reason: 'no_candidate' })
+  })
+
+  it('says why there is no match: a tie for best', () => {
+    expect(bestMember('Jon Park', members)).toEqual({ kind: 'none', reason: 'tie' })
+  })
+
+  it('returns the winner and its score', () => {
+    expect(bestMember('John Park', members)).toMatchObject({ kind: 'match', member: { id: 'm3' }, score: 1 })
+  })
+
+  it('a later higher score clears an earlier tie', () => {
+    const list = [
+      { id: 'a', name: 'Jon Parks' },
+      { id: 'b', name: 'Jon Parke' },
+      { id: 'c', name: 'Jon Park' },
+    ]
+    expect(bestMember('Jon Park', list)).toMatchObject({ kind: 'match', member: { id: 'c' } })
+  })
+
+  it('takes a scorer, so callers can add rules without forking the tie logic', () => {
+    const score = (_typed: string, name: string) => (name.startsWith('J') ? 0.8 : 0)
+    expect(bestMember('x', members, score)).toEqual({ kind: 'none', reason: 'tie' })
+    expect(bestMember('x', [members[0], members[1]], score)).toMatchObject({
+      kind: 'match',
+      member: { id: 'm3' },
+      score: 0.8,
+    })
   })
 })
 
