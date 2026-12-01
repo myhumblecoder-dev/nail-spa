@@ -7,6 +7,7 @@ import {
   formatStudioDate,
   addDays,
   formatTime,
+  isStudioDate,
 } from './studioTime'
 
 const NY = 'America/New_York'
@@ -129,5 +130,18 @@ describe('re-exports', () => {
   it('shares addDays and formatTime with booking.ts rather than duplicating them', () => {
     expect(addDays).toBe(booking.addDays)
     expect(formatTime).toBe(booking.formatTime)
+  })
+})
+
+describe('isStudioDate', () => {
+  it('accepts a real YYYY-MM-DD calendar date', () => {
+    expect(isStudioDate('2026-12-01')).toBe(true)
+    expect(isStudioDate('2028-02-29')).toBe(true)
+  })
+
+  it('rejects anything else, including dates that roll over', () => {
+    for (const bad of ['2026-02-30', '2026-13-01', '2026-12-1', '20261201', '2026-12-01T00:00:00Z', '', 'today']) {
+      expect(isStudioDate(bad)).toBe(false)
+    }
   })
 })
