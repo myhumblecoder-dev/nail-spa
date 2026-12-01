@@ -5,7 +5,9 @@ import { authenticate } from '@/lib/apiAuth'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    settings: { upsert: vi.fn() },
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
+    settings: { upsert: vi.fn(), findUniqueOrThrow: vi.fn() },
     service: { findMany: vi.fn(), aggregate: vi.fn(), create: vi.fn() },
   },
 }))
@@ -29,7 +31,10 @@ const req = (method: string, body?: unknown) =>
 
 beforeEach(() => {
   vi.resetAllMocks()
-  mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1, dayStartMinute: 540, dayEndMinute: 840 } as never)
+  const row = { termsVersion: 1, dayStartMinute: 540, dayEndMinute: 840 }
+  mockPrisma.settings.upsert.mockResolvedValue(row as never)
+  mockPrisma.settings.findUniqueOrThrow.mockResolvedValue(row as never)
+  mockPrisma.$transaction.mockImplementation(((fn: (t: typeof prisma) => unknown) => fn(prisma)) as never)
   mockAuthenticate.mockResolvedValue({ user: yoyo, via: 'bearer' } as never)
 })
 
@@ -65,6 +70,7 @@ describe('POST /api/v1/owner/services', () => {
 
     const res = await POST(req('POST', { name: 'Nail art', priceCents: 1500, durationMinutes: 30 }))
     expect(res.status).toBe(201)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect(await res.json()).toEqual({ service: created })
   })
 
@@ -76,6 +82,7 @@ describe('POST /api/v1/owner/services', () => {
   ])('refuses %s with 400 invalid_service', async (_name, body) => {
     const res = await POST(req('POST', body))
     expect(res.status).toBe(400)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
     const json = await res.json()
     expect(json.error).toBe('invalid_service')
     expect(typeof json.message).toBe('string')

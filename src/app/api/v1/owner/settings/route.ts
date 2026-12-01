@@ -13,7 +13,10 @@ export async function GET(request: Request) {
 }
 
 /**
- * Any subset of the editable fields → `200 {settings}`, or
+ * Send only the fields being changed, and only editable ones: read-only
+ * fields from the GET (`termsVersion`, `updatedAt`) and unknown keys are
+ * refused, and `timezone` is accepted only unchanged. Blank `studioTerms` are
+ * refused. → `200 {settings}`, or
  * `400 {error: "invalid_settings", message}` with nothing written. New
  * studioTerms bump termsVersion in the same write (ADR 0034), which sends
  * every member, Yoyo too, back to `needs_terms`. Existing bookings are never

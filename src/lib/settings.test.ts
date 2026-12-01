@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { getSettings, getSettingsCached, ownerSettingsDto, updateSettings, validateSettingsPatch } from './settings'
+import { getSettings, getSettingsCached, lockSettings, ownerSettingsDto, updateSettings, validateSettingsPatch } from './settings'
 import { prisma } from '@/lib/db'
 
 vi.mock('@/lib/db', () => ({
-  prisma: { settings: { upsert: vi.fn(), update: vi.fn() }, service: { findMany: vi.fn() } },
+  prisma: {
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
+    settings: { upsert: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
+    service: { findMany: vi.fn() },
+  },
 }))
 
 const mockPrisma = vi.mocked(prisma, true)
@@ -99,6 +104,7 @@ describe('validateSettingsPatch', () => {
     ['a phrase of 61 characters', { secretPhrase: 'x'.repeat(61) }],
     ['an empty studio name', { studioName: '   ' }],
     ['an empty owner name', { ownerName: '' }],
+    ['blank studio terms (owner ruling)', { studioTerms: '  \n ' }],
     ['a Venmo handle with spaces', { venmoHandle: 'yoyo nails' }],
     ['a different time zone (fixed in v1)', { timezone: 'America/Chicago' }],
     ['termsVersion (bumped only by a terms change)', { termsVersion: 9 }],
@@ -178,29 +184,66 @@ describe('validateSettingsPatch', () => {
   })
 })
 
-describe('updateSettings', () => {
+// A transaction client separate from `prisma`, so a test can tell a read or
+// write made inside the locked transaction from one made outside it.
+const tx = {
+  $queryRaw: vi.fn(),
+  settings: { upsert: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
+  service: { findMany: vi.fn() },
+}
+
+describe('lockSettings', () => {
   beforeEach(() => vi.resetAllMocks())
 
-  it('reads the row and the active menu, then writes only the validated fields', async () => {
-    mockPrisma.settings.upsert.mockResolvedValue(current as never)
-    mockPrisma.service.findMany.mockResolvedValue([{ durationMinutes: 60 }, { durationMinutes: 90 }] as never)
+  it('makes sure row 1 exists, locks it FOR UPDATE, then reads it under the lock', async () => {
+    tx.settings.findUniqueOrThrow.mockResolvedValue(current)
+    await expect(lockSettings(tx as never)).resolves.toBe(current)
+
+    const [strings] = tx.$queryRaw.mock.calls[0] as [TemplateStringsArray]
+    expect(strings.join('?')).toMatch(/SELECT .* FROM "Settings" WHERE "id" = 1 FOR UPDATE/)
+    expect(tx.settings.upsert.mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[0])
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.settings.findUniqueOrThrow.mock.invocationCallOrder[0])
+  })
+})
+
+describe('updateSettings', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    mockPrisma.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never)
+    tx.settings.findUniqueOrThrow.mockResolvedValue(current)
+  })
+
+  it('checks against the row read under the lock, and writes in the same transaction', async () => {
+    tx.service.findMany.mockResolvedValue([{ durationMinutes: 60 }, { durationMinutes: 90 }])
     const saved = { ...current, studioTerms: 'New', termsVersion: 4 }
-    mockPrisma.settings.update.mockResolvedValue(saved as never)
+    tx.settings.update.mockResolvedValue(saved)
 
     await expect(updateSettings({ studioTerms: 'New' })).resolves.toEqual({ ok: true, settings: saved })
-    expect(mockPrisma.service.findMany).toHaveBeenCalledWith({ where: { active: true }, select: { durationMinutes: true } })
-    expect(mockPrisma.settings.update).toHaveBeenCalledWith({
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.service.findMany.mock.invocationCallOrder[0])
+    expect(tx.service.findMany).toHaveBeenCalledWith({ where: { active: true }, select: { durationMinutes: true } })
+    expect(tx.settings.update).toHaveBeenCalledWith({
       where: { id: 1 },
       data: { studioTerms: 'New', termsVersion: { increment: 1 } },
     })
+    // Nothing read or written outside the transaction.
+    expect(mockPrisma.settings.upsert).not.toHaveBeenCalled()
+    expect(mockPrisma.settings.update).not.toHaveBeenCalled()
+  })
+
+  it('compares the terms with the locked row, so text another PATCH already saved does not bump again', async () => {
+    tx.settings.findUniqueOrThrow.mockResolvedValue({ ...current, studioTerms: 'New', termsVersion: 4 })
+    tx.service.findMany.mockResolvedValue([])
+    tx.settings.update.mockResolvedValue({ ...current, studioTerms: 'New', termsVersion: 4 })
+
+    await updateSettings({ studioTerms: 'New' })
+    expect(tx.settings.update).toHaveBeenCalledWith({ where: { id: 1 }, data: { studioTerms: 'New' } })
   })
 
   it('writes nothing when the patch is refused', async () => {
-    mockPrisma.settings.upsert.mockResolvedValue(current as never)
-    mockPrisma.service.findMany.mockResolvedValue([{ durationMinutes: 90 }] as never)
+    tx.service.findMany.mockResolvedValue([{ durationMinutes: 90 }])
 
     await expect(updateSettings({ dayStartMinute: 840, dayEndMinute: 540 })).resolves.toMatchObject({ ok: false })
-    expect(mockPrisma.settings.update).not.toHaveBeenCalled()
+    expect(tx.settings.update).not.toHaveBeenCalled()
   })
 })
 

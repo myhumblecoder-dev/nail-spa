@@ -9,8 +9,8 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { addDays, isStudioDate } from '@/lib/studioTime'
 
-/** Up to a year (a leap year's 366 days) per request: enough for a tax year, bounded for the query. */
-const MAX_SPAN_DAYS = 366
+/** Up to 366 days per request, counting both ends (a leap year): enough for a tax year, bounded for the query. */
+const MAX_DAYS = 366
 
 export const PAYMENT_SELECT = {
   id: true,
@@ -48,10 +48,10 @@ export type PaymentTotals = {
 
 export type PaymentsLog = { from: string; to: string; payments: PaymentDto[]; totals: PaymentTotals }
 
-/** Both dates real "YYYY-MM-DD" strings, `from` ≤ `to`, at most a year apart; else null. */
+/** Both dates real "YYYY-MM-DD" strings, `from` ≤ `to`, at most 366 days inclusive; else null. */
 export function paymentRange(from: string | null, to: string | null): { from: string; to: string } | null {
   if (!from || !to || !isStudioDate(from) || !isStudioDate(to)) return null
-  if (from > to || to > addDays(from, MAX_SPAN_DAYS)) return null
+  if (from > to || to > addDays(from, MAX_DAYS - 1)) return null
   return { from, to }
 }
 

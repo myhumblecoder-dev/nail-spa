@@ -22,8 +22,9 @@ non-positive step, so the bounds are a correctness matter, not only taste.
   - hours on the quarter hour, `dayStartMinute < dayEndMinute`, step ∈
     {15, 30, 60}, window 1–90 days, maxUpcoming 1–3, noShowLimit 1–5,
     inviteTtlDays 1–30, requestTimeoutHours 1–168, phrase 3–60 characters
-    after trimming; timezone accepted only unchanged; `termsVersion` and
-    unknown fields refused;
+    after trimming, studio terms non-blank after trimming (owner ruling);
+    timezone accepted only unchanged; `termsVersion` and unknown fields
+    refused, so a PATCH carries only the fields being changed;
   - a service's duration is a positive multiple of 15, its price ≥ 0;
   - **every active service fits the working day** (`durationMinutes ≤
     dayEndMinute − dayStartMinute`). Settings refuse hours shorter than the
@@ -31,6 +32,11 @@ non-positive step, so the bounds are a correctness matter, not only taste.
     lengthened or switched back on) longer than the day. Without this the
     service would have no start time, and an all-too-long menu would close
     every day ([0067](0067-booking-order-day-time-service.md)).
+  - **The check and the write are one transaction under the Settings row
+    lock** (`SELECT … FROM "Settings" WHERE id = 1 FOR UPDATE`), taken
+    first by every settings PATCH and every menu POST/PATCH. Otherwise a
+    shorter day and a longer service, each valid against what the other
+    read, could both commit.
 - **Existing bookings are never moved or cancelled by these edits.** A
   visit booked before a change of hours, step or window keeps its date and
   start, even if the new rules would not offer it; Yoyo cancels it herself
@@ -43,7 +49,9 @@ non-positive step, so the bounds are a correctness matter, not only taste.
   the service; switching to another service needs an active one.
 - New `studioTerms` (a different text) bump `termsVersion` in the same
   update ([0034](0034-versioned-terms-acceptance.md)); saving the same text
-  does not.
+  does not. The comparison is with the row read under the lock, so
+  concurrent PATCHes of the same new text bump once, and a late PATCH
+  carrying older text is a change that bumps, never a silent revert.
 
 ## Consequences
 

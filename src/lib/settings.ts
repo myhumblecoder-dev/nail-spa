@@ -1,4 +1,4 @@
-import type { Settings } from '@prisma/client'
+import type { Prisma, Settings } from '@prisma/client'
 import { cache } from 'react'
 import { z } from 'zod'
 import { prisma } from '@/lib/db'
@@ -61,7 +61,8 @@ const SettingsPatch = z
     noShowLimit: intIn(1, 5),
     inviteTtlDays: intIn(1, 30),
     requestTimeoutHours: intIn(1, 168),
-    studioTerms: z.string().trim().max(20_000),
+    // Never blank (owner ruling): members would be asked to accept nothing.
+    studioTerms: z.string().trim().min(1).max(20_000),
     // Venmo usernames: 5–30 letters, digits, hyphens and underscores. People
     // type the @, so it is dropped. Blank or null clears it.
     venmoHandle: z
@@ -149,16 +150,33 @@ export function ownerSettingsDto(s: Settings): OwnerSettingsDto {
   }
 }
 
-/** Reads, checks and writes Yoyo's settings edit. The saved row is owner-only. */
-export async function updateSettings(
-  body: unknown,
-): Promise<{ ok: true; settings: Settings } | { ok: false; message: string }> {
-  const [current, active] = await Promise.all([
-    getSettings(),
-    prisma.service.findMany({ where: { active: true }, select: { durationMinutes: true } }),
-  ])
-  const checked = validateSettingsPatch(body, current, active.map((s) => s.durationMinutes))
-  if (!checked.ok) return checked
-  const settings = await prisma.settings.update({ where: { id: 1 }, data: checked.data })
-  return { ok: true, settings }
+/**
+ * Inside a transaction: makes sure row 1 exists, takes its row lock, and
+ * reads it under the lock. Every owner write that checks Settings against the
+ * menu (or the menu against Settings) starts here, so a settings PATCH and a
+ * menu edit run one after the other: neither can pass its check against a
+ * value the other is about to change (ADR 0085). Plain reads are not blocked.
+ */
+export async function lockSettings(tx: Prisma.TransactionClient): Promise<Settings> {
+  await tx.settings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })
+  await tx.$queryRaw`SELECT "id" FROM "Settings" WHERE "id" = 1 FOR UPDATE`
+  return tx.settings.findUniqueOrThrow({ where: { id: 1 } })
+}
+
+/**
+ * Reads, checks and writes Yoyo's settings edit in one transaction under the
+ * Settings lock. The terms are compared with the locked row, so concurrent
+ * PATCHes of the same new text bump termsVersion once, and a PATCH carrying
+ * older text is a change (and a bump), never a silent revert. The saved row
+ * is owner-only.
+ */
+export function updateSettings(body: unknown): Promise<{ ok: true; settings: Settings } | { ok: false; message: string }> {
+  return prisma.$transaction(async (tx) => {
+    const current = await lockSettings(tx)
+    const active = await tx.service.findMany({ where: { active: true }, select: { durationMinutes: true } })
+    const checked = validateSettingsPatch(body, current, active.map((s) => s.durationMinutes))
+    if (!checked.ok) return checked
+    const settings = await tx.settings.update({ where: { id: 1 }, data: checked.data })
+    return { ok: true as const, settings }
+  })
 }

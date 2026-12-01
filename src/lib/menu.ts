@@ -10,7 +10,7 @@
 import type { Prisma, Settings } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '@/lib/db'
-import { getSettings } from '@/lib/settings'
+import { lockSettings } from '@/lib/settings'
 
 /** One menu item as Yoyo sees it: the client fields plus `active` and `sortOrder`. */
 export const OWNER_SERVICE_SELECT = {
@@ -101,30 +101,36 @@ export function listMenu(): Promise<OwnerServiceDto[]> {
   return prisma.service.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }], select: OWNER_SERVICE_SELECT })
 }
 
-/** Adds a service; without a sortOrder it goes to the end of the menu. */
-export async function createService(body: unknown): Promise<MenuResult> {
-  const checked = validateNewService(body, await getSettings())
-  if (!checked.ok) return invalid(checked.message)
+// Menu writes take the Settings lock first (settings.lockSettings), the same
+// lock a settings PATCH takes, so the hours a service is checked against
+// cannot shrink before it is saved, and two menu edits run one at a time.
 
-  let { sortOrder } = checked.data
-  if (sortOrder === undefined) {
-    const { _max } = await prisma.service.aggregate({ _max: { sortOrder: true } })
-    sortOrder = _max.sortOrder === null ? 0 : _max.sortOrder + 1
-  }
-  const service = await prisma.service.create({ data: { ...checked.data, sortOrder }, select: OWNER_SERVICE_SELECT })
-  return { ok: true, service }
+/** Adds a service; without a sortOrder it goes to the end of the menu. */
+export function createService(body: unknown): Promise<MenuResult> {
+  return prisma.$transaction(async (tx): Promise<MenuResult> => {
+    const checked = validateNewService(body, await lockSettings(tx))
+    if (!checked.ok) return invalid(checked.message)
+
+    let { sortOrder } = checked.data
+    if (sortOrder === undefined) {
+      const { _max } = await tx.service.aggregate({ _max: { sortOrder: true } })
+      sortOrder = _max.sortOrder === null ? 0 : _max.sortOrder + 1
+    }
+    const service = await tx.service.create({ data: { ...checked.data, sortOrder }, select: OWNER_SERVICE_SELECT })
+    return { ok: true, service }
+  })
 }
 
 /** Edits a service. Bookings already made keep their snapshot (ADR 0046). */
-export async function updateService(id: string, body: unknown): Promise<MenuResult> {
-  const [current, settings] = await Promise.all([
-    prisma.service.findUnique({ where: { id }, select: OWNER_SERVICE_SELECT }),
-    getSettings(),
-  ])
-  if (!current) return { ok: false, status: 404, error: 'not_found', message: "We couldn't find that service." }
+export function updateService(id: string, body: unknown): Promise<MenuResult> {
+  return prisma.$transaction(async (tx): Promise<MenuResult> => {
+    const settings = await lockSettings(tx)
+    const current = await tx.service.findUnique({ where: { id }, select: OWNER_SERVICE_SELECT })
+    if (!current) return { ok: false, status: 404, error: 'not_found', message: "We couldn't find that service." }
 
-  const checked = validateServicePatch(body, current, settings)
-  if (!checked.ok) return invalid(checked.message)
-  const service = await prisma.service.update({ where: { id }, data: checked.data, select: OWNER_SERVICE_SELECT })
-  return { ok: true, service }
+    const checked = validateServicePatch(body, current, settings)
+    if (!checked.ok) return invalid(checked.message)
+    const service = await tx.service.update({ where: { id }, data: checked.data, select: OWNER_SERVICE_SELECT })
+    return { ok: true, service }
+  })
 }

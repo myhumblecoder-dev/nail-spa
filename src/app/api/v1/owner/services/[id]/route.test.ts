@@ -5,7 +5,9 @@ import { authenticate } from '@/lib/apiAuth'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    settings: { upsert: vi.fn() },
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
+    settings: { upsert: vi.fn(), findUniqueOrThrow: vi.fn() },
     service: { findUnique: vi.fn(), update: vi.fn() },
     booking: { update: vi.fn(), updateMany: vi.fn() },
   },
@@ -33,7 +35,10 @@ const patch = (body: unknown, id = 'svc_gel') =>
 
 beforeEach(() => {
   vi.resetAllMocks()
-  mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1, dayStartMinute: 540, dayEndMinute: 840 } as never)
+  const row = { termsVersion: 1, dayStartMinute: 540, dayEndMinute: 840 }
+  mockPrisma.settings.upsert.mockResolvedValue(row as never)
+  mockPrisma.settings.findUniqueOrThrow.mockResolvedValue(row as never)
+  mockPrisma.$transaction.mockImplementation(((fn: (t: typeof prisma) => unknown) => fn(prisma)) as never)
   mockPrisma.service.findUnique.mockResolvedValue(gel as never)
   mockAuthenticate.mockResolvedValue({ user: yoyo, via: 'bearer' } as never)
 })
@@ -51,6 +56,7 @@ describe('PATCH /api/v1/owner/services/[id]', () => {
     mockPrisma.service.update.mockResolvedValue({ ...gel, priceCents: 5000 } as never)
     const res = await patch({ priceCents: 5000 })
     expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect(await res.json()).toEqual({ service: { ...gel, priceCents: 5000 } })
     expect(mockPrisma.service.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 'svc_gel' }, data: { priceCents: 5000 } }),
@@ -70,6 +76,7 @@ describe('PATCH /api/v1/owner/services/[id]', () => {
     mockPrisma.service.findUnique.mockResolvedValue(null)
     const res = await patch({ priceCents: 1 }, 'svc_nope')
     expect(res.status).toBe(404)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect((await res.json()).error).toBe('not_found')
   })
 
@@ -81,6 +88,7 @@ describe('PATCH /api/v1/owner/services/[id]', () => {
   ])('refuses %s with 400 invalid_service', async (_name, body) => {
     const res = await patch(body)
     expect(res.status).toBe(400)
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect((await res.json()).error).toBe('invalid_service')
     expect(mockPrisma.service.update).not.toHaveBeenCalled()
   })

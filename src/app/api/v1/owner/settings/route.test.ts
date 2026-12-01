@@ -4,7 +4,12 @@ import { prisma } from '@/lib/db'
 import { authenticate } from '@/lib/apiAuth'
 
 vi.mock('@/lib/db', () => ({
-  prisma: { settings: { upsert: vi.fn(), update: vi.fn() }, service: { findMany: vi.fn() } },
+  prisma: {
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
+    settings: { upsert: vi.fn(), update: vi.fn(), findUniqueOrThrow: vi.fn() },
+    service: { findMany: vi.fn() },
+  },
 }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 
@@ -47,6 +52,8 @@ const req = (method: string, body?: unknown) =>
 beforeEach(() => {
   vi.resetAllMocks()
   mockPrisma.settings.upsert.mockResolvedValue(row as never)
+  mockPrisma.settings.findUniqueOrThrow.mockResolvedValue(row as never)
+  mockPrisma.$transaction.mockImplementation(((fn: (t: typeof prisma) => unknown) => fn(prisma)) as never)
   mockPrisma.service.findMany.mockResolvedValue([{ durationMinutes: 60 }, { durationMinutes: 90 }] as never)
   mockAuthenticate.mockResolvedValue({ user: yoyo, via: 'bearer' } as never)
 })
@@ -108,6 +115,7 @@ describe('PATCH /api/v1/owner/settings', () => {
     ['a zero step', { slotStepMinutes: 0 }],
     ['a day shorter than the 90-minute service', { dayEndMinute: 600 }],
     ['termsVersion set by hand', { termsVersion: 7 }],
+    ['blank studio terms', { studioTerms: '   ' }],
   ])('refuses %s with 400 invalid_settings', async (_name, body) => {
     const res = await PATCH(req('PATCH', body))
     expect(res.status).toBe(400)

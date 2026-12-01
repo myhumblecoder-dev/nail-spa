@@ -12,8 +12,10 @@ describe('paymentRange', () => {
     expect(paymentRange('2026-11-01', '2026-11-01')).toEqual({ from: '2026-11-01', to: '2026-11-01' })
   })
 
-  it('allows up to a year and a day (a leap year), no more', () => {
-    expect(paymentRange('2026-01-01', '2027-01-01')).not.toBeNull()
+  it('allows at most 366 days counting both ends (a leap year), no more', () => {
+    expect(paymentRange('2028-01-01', '2028-12-31')).not.toBeNull() // 366 days
+    expect(paymentRange('2026-01-01', '2027-01-01')).not.toBeNull() // 366 days
+    expect(paymentRange('2026-01-01', '2027-01-02')).toBeNull() // 367 days
     expect(paymentRange('2026-01-01', '2027-01-03')).toBeNull()
   })
 

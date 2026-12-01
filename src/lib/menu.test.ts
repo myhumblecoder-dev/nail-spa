@@ -4,7 +4,9 @@ import { prisma } from '@/lib/db'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    settings: { upsert: vi.fn() },
+    $transaction: vi.fn(),
+    $queryRaw: vi.fn(),
+    settings: { upsert: vi.fn(), findUniqueOrThrow: vi.fn() },
     service: { findMany: vi.fn(), findUnique: vi.fn(), aggregate: vi.fn(), create: vi.fn(), update: vi.fn() },
   },
 }))
@@ -86,7 +88,33 @@ describe('validateServicePatch', () => {
 describe('menu I/O', () => {
   beforeEach(() => {
     vi.resetAllMocks()
-    mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1, ...day } as never)
+    // The transaction client is the same mock: what matters is the lock order.
+    mockPrisma.$transaction.mockImplementation(((fn: (t: typeof prisma) => unknown) => fn(prisma)) as never)
+    mockPrisma.settings.findUniqueOrThrow.mockResolvedValue({ termsVersion: 1, ...day } as never)
+  })
+
+  const lockedFirst = (write: { mock: { invocationCallOrder: number[] } }) => {
+    const [strings] = mockPrisma.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray]
+    expect(strings.join('?')).toMatch(/FROM "Settings" WHERE "id" = 1 FOR UPDATE/)
+    expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(write.mock.invocationCallOrder[0])
+  }
+
+  it('checks a new service against the hours read under the Settings lock, in one transaction', async () => {
+    mockPrisma.settings.findUniqueOrThrow.mockResolvedValue({ dayStartMinute: 540, dayEndMinute: 600 } as never)
+    await expect(createService({ name: 'Full set', priceCents: 1, durationMinutes: 90 })).resolves.toMatchObject({
+      ok: false,
+      error: 'invalid_service',
+    })
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockPrisma.service.create).not.toHaveBeenCalled()
+  })
+
+  it('checks a service edit against the hours read under the Settings lock', async () => {
+    mockPrisma.settings.findUniqueOrThrow.mockResolvedValue({ dayStartMinute: 540, dayEndMinute: 600 } as never)
+    mockPrisma.service.findUnique.mockResolvedValue(gel as never)
+    await expect(updateService('svc_gel', { durationMinutes: 90 })).resolves.toMatchObject({ ok: false })
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockPrisma.service.update).not.toHaveBeenCalled()
   })
 
   it('lists every service, inactive too, in the menu order', async () => {
@@ -108,6 +136,7 @@ describe('menu I/O', () => {
       data: { name: 'Nail art', priceCents: 1500, durationMinutes: 30, active: true, sortOrder: 4 },
       select: OWNER_SERVICE_SELECT,
     })
+    lockedFirst(mockPrisma.service.create)
   })
 
   it('starts an empty menu at sortOrder 0', async () => {
@@ -139,6 +168,7 @@ describe('menu I/O', () => {
       data: { priceCents: 5000 },
       select: OWNER_SERVICE_SELECT,
     })
+    lockedFirst(mockPrisma.service.update)
   })
 
   it('is 404 for an unknown service', async () => {
