@@ -34,6 +34,7 @@ const sms: Record<string, string> = {
   requestDeclined: copy.requestDeclinedText(studio),
   removed: copy.removedText(studio),
   bookingPaused: copy.bookingPausedText(studio),
+  signInAdded: copy.signInAddedText(studio),
 }
 
 const push: Record<string, copy.PushCopy> = {
@@ -48,6 +49,7 @@ const push: Record<string, copy.PushCopy> = {
   messageFromOwner: copy.messageFromOwnerPush(studio, { text: 'See you soon' }),
   memberAsk: copy.memberAskPush({ requesterName: 'Kara Lee' }),
   cancelledByOwner: copy.cancelledByOwnerPush(studio, { date: '2026-12-04' }),
+  ownerSignInAdded: copy.ownerSignInAddedPush(studio),
 }
 
 describe('SMS copy (ux-design §6.1)', () => {
@@ -90,6 +92,13 @@ describe('SMS copy (ux-design §6.1)', () => {
     expect(sms.removed).toBe(
       "Yoyo's: your account has been closed and upcoming visits cancelled. Thanks for coming in."
     )
+    expect(sms.signInAdded).toBe(
+      "Yoyo's: a new sign-in was added to your Yoyo's account. If this wasn't you, message Yoyo."
+    )
+    expect(push.ownerSignInAdded).toEqual({
+      title: 'New sign-in',
+      body: "A new sign-in was added to your Yoyo's account.",
+    })
     expect(sms.bookingPaused).toBe(
       "Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out."
     )
