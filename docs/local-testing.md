@@ -176,6 +176,29 @@ No-show (Calendar, or Today's "Needs you"). Close a day in Calendar or Settings 
 Days off; a day with a booking refuses until you cancel it. Clear Mia's pause
 from People › Clients › Mia: her no-show count resets to 0.
 
+The same with `curl` (S9.3 API):
+
+```bash
+signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
+OWNER=$(signin persona_owner); KARA=$(signin persona_l1)
+H="authorization: Bearer $OWNER"
+curl -s "localhost:3000/api/v1/owner/today" -H "$H" | jq            # date, booking, needsYou.unpaid
+curl -s "localhost:3000/api/v1/owner/calendar?from=$(date +%F)&to=$(date -v+28d +%F)" -H "$H" | jq '.days[] | select(.booking or .closed)'
+curl -s -X PATCH localhost:3000/api/v1/owner/bookings/bk_mia_last_week -H "$H" \
+  -H 'content-type: application/json' -d '{"action":"paid"}' | jq          # paidAt set; "unpaid" clears it
+curl -s -X PUT localhost:3000/api/v1/owner/closed-days/$(date -v+1d +%F) -H "$H"   # 409 day_has_booking (Kara)
+curl -s -X PATCH localhost:3000/api/v1/owner/bookings/bk_kara_tomorrow -H "$H" \
+  -H 'content-type: application/json' -d '{"action":"cancel"}'               # Kara gets "Yoyo has had to cancel"
+curl -s "localhost:3000/api/v1/owner/today" -H "authorization: Bearer $KARA"   # 403 forbidden
+```
+
+`no_show` and `complete` need a visit whose start time has passed: book one as a
+client, then move the dev clock to that day. The miss that reaches
+`noShowLimit` (2) pauses the client and texts "we missed you"; repeating an
+action a visit already has is a no-op, so a double tap never counts twice.
+`{"action":"complete"}` on that no-show undoes it: the count drops by one, the
+pause lifts, and the client gets no text.
+
 **Messages** — as Kara send a message; as Yoyo reply. Both sides update on open
 (and on push, §5).
 
@@ -251,7 +274,11 @@ To see pushes **in the Simulator**, including what a tap opens:
 
 - Start the server with `SIM_PUSH=1`; each fake push is also sent with
   `xcrun simctl push booted dev.myhumblecoder.nailspa <payload>`. Allow
-  notifications in the app first.
+  notifications in the app first. `simctl push` targets the booted
+  Simulator, not a user: owner pushes for the seeded `dev-owner-device`
+  ("New booking", "Booking moved", "Cancelled") pop up there too, even while a
+  client persona is signed in. That is the fake, not a leak; check who a push
+  was for in the outbox.
 - Or send one by hand: `scripts/sim-push.sh /owner/requests/<id> "New request" "Priya Shah wants to join"`
   writes a payload with the `route` key and pushes it.
 

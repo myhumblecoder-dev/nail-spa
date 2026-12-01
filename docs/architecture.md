@@ -402,9 +402,10 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 
 | Method & path | Purpose |
 |---|---|
-| `GET owner/calendar?from&to` | Bookings with client names, closed days |
-| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` |
-| `PUT owner/closed-days/[date]`, `DELETE` | Close / reopen a day (or a range via several PUTs); refuses a day with a held booking until it is cancelled |
+| `GET owner/calendar?from&to` | `{days: [{date, closed, closedNote?, booking?}]}` for every date in the range (default today → window end; at most 92 days; `400 invalid_date`, `400 invalid_range`). `booking` is `ownerBookingDto` `{id, clientId, clientName, date, startMinute, serviceName, durationMinutes, priceCents, status, paidAt}`: the visit holding the day, else its latest no-show; never cancelled ones or the demo account's |
+| `GET owner/today` | `{date, closed, closedNote?, booking?, notesCount, needsYou: {requests, unpaid: [{bookingId, clientName, priceCents, date}], unreadThreads}}`. `notesCount` = Yoyo's notes on today's client; `requests` = requests `WITH_OWNER`; `unpaid` = every visit that has happened (ended or completed) and isn't paid, latest first; `unreadThreads` is 0 until S10.1 |
+| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` → `200 {booking}` (`ownerBookingDto`). Legal moves are `ownerTransition` ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)): cancel a `BOOKED` visit from today on (texts and pushes the client); complete / no-show a `BOOKED` visit whose start time has passed (studio time); `complete` on a `NO_SHOW` undoes a mistaken no-show (count − 1, pause lifted below the limit, day not re-held, nothing sent); paid a `BOOKED` or `COMPLETED` one whose day has come (no prepayment); unpaid any. Anything else `409 bad_transition`; repeating what it already is is a `200` no-op. Unknown id `404 not_found`; bad body `400 invalid_body` |
+| `PUT owner/closed-days/[date]` `{note?}`, `DELETE` | Close → `200 {date, closed: true, closedNote?}` / reopen → `200 {date, closed: false}` a day (a range is several PUTs). `409 day_has_booking` while a `BOOKED` visit holds it: Yoyo cancels it first, which tells the client. `400 invalid_date`, `400 invalid_body` (note over 200 characters) |
 | `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
@@ -474,12 +475,24 @@ The invariants that matter:
   and no evening cut-off in v1 ([ADR 0007](adrs/0007-today-is-not-bookable.md)).
   Clients cannot change or cancel a same-day visit in the app; they message Yoyo.
 - **Per-client rules** (max upcoming, paused, window) are checked in an
-  interactive transaction that first takes `SELECT ... FOR UPDATE` on the
-  client's `User` row, so a double-tap cannot create two upcoming bookings.
-  This lives in `src/lib/bookingService.ts`; texts and pushes go out only
-  after the commit. Upcoming means `BOOKED` from today on. Each client change
-  bumps `Booking.changeCount`, which names its notices
-  (`booking-change:<id>:<n>`, [ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)).
+  interactive transaction that first takes `SELECT ... FOR NO KEY UPDATE` on
+  the client's `User` row, so a double-tap cannot create two upcoming bookings
+  (NO KEY: it doesn't block the key-share lock a `Booking` or `Notice` insert
+  for that user takes). This lives in `src/lib/bookingService.ts`; texts and
+  pushes go out only after the commit. Upcoming means `BOOKED` from today on.
+  Each client change bumps `Booking.changeCount`, which names its notices
+  (`booking-change:<id>:<n>`, [ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md));
+  a change whose `n` is no longer the booking's latest after the commit, or
+  whose visit is no longer `BOOKED` (cancelled meanwhile), sends nothing, so
+  texts never arrive out of order and "moved" never follows "cancelled"
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
+- **One client per day, `dayHold`:** every `COMPLETED` visit holds its day
+  except an undone no-show (below), which stays released
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md) supersedes
+  [ADR 0045](adrs/0045-one-client-per-day-unique-dayhold.md) in that part).
+- **A paused client can cancel but not move a visit**, on purpose: cancelling
+  only gives a day back; moving books a day, which the pause refuses
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
 - **The service must end by `dayEndMinute`:** `startMinute + durationMinutes ≤
   dayEndMinute`, `startMinute ≥ dayStartMinute`,
   `(startMinute − dayStartMinute) % slotStepMinutes == 0`. Pure function,
@@ -487,12 +500,24 @@ The invariants that matter:
   last slot in a 9–14 day).
 - **Snapshots:** `serviceName`, `durationMinutes`, `priceCents` are copied onto
   the booking. A menu edit never rewrites history or the Venmo amount.
-- Closing a day refuses while a held booking exists; Yoyo cancels it first
-  (which notifies the client). No silent cancellations.
+- Closing a day refuses (`409 day_has_booking`) while a `BOOKED` visit holds
+  it; Yoyo cancels it first (which notifies the client). No silent
+  cancellations. A booking write and a close of the same day both take a
+  per-day advisory lock (`lockDay`) before checking, so they can't both pass
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
+- Yoyo's booking actions follow one table (`ownerTransition` in `booking.ts`):
+  only a `BOOKED` visit gets an outcome; done or no-show only once its start
+  time has passed (studio time); paid only once its day has come (payment is
+  in person, no prepayment in v1); asking for the outcome a visit already has
+  is a no-op, so a double tap never counts two no-shows.
 - No-show: owner marks `NO_SHOW` → `noShowCount++`; at `noShowLimit`,
   `bookingPaused = true`. Clearing the pause is a separate owner action
   (`clear-pause`) that resets **both** (`noShowCount = 0`,
   `bookingPaused = false`): a fresh start ([ADR 0006](adrs/0006-no-show-pause.md)).
+  A no-show marked by mistake is undone by marking the visit complete: the
+  count drops by one (not below 0), the pause lifts once below the limit, and
+  the visit is `COMPLETED` without re-holding its day (the one `COMPLETED`
+  visit with `dayHold = null`, [ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
 
 ### 5.3 Invites
 
