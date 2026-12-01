@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT, bookingDto, BOOKING_SELECT, termsDto } from './dto'
+import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT, bookingDto, BOOKING_SELECT, termsDto, inviteDto } from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
 const settings = { termsVersion: 1 }
@@ -257,5 +257,32 @@ describe('bookingDto', () => {
     expect(paid).toMatchObject({ paid: true, canPay: false })
     expect(bookingDto({ ...row, date: '2026-11-20', status: 'CANCELLED' as never }, at).canPay).toBe(false)
     expect(bookingDto({ ...row, date: '2026-11-20', status: 'NO_SHOW' as never }, at).canPay).toBe(false)
+  })
+})
+
+describe('inviteDto', () => {
+  const NOW = new Date('2026-12-01T15:00:00Z')
+  const row = {
+    id: 'inv_1',
+    codeHash: 'deadbeef',
+    inviterId: 'persona_l1',
+    inviteeName: 'Lee Wong',
+    toPhone: '+15555550107',
+    expiresAt: new Date('2026-12-08T15:00:00Z'),
+    revokedAt: null,
+    usedAt: null,
+    usedById: null,
+    createdAt: NOW,
+  }
+
+  it('names its four fields: never the code hash, the number or who used it', () => {
+    expect(inviteDto(row, NOW)).toEqual({ id: 'inv_1', name: 'Lee Wong', state: 'sent', expiresAt: '2026-12-08T15:00:00.000Z' })
+  })
+
+  it('shows joined, expired and revoked', () => {
+    const used = { ...row, usedAt: NOW, usedById: 'persona_newcomer' }
+    expect(inviteDto(used, NOW).state).toBe('joined')
+    expect(inviteDto(row, new Date('2026-12-09T00:00:00Z')).state).toBe('expired')
+    expect(inviteDto({ ...row, revokedAt: NOW }, NOW).state).toBe('revoked')
   })
 })

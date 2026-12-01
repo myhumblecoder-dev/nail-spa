@@ -96,3 +96,4 @@ link to it.
 | [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted | Data & time |
 | [0085](0085-owner-settings-edits-never-move-bookings.md) | Owner settings and menu edits are validated up front and never move or cancel a booking | Accepted | Data & time |
 | [0086](0086-phone-step-outcomes-and-attempt-limits.md) | The phone step: a blocked number removes a newcomer, links merge under one lock and are announced, limits never lock a number out for long | Accepted | Auth & security |
+| [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md) | Invites: redeem in one locked transaction, only while the inviter is a member; no text to removed or blocked numbers | Accepted | Data & time |

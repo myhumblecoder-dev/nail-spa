@@ -1,7 +1,8 @@
-import type { Prisma, Settings } from '@prisma/client'
+import type { Invite, Prisma, Settings } from '@prisma/client'
 import { admissionStage, canInvite, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
 import { maskPhone } from '@/lib/phone'
+import { inviteListState, type InviteListState } from '@/lib/invites'
 
 // Every client response is built here from an explicit select, never a raw
 // row (ADR 0036). Each builder names its output fields one by one, so a field
@@ -233,5 +234,24 @@ export function ownerBookingDto(booking: OwnerBookingRow): OwnerBookingDto {
     priceCents: booking.priceCents,
     status: booking.status,
     paidAt: booking.paidAt ? booking.paidAt.toISOString() : null,
+  }
+}
+
+/**
+ * `GET/POST /api/v1/invites`, `DELETE /api/v1/invites/[id]`: what the inviter
+ * sees. Never the code hash, the friend's number (other people's phones are
+ * owner-only) or who used it.
+ */
+export type InviteDto = { id: string; name: string; state: InviteListState; expiresAt: string }
+
+export function inviteDto(
+  invite: Pick<Invite, 'id' | 'inviteeName' | 'expiresAt' | 'usedAt' | 'revokedAt'>,
+  now: Date
+): InviteDto {
+  return {
+    id: invite.id,
+    name: invite.inviteeName,
+    state: inviteListState(invite, now),
+    expiresAt: invite.expiresAt.toISOString(),
   }
 }
