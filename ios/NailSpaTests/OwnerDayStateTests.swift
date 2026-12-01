@@ -261,35 +261,4 @@ final class OwnerDayStateTests: XCTestCase {
         XCTAssertEqual(result.closed, [])
         XCTAssertEqual(result.message, "Nothing closed. Stopped at Fri 4 Dec: Something went wrong on our side. Please try again.")
     }
-
-    // MARK: - Routes (ux §4.10)
-
-    func testOwnerDestinations() {
-        XCTAssertEqual(OwnerDestination(path: "/owner/today"), .today)
-        XCTAssertEqual(OwnerDestination(path: "/owner/calendar"), .calendar(date: nil))
-        XCTAssertEqual(OwnerDestination(path: "/owner/calendar/2026-12-04"), .calendar(date: "2026-12-04"))
-        XCTAssertNil(OwnerDestination(path: "/owner/calendar/2026-13-40"))
-        XCTAssertNil(OwnerDestination(path: "/visit"))
-    }
-}
-
-/// Opening a destination selects its tab and, for a date, pushes that day.
-@MainActor
-final class OwnerNavigationTests: XCTestCase {
-    func testOpeningADayShowsCalendarWithThatDay() {
-        let nav = OwnerNavigation()
-        nav.open(.calendar(date: "2026-12-04"))
-        XCTAssertEqual(nav.tab, .calendar)
-        XCTAssertEqual(nav.calendarPath, ["2026-12-04"])
-        XCTAssertEqual(nav.calendarMonth, "2026-12")
-    }
-
-    func testOpeningTodayOrTheCalendarRootPopsToIt() {
-        let nav = OwnerNavigation()
-        nav.open(.calendar(date: "2026-12-04"))
-        nav.open(.calendar(date: nil))
-        XCTAssertEqual(nav.calendarPath, [])
-        nav.open(.today)
-        XCTAssertEqual(nav.tab, .today)
-    }
 }

@@ -1,21 +1,29 @@
 import SwiftUI
 
-/// Owner mode: five tabs, Today first (ux-design §3.4, ADR 0065).
+/// Owner mode: five tabs, Today first (ux-design §3.4, ADR 0065). The
+/// selected tab and each tab's stack live in the `Router`, so a push tap or
+/// link can land on People › Requests › that card.
 struct OwnerTabs: View {
     let tabs: [OwnerTab]
-    /// Tab, calendar month and pushed day in one place, so a link or push tap
-    /// (`OwnerDestination`, routed by S4.3) lands on the same state the taps move.
-    @State private var nav = OwnerNavigation()
+    @Environment(Router.self) private var router
 
     var body: some View {
-        TabView(selection: $nav.tab) {
+        @Bindable var router = router
+        TabView(selection: $router.ownerTab) {
             ForEach(tabs, id: \.self) { tab in
-                root(for: tab)
-                    .tabItem { Label(tab.title, systemImage: tab.systemImage) }
-                    .tag(tab)
+                NavigationStack(path: path(for: tab)) {
+                    root(for: tab)
+                        .navigationDestination(for: Destination.self) { RouteDestinationView(destination: $0) }
+                }
+                .tabItem { Label(tab.title, systemImage: tab.systemImage) }
+                .tag(tab)
             }
         }
-        .environment(nav)
+        .routeBanner()
+    }
+
+    private func path(for tab: OwnerTab) -> Binding<[Destination]> {
+        Binding(get: { router.ownerPaths[tab] ?? [] }, set: { router.ownerPaths[tab] = $0 })
     }
 
     @ViewBuilder
@@ -35,16 +43,14 @@ private struct OwnerSettingsView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Account") {
-                    Button("Sign out") { Task { await appState.signOut() } }
-                }
-                #if DEBUG
-                DeveloperSection()
-                #endif
+        List {
+            Section("Account") {
+                Button("Sign out") { Task { await appState.signOut() } }
             }
-            .navigationTitle("Settings")
+            #if DEBUG
+            DeveloperSection()
+            #endif
         }
+        .navigationTitle("Settings")
     }
 }

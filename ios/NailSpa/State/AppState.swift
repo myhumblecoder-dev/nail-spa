@@ -52,7 +52,18 @@ final class AppState {
     func refresh() async {
         do {
             phase = .signedIn(try await api.me())
-        } catch APIError.unauthorized, APIError.notSignedIn {
+        } catch APIError.unauthorized {
+            // APIClient clears the token only if the 401 was for the session
+            // still stored. A token left behind is a newer sign-in that landed
+            // while this request was in flight, so this 401 says nothing about
+            // it: load `/me` with that one instead of signing the user out.
+            // (Each 401 for the stored token clears it, so this cannot loop.)
+            if tokenStore.read() != nil {
+                await refresh()
+            } else {
+                phase = .signedOut
+            }
+        } catch APIError.notSignedIn {
             phase = .signedOut
         } catch {
             Self.log.error("GET /api/v1/me failed: \(String(describing: error), privacy: .public)")

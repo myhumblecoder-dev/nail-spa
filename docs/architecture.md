@@ -224,8 +224,18 @@ laptop gets a fresh, empty `PENDING` user. When that user verifies a phone that
 onto the existing member, deletes the empty user, and re-issues the session for
 the member. Proof of the phone (a fresh Twilio code) is the proof of identity.
 
-- Only an empty user may be merged away (no request, no bookings, no messages).
-- If the phone belongs to a `REMOVED`/blocked identity: refuse, neutrally.
+- Only an empty user may be merged away (no request, no bookings, no messages,
+  no invites, notes or vouch questions); its accounts move, its sessions and
+  device tokens go with it, the member keeps their name. Anyone else gets
+  `409 phone_in_use`.
+- Every link texts the number ("a new sign-in was added to your … account"),
+  and the owner's existing devices also get a push, via `notify()`.
+- If the phone belongs to a `REMOVED`/blocked identity: refuse, neutrally. A
+  `PENDING` caller becomes `REMOVED` (the number is not stored), so `/me`
+  shows `removed`; an admitted member gets `403 phone_unavailable` and nothing
+  changes ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)).
+- Every claim runs under one Postgres advisory lock, so bootstrap and merge
+  decisions still hold when written (`src/lib/accountLink.ts`).
 - `Account` has `@@unique([provider, providerAccountId])`, so one Google
   identity can never end up on two members.
 - Settings also offers "Add Apple / Google sign-in" while signed in (same
@@ -365,8 +375,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo}` (`meDto`; `phoneMasked` like `•••-•••-0101`) |
 | `PATCH /api/v1/me` | S | Change name |
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
-| `POST /api/v1/phone/start` | S | `{phone}` → Twilio Verify send. Same response for every number |
-| `POST /api/v1/phone/check` | S | `{phone, code, name}` → sets phone; may link accounts (§2.4) |
+| `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
+| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name trimmed, 1–60) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes`, `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
 | `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
@@ -555,7 +565,18 @@ The invariants that matter:
   the max of the Levenshtein ratio and an order-insensitive token ratio
   ("Smith, Sarah" = "Sarah Smith"). The best score ≥ **0.75** wins. A **tie for
   best is no match**: asking the wrong member would show them the requester's
-  name. No model is involved in matching.
+  name. No model is involved in matching. `src/lib/nameMatch.ts` adds three
+  rules on top ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)):
+  a nickname table (`src/lib/nicknames.ts`: "Katie" = Katherine), first name +
+  last initial ("Kara L.", 0.9) and a first name alone (exactly 0.75, so two
+  members with that first name tie). Candidates are `ACTIVE` clients only:
+  never the owner or the App Review account.
+- **Same work on every path.** `submitJoinRequest` (`src/lib/joinRequests.ts`)
+  makes the same queries in the same order whatever the outcome; a `FILTERED`
+  request (wrong phrase, blocked identity, or over `join-request:ip`) stores its
+  confirmations with `memberId = null`, so no member query can surface it.
+  Member asks (`notify` key `vouch-ask:<confirmationId>`) are sent with
+  `after()`, once the `202` has gone, so a send's latency says nothing.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
@@ -736,10 +757,12 @@ future, only later.
 
 | Key | Limit | Response when hit |
 |---|---|---|
-| `phone-start:user:<id>` | 5 / hour, 10 / day | 429 `too_many_codes` |
-| `phone-start:phone:<hmac>` | 5 / day | same 429 (does not reveal whose number) |
+| `phone-start:user:<id>:hour` / `:day` | 5 / hour, 10 / day | 429 `too_many_codes` |
+| `phone-start:phone:<hmac>` | 3 / 10 min (short: anyone can fill it) | same 429 (does not reveal whose number) |
 | `phone-start:ip:<ip>` | 20 / day | same |
-| `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
+| `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
+| `phone-check:ip:<ip>` | 50 / day | same |
+| `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour | 429 |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
@@ -893,6 +916,20 @@ first. Session token in the Keychain,
   Next route with `Content-Type: application/json`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
   signed-out holds the code through sign-in, phone and terms, then redeems.
+- `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
+  `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
+  picks the tab and stack per role. A route that arrives before stage
+  `active` (signed out, onboarding, a cold-launch tap) is held and applied
+  once it is; routes for the other role open the landing tab like unknown
+  ones. `https` URLs count only on the API base URL's host; `nailspa://` is
+  handed to the Router only in Debug. `NotificationDelegate` is set in
+  `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
+  app is not lost, and shows banners in the foreground. A detail screen's 404
+  calls `Router.detailFetchFailed`, which pops to the tab root with the
+  ux-design §4.10 banner. Ids in routes must match `[A-Za-z0-9_-]{1,64}`
+  and dates must be real calendar dates, or the route is unknown.
+- **Rule:** a detail story that builds an API path from a routed id
+  percent-encodes it, even though the Router already restricts ids.
 - If the app is not installed, the same URL is a working web page. The website
   can do everything a client needs, so no "install the app" wall.
 
@@ -1326,9 +1363,19 @@ push with `simctl` from the script before launching).
    db:reset` with `--reset`, which Prisma lets only a person run; starts
    `next dev` with `DEV_AUTH=1` and fakes on `NAILSPA_UI_PORT` (default 3000),
    refusing up front if that port is taken; waits for
-   `GET /api/health`; runs `xcodebuild test -only-testing:NailSpaUITests` with
-   that URL (the tests pass it as `-APIBaseURL`); then stops the server it
-   started, and only that.
+   `GET /api/health`; builds once and runs `-only-testing:NailSpaUITests`
+   with that URL (the tests pass it as `-APIBaseURL`) in two passes:
+   everything but the push tap, then `scripts/sim-push.sh` sends a push to
+   the same simulator every 4 s while
+   `PushRouteUITests/testTappingAPushOpensItsRoute` opens the app as the
+   owner and taps the banner of one that arrives while the app is open (a
+   failed send fails the run). Taps from the lock screen or Notification
+   Center and a cold launch from a tap are not automated
+   ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)); then
+   stops the server it started, and only that. `NAILSPA_SIM_UDID` pins the
+   simulator when other checkouts share the first iPhone. A UI test that
+   does not sign in as a persona launches with `-UITestResetSession`, so it
+   never inherits the previous test's Keychain session.
 
 CI (`ios.yml`) runs `unit` only: GitHub's macOS runners have no Docker for the
 local Postgres. The UI smoke run is part of the Definition of Done for any

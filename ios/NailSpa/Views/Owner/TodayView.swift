@@ -4,7 +4,7 @@ import SwiftUI
 /// "Needs you" (requests, unpaid visits, unread messages) and tomorrow.
 struct TodayView: View {
     @Environment(AppState.self) private var appState
-    @Environment(OwnerNavigation.self) private var nav
+    @Environment(Router.self) private var router
 
     private enum Load: Equatable {
         case loading
@@ -17,25 +17,23 @@ struct TodayView: View {
     @State private var problem: String?
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    switch load {
-                    case .loading:
-                        skeleton
-                    case .failed(let message):
-                        OwnerErrorBanner(message: message) { Task { await reload() } }
-                    case .loaded(let today, let tomorrow):
-                        content(today, tomorrow: tomorrow)
-                    }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                switch load {
+                case .loading:
+                    skeleton
+                case .failed(let message):
+                    OwnerErrorBanner(message: message) { Task { await reload() } }
+                case .loaded(let today, let tomorrow):
+                    content(today, tomorrow: tomorrow)
                 }
-                .padding(Theme.gutter)
             }
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Today")
-            .refreshable { await reload() }
-            .task { await reload() }
+            .padding(Theme.gutter)
         }
+        .background(Theme.bg.ignoresSafeArea())
+        .navigationTitle("Today")
+        .refreshable { await reload() }
+        .task { await reload() }
     }
 
     @ViewBuilder
@@ -84,7 +82,7 @@ struct TodayView: View {
             if needs.requests > 0 {
                 row {
                     Button {
-                        nav.tab = .people
+                        router.ownerTab = .people
                     } label: {
                         Label(needs.requests == 1 ? "1 request ready" : "\(needs.requests) requests ready", systemImage: "person.badge.clock")
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -102,7 +100,7 @@ struct TodayView: View {
             if needs.unreadThreads > 0 {
                 row {
                     Button {
-                        nav.tab = .messages
+                        router.ownerTab = .messages
                     } label: {
                         Label(needs.unreadThreads == 1 ? "1 unread message" : "\(needs.unreadThreads) unread messages", systemImage: "bubble.left")
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

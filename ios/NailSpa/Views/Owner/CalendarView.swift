@@ -6,53 +6,48 @@ import SwiftUI
 /// (ux §7), since seven columns can't hold AX5 text.
 struct CalendarView: View {
     @Environment(AppState.self) private var appState
-    @Environment(OwnerNavigation.self) private var nav
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    /// "YYYY-MM" the grid shows; nil until the server's today is known.
+    @State private var month: String?
     @State private var today: String?
     @State private var days: [String: OwnerDay] = [:]
     @State private var loading = true
     @State private var problem: String?
 
     var body: some View {
-        @Bindable var nav = nav
-        NavigationStack(path: $nav.calendarPath) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let month = nav.calendarMonth {
-                        header(month)
-                        if let problem {
-                            OwnerErrorBanner(message: problem) { Task { await reload() } }
-                        }
-                        if !typeSize.isAccessibilitySize {
-                            grid(month)
-                                .redacted(reason: loading && days.isEmpty ? .placeholder : [])
-                        }
-                        agenda(month)
-                    } else if let problem {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let month {
+                    header(month)
+                    if let problem {
                         OwnerErrorBanner(message: problem) { Task { await reload() } }
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                     }
+                    if !typeSize.isAccessibilitySize {
+                        grid(month)
+                            .redacted(reason: loading && days.isEmpty ? .placeholder : [])
+                    }
+                    agenda(month)
+                } else if let problem {
+                    OwnerErrorBanner(message: problem) { Task { await reload() } }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 }
-                .padding(Theme.gutter)
             }
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Calendar")
-            .navigationDestination(for: String.self) { date in
-                DayDetailView(date: date)
-            }
-            .refreshable { await reload() }
-            .task(id: nav.calendarMonth) { await reload() }
-            // Back from a day: what she did there (cancel, close) shows here.
-            .onAppear { Task { await reload() } }
+            .padding(Theme.gutter)
         }
+        .background(Theme.bg.ignoresSafeArea())
+        .navigationTitle("Calendar")
+        .refreshable { await reload() }
+        .task(id: month) { await reload() }
+        // Back from a day: what she did there (cancel, close) shows here.
+        .onAppear { Task { await reload() } }
     }
 
     private func header(_ month: String) -> some View {
         HStack {
             Button {
-                nav.calendarMonth = StudioDates.addingMonths(-1, to: month)
+                self.month = StudioDates.addingMonths(-1, to: month)
             } label: {
                 Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
             }
@@ -65,7 +60,7 @@ struct CalendarView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
-                nav.calendarMonth = StudioDates.addingMonths(1, to: month)
+                self.month = StudioDates.addingMonths(1, to: month)
             } label: {
                 Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44)
             }
@@ -105,7 +100,7 @@ struct CalendarView: View {
         let day = days[date]
         let isToday = date == today
         let booking = day?.booking
-        return NavigationLink(value: date) {
+        return NavigationLink(value: Destination.day(date: date)) {
             VStack(spacing: 2) {
                 Text(String(Int(date.suffix(2)) ?? 0))
                     .font(.body.monospacedDigit().weight(isToday ? .bold : .regular))
@@ -161,7 +156,7 @@ struct CalendarView: View {
                     .foregroundStyle(Theme.secondary)
             }
             ForEach(shown, id: \.self) { date in
-                NavigationLink(value: date) { agendaRow(date) }
+                NavigationLink(value: Destination.day(date: date)) { agendaRow(date) }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("agenda.\(date)")
             }
@@ -209,17 +204,17 @@ struct CalendarView: View {
         loading = true
         defer { loading = false }
         do {
-            if today == nil || nav.calendarMonth == nil {
+            if today == nil || month == nil {
                 // The server's today, so the dev clock and the grid agree.
                 let serverToday = try await appState.api.ownerToday().date
                 today = serverToday
-                if nav.calendarMonth == nil { nav.calendarMonth = StudioDates.month(of: serverToday) }
+                if month == nil { month = StudioDates.month(of: serverToday) }
             }
-            guard let month = nav.calendarMonth else { return }
+            guard let month else { return }
             let range = StudioDates.monthRange(month)
             let loaded = try await appState.api.ownerCalendar(from: range.first, to: range.last)
             // A quick month change may have moved on while this loaded.
-            guard month == nav.calendarMonth else { return }
+            guard month == self.month else { return }
             days = Dictionary(loaded.map { ($0.date, $0) }, uniquingKeysWith: { _, new in new })
             problem = nil
         } catch is CancellationError {

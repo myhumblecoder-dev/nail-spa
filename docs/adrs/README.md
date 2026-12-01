@@ -93,5 +93,8 @@ link to it.
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md) | Data & time |
 | [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
 | [0080](0080-dev-jwks-override-with-committed-test-key.md) | Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE` | Accepted | Auth & security |
+| [0082](0082-router-held-routes-and-push-tap-ui-test.md) | The Router holds routes until stage active, sends other-role routes to the landing tab, and the push tap is UI-tested in a second pass | Accepted | Integrations |
 | [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted | Data & time |
 | [0085](0085-owner-settings-edits-never-move-bookings.md) | Owner settings and menu edits are validated up front and never move or cancel a booking | Accepted | Data & time |
+| [0086](0086-phone-step-outcomes-and-attempt-limits.md) | The phone step: a blocked number removes a newcomer, links merge under one lock and are announced, limits never lock a number out for long | Accepted | Auth & security |
+| [0087](0087-join-request-name-rules-and-deferred-asks.md) | Join requests: initial, nickname and first-name match rules; 20/day IP limit; filtered rows attach no member; member asks go out after the response | Accepted | Auth & security |

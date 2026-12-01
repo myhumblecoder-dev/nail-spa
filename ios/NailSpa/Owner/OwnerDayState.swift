@@ -162,22 +162,3 @@ enum RangeCloser {
             : "Closed \(OwnerFormat.date(first)) – \(OwnerFormat.date(last))"
     }
 }
-
-/// Where an owner link or push tap lands (ux-design §4.10, architecture §4):
-/// `/owner/today` and `/owner/calendar/<date>`. S4.3's Router hands these to
-/// `OwnerNavigation`; parsing lives here so it is tested with the screens.
-enum OwnerDestination: Equatable {
-    case today
-    case calendar(date: String?)
-
-    init?(path: String) {
-        let parts = path.split(separator: "/").map(String.init)
-        guard parts.first == "owner", parts.count >= 2 else { return nil }
-        switch (parts[1], parts.count) {
-        case ("today", 2): self = .today
-        case ("calendar", 2): self = .calendar(date: nil)
-        case ("calendar", 3) where StudioDates.isDate(parts[2]): self = .calendar(date: parts[2])
-        default: return nil
-        }
-    }
-}
