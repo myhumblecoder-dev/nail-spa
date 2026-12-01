@@ -128,6 +128,43 @@ describe('signInWithIdentity', () => {
     expect(mockPrisma.user.create).not.toHaveBeenCalled()
   })
 
+  // verifyIdToken already drops unverified emails; this holds even if a
+  // caller hands one over.
+  it('neither stores nor matches an unverified email', async () => {
+    mockPrisma.account.findUnique.mockResolvedValue(null)
+    mockPrisma.user.create.mockResolvedValue({ id: 'u-mallory' } as never)
+    mockPrisma.blockedIdentity.findMany.mockImplementation((async (args: { where: { OR: { kind: string }[] } }) =>
+      args.where.OR.filter((c) => c.kind === 'email')) as never)
+
+    const mallory = { provider: 'google' as const, sub: 'g-mallory', email: 'alice@example.com', emailVerified: false }
+    await expect(signInWithIdentity(mallory)).resolves.toEqual({ kind: 'user', userId: 'u-mallory' })
+    expect(mockPrisma.blockedIdentity.findMany).toHaveBeenCalledWith({
+      where: { OR: [{ kind: 'google', valueHmac: identityHmac('google', 'g-mallory') }] },
+      select: { kind: true, valueHmac: true },
+    })
+    expect(mockPrisma.user.create).toHaveBeenCalledWith({
+      data: {
+        status: 'PENDING',
+        name: null,
+        email: null,
+        accounts: { create: { provider: 'google', providerAccountId: 'g-mallory', email: null } },
+      },
+      select: { id: true },
+    })
+  })
+
+  it('gives an ordinary result to a blocked email claimed without verification', async () => {
+    mockPrisma.account.findUnique.mockResolvedValue(null)
+    mockPrisma.user.create.mockResolvedValue({ id: 'u-new' } as never)
+    mockPrisma.blockedIdentity.findMany.mockResolvedValue([
+      { kind: 'email', valueHmac: identityHmac('email', 'rae@example.com') },
+    ] as never)
+
+    await expect(
+      signInWithIdentity({ provider: 'google', sub: 'g-x', email: 'rae@example.com' })
+    ).resolves.toEqual({ kind: 'user', userId: 'u-new' })
+  })
+
   it('signs a removed member back into their own (removed) user, so they can see the neutral screen and delete', async () => {
     mockPrisma.account.findUnique.mockResolvedValue({ user: { id: 'persona_removed', status: 'REMOVED', name: 'Rae' } } as never)
     mockPrisma.blockedIdentity.findMany.mockResolvedValue([

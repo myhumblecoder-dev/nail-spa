@@ -27,8 +27,11 @@ same to the person (ADR 0069) and must not reveal more than "removed".
   written. The route answers `200 {token, expires, me}` where `token` is 256
   random bits that are never stored, and `me` is `meDto` of an empty removed
   user (`id ""`, `name null`, `stage "removed"`).
-- The email check uses whatever email the token carries, verified or not: a
-  false claim can only block the claimant.
+- Only a provider-verified email is used (`email_verified` `true`, or Apple's
+  string `"true"`). An unverified email is treated as absent: it is not
+  stored on `User` or `Account` and is not checked against the block list.
+  Otherwise anyone could claim a blocked address to probe the block list, or
+  claim a member's address, get removed, and so block its real owner.
 
 ## Consequences
 

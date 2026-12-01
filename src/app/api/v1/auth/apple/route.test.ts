@@ -94,6 +94,15 @@ describe('POST /api/v1/auth/apple', () => {
     expect(mockSession).toHaveBeenCalledWith('u-nina')
   })
 
+  it('passes no email on when the token does not say it is verified', async () => {
+    mockSignIn.mockResolvedValue({ kind: 'user', userId: 'u-nina' })
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow as never)
+
+    const res = await post({ identityToken: await appleToken({ email: 'rae@example.com', emailVerified: 'false' }) })
+    expect(res.status).toBe(200)
+    expect(mockSignIn).toHaveBeenCalledWith({ provider: 'apple', sub: '001.abc' }, { fullName: undefined })
+  })
+
   it('answers a blocked identity 200 with stage "removed", the same shape, and no session row', async () => {
     mockSignIn.mockResolvedValue({ kind: 'blocked' })
 

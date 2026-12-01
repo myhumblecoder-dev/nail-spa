@@ -55,6 +55,21 @@ describe('clientIp', () => {
     expect(clientIp(req({ 'x-forwarded-for': ' 203.0.113.7 ' }))).toBe('203.0.113.7')
   })
 
+  it('accepts IPv6', () => {
+    expect(clientIp(req({ 'x-forwarded-for': '2001:db8::1, 10.0.0.1' }))).toBe('2001:db8::1')
+  })
+
+  // The key is built from the header, so a sender must not be able to make
+  // it arbitrarily long or shaped (one fresh bucket per request).
+  it.each([
+    ['not an IP', 'evil'],
+    ['an over-long value', `1.2.3.4${'x'.repeat(100)}`],
+    ['a key-shaped value', '1.2.3.4:signin'],
+    ['an invalid IPv4', '999.1.1.1'],
+  ])('is "unknown" for %s', (_label, value) => {
+    expect(clientIp(req({ 'x-forwarded-for': value }))).toBe('unknown')
+  })
+
   it('is "unknown" without the header, so such requests share one bucket', () => {
     expect(clientIp(req({}))).toBe('unknown')
     expect(clientIp(req({ 'x-forwarded-for': '' }))).toBe('unknown')

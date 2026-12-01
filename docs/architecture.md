@@ -179,6 +179,9 @@ One verifier, `src/lib/identity.ts` (`verifyIdToken`; it replaced Roughly's `app
 `jwtVerify` against the provider's JWKS, checking signature, `iss`
 (`https://appleid.apple.com`; Google's `https://accounts.google.com` **or**
 `accounts.google.com`), `aud` from the table, `exp`, and on the web, `nonce`.
+Also: RS256 only; `aud` must be exactly our string (no arrays); Google's `azp`,
+when present, must equal it; `iat` no older than an hour and no more than a
+minute in the future. An email is used only when `email_verified` is true.
 Never echo the verification error (Roughly).
 
 Web flow details that bite:
@@ -570,6 +573,8 @@ signs into their own removed user. A blocked `sub` or email with no account (or
 on an account that is not removed) creates nothing: the route answers the same
 `200 {token, expires, me}` with `stage "removed"`, but the token is never stored
 and authenticates nothing ([ADR 0078](adrs/0078-blocked-sign-in-gets-unbacked-removed-answer.md)).
+Only a provider-verified email is stored or checked; an unverified one is
+treated as absent.
 
 Declining a request does **not** block anyone; only removal writes
 `BlockedIdentity` rows.

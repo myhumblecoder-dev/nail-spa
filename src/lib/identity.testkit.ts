@@ -41,7 +41,10 @@ const ISSUERS: Record<TestProvider, string> = {
 export type TestTokenOptions = {
   provider: TestProvider
   sub: string
-  aud: string
+  /** An array only to test that multi-audience tokens are refused. */
+  aud: string | string[]
+  /** Google's authorized party. */
+  azp?: string
   email?: string
   emailVerified?: boolean | 'true' | 'false'
   nonce?: string
@@ -60,6 +63,7 @@ export async function signTestIdToken(opts: TestTokenOptions): Promise<string> {
   if (opts.email !== undefined) claims.email = opts.email
   if (opts.emailVerified !== undefined) claims.email_verified = opts.emailVerified
   if (opts.nonce !== undefined) claims.nonce = opts.nonce
+  if (opts.azp !== undefined) claims.azp = opts.azp
 
   const key = await importJWK(TEST_PRIVATE_JWK, 'RS256')
   return new SignJWT(claims)

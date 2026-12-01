@@ -42,7 +42,11 @@ export async function signInWithIdentity(
   { fullName }: { fullName?: string | null } = {}
 ): Promise<SignInResult> {
   const name = cleanName(fullName)
-  const candidates = candidatesFor({ [identity.provider]: identity.sub, emails: [identity.email] })
+  // Only a provider-verified email is ours to keep or check (ADR 0078): an
+  // unverified claim of a blocked address would otherwise refuse a stranger
+  // (and reveal the block list), and once stored, get its real owner refused.
+  const email = identity.emailVerified === true && identity.email ? identity.email : null
+  const candidates = candidatesFor({ [identity.provider]: identity.sub, emails: [email] })
   const [blocked, account] = await Promise.all([
     findBlocked(candidates).then((rows) => isBlocked(candidates, rows)),
     findAccount(identity),
@@ -52,7 +56,6 @@ export async function signInWithIdentity(
   if (blocked) return { kind: 'blocked' }
 
   try {
-    const email = identity.email ?? null
     const user = await prisma.user.create({
       data: {
         status: 'PENDING',

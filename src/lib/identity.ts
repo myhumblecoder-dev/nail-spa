@@ -78,20 +78,36 @@ export async function verifyIdToken(
       audience: aud,
       // Both providers sign with RS256; pinning it shuts out alg confusion.
       algorithms: ['RS256'],
-      requiredClaims: ['exp', 'sub'],
+      requiredClaims: ['exp', 'iat', 'sub'],
+      // A sign-in token is used within seconds of issue; an old one is a
+      // replay, whatever its exp says. The tolerance also bounds how far in
+      // the future iat may be (device and server clocks disagree a little).
+      maxTokenAge: '1h',
+      clockTolerance: '60s',
     }))
   } catch (error) {
     throw new InvalidIdTokenError((error as { code?: string }).code ?? (error as Error).name ?? 'verify_failed')
   }
 
+  // jose accepts an aud array that merely contains ours; a token minted for
+  // several clients is not one we asked for.
+  if (payload.aud !== aud) throw new InvalidIdTokenError('aud is not exactly ours')
+  // Google: the client the token was issued to, when it says.
+  if (provider === 'google' && payload.azp !== undefined && payload.azp !== aud) {
+    throw new InvalidIdTokenError('azp is not ours')
+  }
   if (typeof payload.sub !== 'string' || payload.sub === '') throw new InvalidIdTokenError('no subject')
   if (nonce !== undefined && payload.nonce !== nonce) throw new InvalidIdTokenError('nonce mismatch')
 
   const identity: VerifiedIdentity = { provider, sub: payload.sub }
-  if (typeof payload.email === 'string' && payload.email !== '') identity.email = payload.email
-  // Apple sends email_verified as a boolean in some responses and "true" in others.
-  if (payload.email_verified !== undefined) {
-    identity.emailVerified = payload.email_verified === true || payload.email_verified === 'true'
+  // Only a provider-verified email exists for us. An unverified claim is
+  // anyone's to make, so storing it or matching it against the block list
+  // would let a stranger lock out its real owner (ADR 0078). Apple sends
+  // email_verified as a boolean or the string "true"; Google as a boolean.
+  const verified = payload.email_verified === true || payload.email_verified === 'true'
+  if (verified && typeof payload.email === 'string' && payload.email !== '') {
+    identity.email = payload.email
+    identity.emailVerified = true
   }
   return identity
 }

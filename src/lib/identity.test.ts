@@ -48,11 +48,54 @@ describe('verifyIdToken', () => {
     })
   })
 
-  it('reads email_verified as a boolean or the string "true", nothing else', async () => {
-    const t = await apple({ email: 'a@b.co', emailVerified: true })
-    const f = await apple({ email: 'a@b.co', emailVerified: 'false' })
-    expect((await verifyIdToken('apple', t, { aud: BUNDLE_ID }, deps)).emailVerified).toBe(true)
-    expect((await verifyIdToken('apple', f, { aud: BUNDLE_ID }, deps)).emailVerified).toBe(false)
+  it.each([true, 'true'] as const)('keeps the email when email_verified is %j', async (emailVerified) => {
+    const token = await apple({ email: 'a@b.co', emailVerified })
+    await expect(verifyIdToken('apple', token, { aud: BUNDLE_ID }, deps)).resolves.toEqual({
+      provider: 'apple',
+      sub: '001.abc',
+      email: 'a@b.co',
+      emailVerified: true,
+    })
+  })
+
+  // An unverified claim is anyone's to make: storing it, or matching it
+  // against the block list, would let a stranger lock out its real owner.
+  it.each([
+    ['false', false],
+    ['the string "false"', 'false'],
+    ['missing', undefined],
+  ] as const)('drops the email entirely when email_verified is %s', async (_label, emailVerified) => {
+    const token = await signTestIdToken({
+      provider: 'google', sub: 'g-1', aud: GOOGLE_IOS, email: 'alice@example.com', emailVerified,
+    })
+    await expect(verifyIdToken('google', token, { aud: GOOGLE_IOS }, deps)).resolves.toEqual({
+      provider: 'google',
+      sub: 'g-1',
+    })
+  })
+
+  it('rejects a token issued more than an hour ago, even if exp is later', async () => {
+    const token = await apple({ now: new Date(Date.now() - 2 * 60 * 60 * 1000), expiresIn: 3 * 60 * 60 })
+    await rejects(verifyIdToken('apple', token, { aud: BUNDLE_ID }, deps))
+  })
+
+  it('rejects an iat in the future beyond a minute of clock skew, and allows a little', async () => {
+    const future = await apple({ now: new Date(Date.now() + 5 * 60 * 1000) })
+    await rejects(verifyIdToken('apple', future, { aud: BUNDLE_ID }, deps))
+    const skewed = await apple({ now: new Date(Date.now() + 20 * 1000) })
+    await expect(verifyIdToken('apple', skewed, { aud: BUNDLE_ID }, deps)).resolves.toMatchObject({ sub: '001.abc' })
+  })
+
+  it('rejects a multi-audience token even when ours is among them', async () => {
+    await rejects(verifyIdToken('apple', await apple({ aud: [BUNDLE_ID, 'com.other'] }), { aud: BUNDLE_ID }, deps))
+    await rejects(verifyIdToken('apple', await apple({ aud: [BUNDLE_ID] }), { aud: BUNDLE_ID }, deps))
+  })
+
+  it("checks Google's azp when present", async () => {
+    const ok = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: GOOGLE_IOS, azp: GOOGLE_IOS })
+    await expect(verifyIdToken('google', ok, { aud: GOOGLE_IOS }, deps)).resolves.toMatchObject({ sub: 'g-1' })
+    const other = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: GOOGLE_IOS, azp: 'someone-elses-client' })
+    await rejects(verifyIdToken('google', other, { aud: GOOGLE_IOS }, deps))
   })
 
   it.each(['https://accounts.google.com', 'accounts.google.com'])('accepts Google issuer %s', async (iss) => {

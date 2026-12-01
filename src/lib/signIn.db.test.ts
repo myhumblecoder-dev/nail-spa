@@ -87,6 +87,19 @@ describe('signInWithIdentity (database)', () => {
   })
 })
 
+describe('unverified email claims (database)', () => {
+  it("lets an unverified claim of Rae's email through as an ordinary new user, storing no email", async () => {
+    const result = await signInWithIdentity({ provider: 'google', sub: sub('mallory'), email: 'rae@example.com', emailVerified: false })
+    expect(result.kind).toBe('user')
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { id: (result as { userId: string }).userId },
+      include: { accounts: true },
+    })
+    expect(user.email).toBeNull()
+    expect(user.accounts.map((a) => a.email)).toEqual([null])
+  })
+})
+
 describe('hit (database)', () => {
   it('counts concurrent hits exactly and refuses past the limit', async () => {
     const key = `${RUN}:signin`

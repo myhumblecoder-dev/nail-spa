@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { prisma } from '@/lib/db'
 
 // Fixed windows counted in Postgres (ADR 0038, architecture §8.1): no Redis
@@ -30,11 +31,15 @@ export async function hit(key: string, limit: number, windowMs: number, now: Dat
   return { allowed: count <= limit, count, resetAt: new Date(start.getTime() + windowMs) }
 }
 
+const MAX_IP_LENGTH = 64
+
 /**
- * The caller's IP: `x-forwarded-for`'s first hop, which Vercel sets. Without
- * it (local curl) every request shares the "unknown" bucket.
+ * The caller's IP: `x-forwarded-for`'s first hop, which Vercel sets. Anything
+ * that is not a plain IPv4/IPv6 address (or is absurdly long) counts as
+ * "unknown", as does a missing header (local curl): the value becomes part of
+ * a key, so a sender must not be able to mint a fresh bucket per request.
  */
 export function clientIp(request: Request): string {
-  const first = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  return first || 'unknown'
+  const first = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? ''
+  return first.length <= MAX_IP_LENGTH && isIP(first) !== 0 ? first : 'unknown'
 }
