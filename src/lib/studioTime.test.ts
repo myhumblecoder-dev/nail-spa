@@ -24,6 +24,23 @@ describe('studioInstant', () => {
     expect(studioInstant('2026-11-01', 600, NY).toISOString()).toBe('2026-11-01T15:00:00.000Z')
   })
 
+  it('converts a time just after the spring-forward gap with the new offset', () => {
+    // 03:30 on 8 Mar 2026 is EDT, but the same wall time read as UTC (03:30Z)
+    // is still EST in New York. A one-step offset lookup gives 08:30Z.
+    expect(studioInstant('2026-03-08', 210, NY).toISOString()).toBe('2026-03-08T07:30:00.000Z')
+  })
+
+  it('takes the first occurrence of a time repeated by the fall-back', () => {
+    // 01:30 on 1 Nov 2026 happens twice: 05:30Z (EDT) and 06:30Z (EST).
+    expect(studioInstant('2026-11-01', 90, NY).toISOString()).toBe('2026-11-01T05:30:00.000Z')
+  })
+
+  it('converts a time just after the fall-back with the new offset', () => {
+    // 03:00 on 1 Nov 2026 is EST, but 03:00Z is still EDT in New York. A
+    // one-step offset lookup gives 07:00Z (02:00 EST).
+    expect(studioInstant('2026-11-01', 180, NY).toISOString()).toBe('2026-11-01T08:00:00.000Z')
+  })
+
   it('handles midnight and the last minute of the day', () => {
     expect(studioInstant('2026-12-01', 0, NY).toISOString()).toBe('2026-12-01T05:00:00.000Z')
     expect(studioInstant('2026-12-01', 1439, NY).toISOString()).toBe('2026-12-02T04:59:00.000Z')
