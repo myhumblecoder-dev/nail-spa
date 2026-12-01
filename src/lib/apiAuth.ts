@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { prisma } from '@/lib/db'
+import { now } from '@/lib/clock'
 
 // Native and web clients share one Session table rather than carrying a
 // second credential format. One revocation path, one expiry rule, and a
@@ -25,7 +26,7 @@ function bearerToken(request: Request) {
 
 export async function createBearerSession(userId: string) {
   const sessionToken = randomBytes(TOKEN_BYTES).toString('hex')
-  const expires = new Date(Date.now() + SESSION_TTL_MS)
+  const expires = new Date(now().getTime() + SESSION_TTL_MS)
 
   await prisma.session.create({ data: { tokenHash: hashToken(sessionToken), userId, expires } })
 
@@ -49,8 +50,9 @@ export async function authenticateBearer(request: Request) {
   })
 
   // Expiry is enforced here, not by a cleanup job: a stale row must not
-  // authenticate anyone even if it is still in the table.
-  if (!session || session.expires <= new Date()) return null
+  // authenticate anyone even if it is still in the table. "Now" is the clock's,
+  // so moving the dev clock past a session's expiry signs it out (ADR 0044).
+  if (!session || session.expires <= now()) return null
 
   return session.user
 }
