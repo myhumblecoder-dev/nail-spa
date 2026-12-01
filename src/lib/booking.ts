@@ -142,3 +142,42 @@ export function applyNoShow(
 export function canClientChange(booking: { status: BookingStatus; date: string }, today: string): boolean {
   return booking.status === 'BOOKED' && booking.date > today
 }
+
+export type OwnerAction = 'cancel' | 'complete' | 'no_show' | 'paid' | 'unpaid'
+
+export type OwnerTransition =
+  | { kind: 'status'; to: Exclude<BookingStatus, 'BOOKED'> }
+  | { kind: 'paid'; paid: boolean }
+  | { kind: 'noop' }
+  | { kind: 'refused' }
+
+/**
+ * What one of Yoyo's booking actions does (PATCH owner/bookings/[id]). Only a
+ * BOOKED visit gets an outcome: cancelled while it is still ahead (today
+ * included), done or missed once its day has come. A settled visit keeps its
+ * outcome; asking for the outcome it already has is a no-op, so a double tap
+ * never counts a second no-show or sends a second text (ADR 0083).
+ */
+export function ownerTransition(
+  booking: { status: BookingStatus; date: string; paid: boolean },
+  action: OwnerAction,
+  today: string,
+): OwnerTransition {
+  const { status, date, paid } = booking
+  switch (action) {
+    case 'cancel':
+    case 'complete':
+    case 'no_show': {
+      const to = ({ cancel: 'CANCELLED', complete: 'COMPLETED', no_show: 'NO_SHOW' } as const)[action]
+      if (status === to) return { kind: 'noop' }
+      if (status !== 'BOOKED') return { kind: 'refused' }
+      const allowed = action === 'cancel' ? date >= today : date <= today
+      return allowed ? { kind: 'status', to } : { kind: 'refused' }
+    }
+    case 'paid':
+      if (paid) return { kind: 'noop' }
+      return status === 'BOOKED' || status === 'COMPLETED' ? { kind: 'paid', paid: true } : { kind: 'refused' }
+    case 'unpaid':
+      return paid ? { kind: 'paid', paid: false } : { kind: 'noop' }
+  }
+}

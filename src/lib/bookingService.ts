@@ -1,11 +1,20 @@
 // A client booking, moving and cancelling their own visit (architecture §5.2).
 //
 // Each write runs in one interactive transaction that first locks the client's
-// User row (SELECT … FOR UPDATE), so two requests from the same client run one
-// after the other and per-client rules (maxUpcoming, paused) can't be raced by
-// a double tap (ADR 0005). One-client-per-day is not this lock's job: two
-// clients don't share a lock, and the unique dayHold index decides between
-// them; its P2002 becomes 409 day_taken (ADR 0045).
+// User row (SELECT … FOR NO KEY UPDATE), so two requests from the same client
+// run one after the other and per-client rules (maxUpcoming, paused) can't be
+// raced by a double tap (ADR 0005). NO KEY UPDATE rather than UPDATE: the row's
+// id never changes, and the weaker lock doesn't block the KEY SHARE locks that
+// inserting a Booking or Notice for this client takes. One-client-per-day is
+// not this lock's job: two clients don't share a lock, and the unique dayHold
+// index decides between them; its P2002 becomes 409 day_taken (ADR 0045).
+//
+// A write that reads a day's closed/held state then also takes a per-day
+// advisory lock (lockDay), the same one Yoyo's close-a-day takes, so a booking
+// and a closing of the same day can't both pass their check (ADR 0083).
+//
+// Yoyo's booking actions (ownerUpdateBooking) take the same client lock, so a
+// no-show that pauses a client and that client's own booking never interleave.
 //
 // status and dayHold are only ever written as booking.holdState() gives them.
 // Texts and pushes go out after the commit, never inside the transaction: a
@@ -17,8 +26,25 @@ import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { getSettings, type Settings } from '@/lib/settings'
 import { studioDateAndMinute } from '@/lib/studioTime'
-import { canBook, canClientChange, formatTime, holdState, type BookingRefusal } from '@/lib/booking'
-import { BOOKING_SELECT, bookingDto, type BookingDto, type BookingRow } from '@/lib/dto'
+import {
+  applyNoShow,
+  canBook,
+  canClientChange,
+  formatTime,
+  holdState,
+  ownerTransition,
+  type BookingRefusal,
+  type OwnerAction,
+} from '@/lib/booking'
+import {
+  BOOKING_SELECT,
+  OWNER_BOOKING_SELECT,
+  bookingDto,
+  ownerBookingDto,
+  type BookingDto,
+  type BookingRow,
+  type OwnerBookingDto,
+} from '@/lib/dto'
 import { notify, notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
 import type { MemberStatus } from '@/lib/membership'
@@ -28,9 +54,17 @@ export type BookingChange = Partial<BookingInput>
 
 export type Refused = { ok: false; status: 400 | 403 | 404 | 409; error: string; message: string }
 export type Booked = { ok: true; booking: BookingDto }
+export type OwnerBooked = { ok: true; booking: OwnerBookingDto }
 
 type Tx = Prisma.TransactionClient
-type Client = { id: string; name: string | null; status: MemberStatus; bookingPaused: boolean; isDemo: boolean }
+type Client = {
+  id: string
+  name: string | null
+  status: MemberStatus
+  bookingPaused: boolean
+  noShowCount: number
+  isDemo: boolean
+}
 type Clock = { today: string; minute: number }
 
 // ---- Refusals (ux-design §6.3) ----------------------------------------------
@@ -44,14 +78,16 @@ const serviceUnavailable = () =>
 
 function refusal(
   reason: BookingRefusal,
-  v: { settings: Pick<Settings, 'ownerName'>; closed: boolean; startMinute: number },
+  v: { settings: Pick<Settings, 'ownerName' | 'maxUpcoming'>; closed: boolean; startMinute: number },
 ): Refused {
   const owner = v.settings.ownerName
   switch (reason) {
     case 'paused':
       return refuse(403, 'booking_paused', `Booking is paused on your account. Message ${owner} and she'll sort it out.`)
     case 'has_upcoming':
-      return refuse(409, 'max_upcoming', 'You can have one visit booked at a time. Change your current one instead?')
+      return v.settings.maxUpcoming > 1
+        ? refuse(409, 'max_upcoming', `You can have ${v.settings.maxUpcoming} visits booked at a time. Change one of them instead?`)
+        : refuse(409, 'max_upcoming', 'You can have one visit booked at a time. Change your current one instead?')
     case 'day_unavailable':
       // Closed first: Yoyo's day off is the reason a client can act on, and it says nothing about anyone.
       return v.closed ? refuse(409, 'day_closed', `${owner}'s closed that day.`) : refuse(409, 'day_taken', "That day's taken.")
@@ -87,11 +123,11 @@ function clockFor(settings: Settings): Clock {
 async function asClient<T>(clientId: string, fn: (tx: Tx, client: Client) => Promise<T>): Promise<T | Refused> {
   try {
     return await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${clientId} FOR UPDATE`
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${clientId} FOR NO KEY UPDATE`
       // Read after the lock, so a pause set a moment ago is seen.
       const client = await tx.user.findUniqueOrThrow({
         where: { id: clientId },
-        select: { id: true, name: true, status: true, bookingPaused: true, isDemo: true },
+        select: { id: true, name: true, status: true, bookingPaused: true, noShowCount: true, isDemo: true },
       })
       return fn(tx, client)
     })
@@ -101,8 +137,20 @@ async function asClient<T>(clientId: string, fn: (tx: Tx, client: Client) => Pro
   }
 }
 
+/**
+ * Serialises every write that checks a day's closed/held state against Yoyo
+ * closing that day: a transaction-scoped advisory lock keyed by the date,
+ * released at commit or rollback. Without it a booking and a closing could
+ * each read the day as free and both commit.
+ */
+export async function lockDay(tx: Tx, date: string): Promise<void> {
+  // $executeRaw: pg_advisory_xact_lock returns void, which $queryRaw can't decode.
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`day:${date}`}))`
+}
+
 /** The rule inputs for one date, read as stored: canBook does the excluding itself. */
 async function dayFacts(tx: Tx, clientId: string, date: string, today: string) {
+  await lockDay(tx, date)
   const [upcomingCount, closed, held] = await Promise.all([
     tx.booking.count({ where: { clientId, status: 'BOOKED', date: { gte: today } } }),
     tx.closedDay.findUnique({ where: { date } }),
@@ -278,7 +326,7 @@ export async function changeBooking(
   if ('ok' in result) return result
 
   const { client, booking } = result
-  if (result.changed) {
+  if (result.changed && (await isLatestChange(booking.id, result.booking.changeCount))) {
     const n = result.booking.changeCount
     await announce([
       () =>
@@ -296,7 +344,24 @@ export async function changeBooking(
   return { ok: true, booking: bookingDto(booking, clock) }
 }
 
-/** Cancels by CLIENT and frees the day. Allowed while paused: it only gives a day back. */
+/**
+ * A client's two quick changes commit in order (the client lock), but their
+ * sends run after the commits and can overtake each other: change 1's
+ * "moved to Friday" text could land after change 2's "moved to Monday". Only
+ * the change that is still the booking's latest announces itself, so the last
+ * text a client and Yoyo get always matches the booking. A cancel after the
+ * change is announced by the cancel; this skip leaves it alone.
+ */
+async function isLatestChange(bookingId: string, n: number): Promise<boolean> {
+  const latest = await prisma.booking.findUnique({ where: { id: bookingId }, select: { changeCount: true } })
+  return latest?.changeCount === n
+}
+
+/**
+ * Cancels by CLIENT and frees the day. Allowed while paused, on purpose: it
+ * only gives a day back. Moving is refused while paused (canBook), because a
+ * move books a day (architecture §5.2, ADR 0083).
+ */
 export async function cancelBooking(clientId: string, bookingId: string): Promise<Booked | Refused> {
   const settings = await getSettings()
   const clock = clockFor(settings)
@@ -333,6 +398,92 @@ export async function cancelBooking(clientId: string, bookingId: string): Promis
       }),
   ])
   return { ok: true, booking: bookingDto(booking, clock) }
+}
+
+// ---- Yoyo's booking actions ---------------------------------------------------------
+
+const BAD_TRANSITION: Record<OwnerAction, string> = {
+  cancel: "That visit can't be cancelled now.",
+  complete: "That visit can't be marked done now.",
+  no_show: "That visit can't be marked a no-show now.",
+  paid: "That visit can't be marked paid.",
+  // Never refused (ownerTransition); here for completeness.
+  unpaid: "That visit can't be marked unpaid.",
+}
+
+const badTransition = (action: OwnerAction) => refuse(409, 'bad_transition', BAD_TRANSITION[action])
+
+/**
+ * PATCH owner/bookings/[id]: cancel, complete, no_show, paid, unpaid
+ * (ownerTransition decides what is legal). A no-show frees the day and counts
+ * against the client (applyNoShow, ADR 0006); the miss that pauses them sends
+ * the "we missed you" text. Cancelling texts and pushes the client. Sends go
+ * after the commit; asking for an outcome the visit already has changes and
+ * sends nothing.
+ */
+export async function ownerUpdateBooking(bookingId: string, action: OwnerAction): Promise<OwnerBooked | Refused> {
+  const settings = await getSettings()
+  const clock = clockFor(settings)
+
+  // Which client to lock. Read again under the lock, scoped to that client, so a
+  // booking can't change hands in between (it can't, but the read is free).
+  const found = await prisma.booking.findUnique({ where: { id: bookingId }, select: { clientId: true } })
+  if (!found) return notFound()
+
+  const result = await asClient(found.clientId, async (tx, client) => {
+    const current = await tx.booking.findFirst({
+      where: { id: bookingId, clientId: client.id },
+      select: OWNER_BOOKING_SELECT,
+    })
+    if (!current) return notFound()
+
+    const step = ownerTransition({ status: current.status, date: current.date, paid: current.paidAt !== null }, action, clock.today)
+    if (step.kind === 'refused') return badTransition(action)
+    if (step.kind === 'noop') return { client, booking: current, paused: false, cancelled: false }
+
+    if (step.kind === 'paid') {
+      const booking = await tx.booking.update({
+        where: { id: current.id },
+        data: { paidAt: step.paid ? now() : null },
+        select: OWNER_BOOKING_SELECT,
+      })
+      return { client, booking, paused: false, cancelled: false }
+    }
+
+    const booking = await tx.booking.update({
+      where: { id: current.id },
+      data: {
+        ...holdState(step.to, current.date, { demo: client.isDemo }),
+        ...(step.to === 'CANCELLED' ? { cancelledBy: 'OWNER' as const, cancelledAt: now() } : {}),
+      },
+      select: OWNER_BOOKING_SELECT,
+    })
+    let paused = false
+    if (step.to === 'NO_SHOW') {
+      const counts = applyNoShow(client, settings.noShowLimit)
+      await tx.user.update({ where: { id: client.id }, data: counts })
+      paused = counts.bookingPaused && !client.bookingPaused
+    }
+    return { client, booking, paused, cancelled: step.to === 'CANCELLED' }
+  })
+  if ('ok' in result) return result
+
+  const { client, booking } = result
+  const sends: (() => Promise<unknown>)[] = []
+  if (result.cancelled) {
+    sends.push(() =>
+      notify(client.id, 'booking_cancelled_by_owner', {
+        // A booking is cancelled at most once, by either side, so the client's cancel key names it.
+        key: noticeKey.bookingCancel(booking.id),
+        data: { bookingId: booking.id, date: booking.date },
+      }),
+    )
+  }
+  if (result.paused) {
+    sends.push(() => notify(client.id, 'booking_paused', { key: noticeKey.bookingPaused(booking.id), data: {} }))
+  }
+  await announce(sends)
+  return { ok: true, booking: ownerBookingDto(booking) }
 }
 
 // ---- Reading -----------------------------------------------------------------------

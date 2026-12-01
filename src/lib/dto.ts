@@ -132,10 +132,6 @@ export type BookingDto = {
 
 /** `at` is the studio's today and minute of day now (studioTime.studioDateAndMinute). */
 export function bookingDto(booking: BookingRow, at: { today: string; minute: number }): BookingDto {
-  const paid = booking.paidAt !== null
-  const ended =
-    booking.date < at.today ||
-    (booking.date === at.today && booking.startMinute + booking.durationMinutes <= at.minute)
   return {
     id: booking.id,
     date: booking.date,
@@ -144,8 +140,77 @@ export function bookingDto(booking: BookingRow, at: { today: string; minute: num
     durationMinutes: booking.durationMinutes,
     priceCents: booking.priceCents,
     status: booking.status,
-    paid,
-    canPay: !paid && (booking.status === 'COMPLETED' || (booking.status === 'BOOKED' && ended)),
+    paid: booking.paidAt !== null,
+    canPay: owesPayment(booking, at),
     canChange: canClientChange(booking, at.today),
+  }
+}
+
+/**
+ * Unpaid and the visit has happened: ended by the clock, or Yoyo marked it
+ * completed. The client's "Pay on Venmo" and the owner's unpaid list (Today)
+ * use the same rule.
+ */
+export function owesPayment(
+  booking: Pick<BookingRow, 'date' | 'startMinute' | 'durationMinutes' | 'status' | 'paidAt'>,
+  at: { today: string; minute: number },
+): boolean {
+  if (booking.paidAt !== null) return false
+  const ended =
+    booking.date < at.today ||
+    (booking.date === at.today && booking.startMinute + booking.durationMinutes <= at.minute)
+  return booking.status === 'COMPLETED' || (booking.status === 'BOOKED' && ended)
+}
+
+// ---- Owner-only -------------------------------------------------------------------
+// Returned only by routes under api/v1/owner (requireOwner). Still built field
+// by field, so nothing else on the row (dayHold, changeCount, the client's
+// phone or notes) rides along.
+
+/** One visit as Yoyo's calendar, Today and booking actions show it. */
+export const OWNER_BOOKING_SELECT = {
+  id: true,
+  clientId: true,
+  client: { select: { name: true } },
+  date: true,
+  startMinute: true,
+  serviceName: true,
+  durationMinutes: true,
+  priceCents: true,
+  status: true,
+  paidAt: true,
+} satisfies Prisma.BookingSelect
+
+export type OwnerBookingRow = Prisma.BookingGetPayload<{ select: typeof OWNER_BOOKING_SELECT }>
+
+export type OwnerBookingDto = {
+  id: string
+  clientId: string
+  clientName: string
+  date: string
+  startMinute: number
+  serviceName: string
+  durationMinutes: number
+  priceCents: number
+  status: OwnerBookingRow['status']
+  /** ISO instant Yoyo marked it paid, or null. */
+  paidAt: string | null
+}
+
+/** A deleted account keeps its past visits (Yoyo's payments log) but has no name. */
+export const FORMER_CLIENT = 'Former client'
+
+export function ownerBookingDto(booking: OwnerBookingRow): OwnerBookingDto {
+  return {
+    id: booking.id,
+    clientId: booking.clientId,
+    clientName: booking.client.name ?? FORMER_CLIENT,
+    date: booking.date,
+    startMinute: booking.startMinute,
+    serviceName: booking.serviceName,
+    durationMinutes: booking.durationMinutes,
+    priceCents: booking.priceCents,
+    status: booking.status,
+    paidAt: booking.paidAt ? booking.paidAt.toISOString() : null,
   }
 }

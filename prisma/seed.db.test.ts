@@ -194,11 +194,15 @@ describe('seed', () => {
     for (const r of rows) expect(r.valueHmac).toMatch(/^[0-9a-f]{64}$/)
   })
 
-  it('gives Yoyo one fake sandbox device, so owner pushes reach /dev/outbox', async () => {
+  it('gives Yoyo a fake sandbox device, so owner pushes reach /dev/outbox', async () => {
     const devices = await prisma.deviceToken.findMany({ where: { userId: 'persona_owner' } })
-    expect(devices).toEqual([
-      expect.objectContaining({ token: 'dev-owner-device', platform: 'ios', apnsEnv: 'sandbox' }),
-    ])
+    // arrayContaining: signing in as Yoyo in the Simulator registers a real
+    // device too, and that must not fail the seed's own promise.
+    expect(devices).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ token: 'dev-owner-device', platform: 'ios', apnsEnv: 'sandbox' }),
+      ]),
+    )
   })
 
   it('forgets the Notice rows that name seeded bookings, so their texts send again after a re-seed', async () => {
