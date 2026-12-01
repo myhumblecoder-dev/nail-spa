@@ -1,0 +1,262 @@
+import { describe, it, expect } from 'vitest'
+import {
+  MAX_DEPTH,
+  REQUEST_DEPTH,
+  canInvite,
+  inviteeDepth,
+  phraseMatches,
+  inviteState,
+  requestStage,
+  requestWarnings,
+  normalizePhone,
+  normalizeEmail,
+  isBlocked,
+  nameSimilarity,
+  matchMember,
+} from './membership'
+
+describe('canInvite', () => {
+  it('lets the owner and level-1 members invite', () => {
+    expect(canInvite({ status: 'ACTIVE', depth: 0 })).toBe(true)
+    expect(canInvite({ status: 'ACTIVE', depth: 1 })).toBe(true)
+  })
+
+  it('stops level-2 members, so the tree never grows past MAX_DEPTH', () => {
+    expect(canInvite({ status: 'ACTIVE', depth: MAX_DEPTH })).toBe(false)
+  })
+
+  it('refuses members who are not active', () => {
+    expect(canInvite({ status: 'PENDING', depth: 1 })).toBe(false)
+    expect(canInvite({ status: 'REMOVED', depth: 0 })).toBe(false)
+  })
+
+  it('refuses a deleted account, whose row survives only as a tombstone', () => {
+    expect(canInvite({ status: 'DELETED', depth: 1 })).toBe(false)
+  })
+})
+
+describe('inviteeDepth', () => {
+  it('places the invitee one level below the inviter', () => {
+    expect(inviteeDepth(0)).toBe(1)
+    expect(inviteeDepth(1)).toBe(2)
+  })
+
+  it('throws rather than admit someone past MAX_DEPTH', () => {
+    expect(() => inviteeDepth(2)).toThrow()
+  })
+})
+
+describe('REQUEST_DEPTH', () => {
+  it('admits approved phrase requests at the deepest level', () => {
+    expect(REQUEST_DEPTH).toBe(2)
+  })
+})
+
+describe('phraseMatches', () => {
+  it('accepts the exact phrase', () => {
+    expect(phraseMatches('babycakes', 'babycakes')).toBe(true)
+  })
+
+  it('forgives case, surrounding and repeated whitespace', () => {
+    expect(phraseMatches('  BabyCakes ', 'babycakes')).toBe(true)
+    expect(phraseMatches('baby   cakes', 'Baby cakes')).toBe(true)
+  })
+
+  it('rejects a different phrase, including prefixes and different lengths', () => {
+    expect(phraseMatches('babycake', 'babycakes')).toBe(false)
+    expect(phraseMatches('babycakesx', 'babycakes')).toBe(false)
+    expect(phraseMatches('', 'babycakes')).toBe(false)
+  })
+})
+
+describe('inviteState', () => {
+  const now = new Date('2026-12-01T12:00:00Z')
+  const future = new Date('2026-12-08T12:00:00Z')
+  const past = new Date('2026-11-30T12:00:00Z')
+  const fresh = { expiresAt: future, usedAt: null, revokedAt: null }
+
+  it('is valid before expiry, unused and unrevoked', () => {
+    expect(inviteState(fresh, now)).toBe('valid')
+  })
+
+  it('is expired at or after expiresAt', () => {
+    expect(inviteState({ ...fresh, expiresAt: past }, now)).toBe('expired')
+    expect(inviteState({ ...fresh, expiresAt: now }, now)).toBe('expired')
+  })
+
+  it('reports used ahead of expired, since a link is single-use for good', () => {
+    expect(inviteState({ ...fresh, expiresAt: past, usedAt: past }, now)).toBe('used')
+    expect(inviteState({ ...fresh, usedAt: past }, now)).toBe('used')
+  })
+
+  it('is revoked once revokedAt is set, ahead of used and expired', () => {
+    expect(inviteState({ ...fresh, revokedAt: past }, now)).toBe('revoked')
+    expect(inviteState({ ...fresh, expiresAt: past, revokedAt: past }, now)).toBe('revoked')
+    expect(inviteState({ ...fresh, usedAt: past, revokedAt: past }, now)).toBe('revoked')
+  })
+})
+
+describe('requestStage', () => {
+  // deadlineAt comes from the JoinRequest row (createdAt + Settings.requestTimeoutHours).
+  const deadlineAt = new Date('2026-12-03T00:00:00Z')
+  const soon = new Date('2026-12-01T10:00:00Z')
+
+  it('waits for confirmations while some are unanswered and the deadline is ahead', () => {
+    expect(requestStage([{ answer: 'YES' }, { answer: null }], deadlineAt, soon)).toBe('confirming')
+  })
+
+  it('goes to the owner once everyone has answered', () => {
+    expect(requestStage([{ answer: 'YES' }, { answer: 'NO' }], deadlineAt, soon)).toBe('with_owner')
+  })
+
+  it('goes to the owner at or after the deadline, answered or not', () => {
+    expect(requestStage([{ answer: null }, { answer: null }], deadlineAt, deadlineAt)).toBe('with_owner')
+    expect(requestStage([{ answer: null }], deadlineAt, new Date('2026-12-02T23:59:59Z'))).toBe('confirming')
+  })
+
+  it('goes straight to the owner when no named member matched, as there is no one to wait for', () => {
+    expect(requestStage([], deadlineAt, soon)).toBe('with_owner')
+  })
+})
+
+describe('requestWarnings', () => {
+  const deadlineAt = new Date('2026-12-03T00:00:00Z')
+  const soon = new Date('2026-12-01T10:00:00Z')
+
+  it('is empty when both named members matched and said yes', () => {
+    expect(
+      requestWarnings({ confirmations: [{ answer: 'YES' }, { answer: 'YES' }], namedCount: 2, deadlineAt, now: soon }),
+    ).toEqual([])
+  })
+
+  it('flags any no', () => {
+    expect(
+      requestWarnings({ confirmations: [{ answer: 'YES' }, { answer: 'NO' }], namedCount: 2, deadlineAt, now: soon }),
+    ).toEqual(['said_no'])
+  })
+
+  it('flags members who never answered once the deadline has passed', () => {
+    const c = [{ answer: 'YES' as const }, { answer: null }]
+    expect(requestWarnings({ confirmations: c, namedCount: 2, deadlineAt, now: soon })).toEqual([])
+    expect(requestWarnings({ confirmations: c, namedCount: 2, deadlineAt, now: deadlineAt })).toEqual(['no_answer'])
+  })
+
+  it('flags a named person who matched no member', () => {
+    expect(
+      requestWarnings({ confirmations: [{ answer: 'YES' }], namedCount: 2, deadlineAt, now: soon }),
+    ).toEqual(['unmatched_name'])
+  })
+})
+
+describe('normalizePhone', () => {
+  it('turns a 10-digit US number into E.164 whatever the punctuation', () => {
+    expect(normalizePhone('(415) 555-0123')).toBe('+14155550123')
+    expect(normalizePhone('415.555.0123')).toBe('+14155550123')
+  })
+
+  it('accepts 11 digits with a leading 1', () => {
+    expect(normalizePhone('1 415 555 0123')).toBe('+14155550123')
+  })
+
+  it('keeps an explicit international number', () => {
+    expect(normalizePhone('+44 20 7946 0958')).toBe('+442079460958')
+  })
+
+  it('returns null for anything it cannot place', () => {
+    expect(normalizePhone('555-0123')).toBeNull()
+    expect(normalizePhone('2 415 555 0123')).toBeNull()
+    expect(normalizePhone('+12')).toBeNull()
+    expect(normalizePhone('')).toBeNull()
+  })
+})
+
+describe('normalizeEmail', () => {
+  it('trims and lowercases', () => {
+    expect(normalizeEmail('  Kara.Lee@Example.COM ')).toBe('kara.lee@example.com')
+  })
+})
+
+describe('isBlocked', () => {
+  // Opaque stand-ins for HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value); blocklist.ts makes the real ones.
+  const blocked = [
+    { kind: 'phone' as const, valueHmac: 'h-phone-kara' },
+    { kind: 'email' as const, valueHmac: 'h-email-kara' },
+    { kind: 'apple' as const, valueHmac: 'h-apple-kara' },
+  ]
+
+  it('matches a blocked Apple sub', () => {
+    expect(isBlocked([{ kind: 'apple', valueHmac: 'h-apple-kara' }], blocked)).toBe(true)
+  })
+
+  it('still catches a blocked phone when the person signs in with a fresh provider account', () => {
+    expect(
+      isBlocked(
+        [
+          { kind: 'google', valueHmac: 'h-google-new' },
+          { kind: 'email', valueHmac: 'h-email-new' },
+          { kind: 'phone', valueHmac: 'h-phone-kara' },
+        ],
+        blocked,
+      ),
+    ).toBe(true)
+  })
+
+  it('does not match the same value under a different kind', () => {
+    expect(isBlocked([{ kind: 'google', valueHmac: 'h-apple-kara' }], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'email', valueHmac: 'h-phone-kara' }], blocked)).toBe(false)
+  })
+
+  it('lets through candidates that match nothing, including none at all', () => {
+    expect(isBlocked([{ kind: 'phone', valueHmac: 'h-phone-other' }], blocked)).toBe(false)
+    expect(isBlocked([], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'phone', valueHmac: 'h-phone-kara' }], [])).toBe(false)
+  })
+})
+
+describe('nameSimilarity', () => {
+  it('scores identical names 1 regardless of case, spacing and punctuation', () => {
+    expect(nameSimilarity('Sarah Smith', '  sarah   SMITH.')).toBe(1)
+  })
+
+  it('scores a near-miss spelling high', () => {
+    expect(nameSimilarity('Sar Smith', 'Sarah Smith')).toBeGreaterThan(0.75)
+  })
+
+  it('ignores word order', () => {
+    expect(nameSimilarity('Smith, Sarah', 'Sarah Smith')).toBe(1)
+  })
+
+  it('scores unrelated names low', () => {
+    expect(nameSimilarity('Bob Jones', 'Sarah Smith')).toBeLessThan(0.5)
+  })
+
+  it('stays within 0..1, including for empty input', () => {
+    expect(nameSimilarity('', '')).toBe(0)
+    expect(nameSimilarity('', 'Sarah')).toBe(0)
+  })
+})
+
+describe('matchMember', () => {
+  const members = [
+    { id: 'm1', name: 'Sarah Smith' },
+    { id: 'm2', name: 'Kara Lee' },
+    { id: 'm3', name: 'John Park' },
+    { id: 'm4', name: 'Joan Park' },
+  ]
+
+  it('finds the member a misspelt name refers to', () => {
+    expect(matchMember('Sar Smith', members)?.member.id).toBe('m1')
+  })
+
+  it('prefers the exact match over a close one', () => {
+    expect(matchMember('John Park', members)?.member.id).toBe('m3')
+  })
+
+  it('returns null when nobody is close enough', () => {
+    expect(matchMember('Bob Jones', members)).toBeNull()
+  })
+
+  it('returns null on a tie rather than ask the wrong person about the requester', () => {
+    expect(matchMember('Jon Park', members)).toBeNull()
+  })
+})

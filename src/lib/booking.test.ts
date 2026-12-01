@@ -1,0 +1,239 @@
+import { describe, it, expect } from 'vitest'
+import {
+  addDays,
+  formatTime,
+  startTimes,
+  bookableDates,
+  canBook,
+  dayHoldFor,
+  applyNoShow,
+  canClientChange,
+} from './booking'
+
+describe('addDays', () => {
+  it('moves within a month', () => {
+    expect(addDays('2026-12-01', 3)).toBe('2026-12-04')
+  })
+
+  it('crosses month and year ends', () => {
+    expect(addDays('2026-11-30', 1)).toBe('2026-12-01')
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
+  })
+
+  it('handles leap days and going backwards', () => {
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29')
+    expect(addDays('2027-03-01', -1)).toBe('2027-02-28')
+  })
+
+  it('is unaffected by DST changes in the host time zone', () => {
+    expect(addDays('2026-03-07', 2)).toBe('2026-03-09')
+    expect(addDays('2026-10-31', 2)).toBe('2026-11-02')
+  })
+
+  it('rejects malformed dates', () => {
+    expect(() => addDays('2026-2-1', 1)).toThrow()
+  })
+})
+
+describe('formatTime', () => {
+  it('formats morning, noon and afternoon times the way clients read them', () => {
+    expect(formatTime(9 * 60)).toBe('9:00am')
+    expect(formatTime(10 * 60 + 30)).toBe('10:30am')
+    expect(formatTime(12 * 60)).toBe('12:00pm')
+    expect(formatTime(13 * 60 + 30)).toBe('1:30pm')
+    expect(formatTime(0)).toBe('12:00am')
+  })
+})
+
+describe('startTimes', () => {
+  const day = { dayStartMinute: 9 * 60, dayEndMinute: 14 * 60, stepMinutes: 30 }
+
+  it('offers every step whose service ends by close', () => {
+    expect(startTimes({ ...day, durationMinutes: 60 })).toEqual([540, 570, 600, 630, 660, 690, 720, 750, 780])
+  })
+
+  it('allows a service to end exactly at close', () => {
+    expect(startTimes({ ...day, durationMinutes: 90 }).at(-1)).toBe(12 * 60 + 30)
+  })
+
+  it('offers nothing when the service is longer than the working day', () => {
+    expect(startTimes({ ...day, durationMinutes: 6 * 60 })).toEqual([])
+  })
+
+  it('respects the step size', () => {
+    expect(startTimes({ ...day, stepMinutes: 60, durationMinutes: 60 })).toEqual([540, 600, 660, 720, 780])
+  })
+})
+
+describe('bookableDates', () => {
+  const base = { today: '2026-11-30', windowDays: 3, closedDays: new Set<string>(), heldDays: new Set<string>() }
+
+  it('runs from tomorrow through today + windowDays', () => {
+    expect(bookableDates(base)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03'])
+  })
+
+  it('never offers today, so Yoyo is not surprised by a same-day booking', () => {
+    expect(bookableDates(base)).not.toContain('2026-11-30')
+  })
+
+  it('leaves out closed days and days already held by a booking', () => {
+    expect(
+      bookableDates({ ...base, closedDays: new Set(['2026-12-01']), heldDays: new Set(['2026-12-03']) }),
+    ).toEqual(['2026-12-02'])
+  })
+
+  it('offers nothing for a zero-day window', () => {
+    expect(bookableDates({ ...base, windowDays: 0 })).toEqual([])
+  })
+
+  it('spans a month boundary with the default 28-day window', () => {
+    const dates = bookableDates({ ...base, windowDays: 28 })
+    expect(dates).toHaveLength(28)
+    expect(dates.at(-1)).toBe('2026-12-28')
+  })
+})
+
+describe('canBook', () => {
+  const client = { status: 'ACTIVE' as const, bookingPaused: false, upcomingCount: 0 }
+  const ctx = {
+    today: '2026-11-30',
+    windowDays: 28,
+    closedDays: new Set(['2026-12-05']),
+    heldDays: new Set(['2026-12-06']),
+    maxUpcoming: 1,
+    dayStartMinute: 9 * 60,
+    dayEndMinute: 14 * 60,
+    stepMinutes: 30,
+    date: '2026-12-04',
+    startMinute: 10 * 60 + 30,
+    durationMinutes: 60,
+  }
+
+  it('allows an active client to book an open day and time', () => {
+    expect(canBook(client, ctx)).toEqual({ ok: true })
+  })
+
+  it('refuses clients who are not active members', () => {
+    expect(canBook({ ...client, status: 'PENDING' }, ctx)).toEqual({ ok: false, reason: 'not_active' })
+    expect(canBook({ ...client, status: 'REMOVED' }, ctx)).toEqual({ ok: false, reason: 'not_active' })
+    expect(canBook({ ...client, status: 'DELETED' }, ctx)).toEqual({ ok: false, reason: 'not_active' })
+  })
+
+  it('refuses a paused client', () => {
+    expect(canBook({ ...client, bookingPaused: true }, ctx)).toEqual({ ok: false, reason: 'paused' })
+  })
+
+  it('refuses once the client holds the maximum upcoming bookings', () => {
+    expect(canBook({ ...client, upcomingCount: 1 }, ctx)).toEqual({ ok: false, reason: 'has_upcoming' })
+    expect(canBook({ ...client, upcomingCount: 1 }, { ...ctx, maxUpcoming: 2 })).toEqual({ ok: true })
+  })
+
+  it('refuses closed and already-held days', () => {
+    expect(canBook(client, { ...ctx, date: '2026-12-05' })).toEqual({ ok: false, reason: 'day_unavailable' })
+    expect(canBook(client, { ...ctx, date: '2026-12-06' })).toEqual({ ok: false, reason: 'day_unavailable' })
+  })
+
+  it('refuses today, the past and days beyond the booking window', () => {
+    expect(canBook(client, { ...ctx, date: '2026-11-30' })).toEqual({ ok: false, reason: 'outside_window' })
+    expect(canBook(client, { ...ctx, date: '2026-11-01' })).toEqual({ ok: false, reason: 'outside_window' })
+    expect(canBook(client, { ...ctx, date: '2026-12-28' })).toEqual({ ok: true })
+    expect(canBook(client, { ...ctx, date: '2026-12-29' })).toEqual({ ok: false, reason: 'outside_window' })
+  })
+
+  it('refuses a start time that is off the grid or outside working hours', () => {
+    expect(canBook(client, { ...ctx, startMinute: 10 * 60 + 15 })).toEqual({ ok: false, reason: 'outside_window' })
+    expect(canBook(client, { ...ctx, startMinute: 8 * 60 + 30 })).toEqual({ ok: false, reason: 'outside_window' })
+  })
+
+  it('refuses a service that would end after close', () => {
+    expect(canBook(client, { ...ctx, startMinute: 13 * 60 + 30 })).toEqual({ ok: false, reason: 'too_long' })
+    expect(canBook(client, { ...ctx, startMinute: 13 * 60 })).toEqual({ ok: true })
+  })
+
+  describe('moving a visit', () => {
+    // Kara's only upcoming visit is on Dec 10, so her own booking holds that day.
+    const kara = { ...client, upcomingCount: 1 }
+    const withKara = { ...ctx, heldDays: new Set(['2026-12-06', '2026-12-10']), moving: { date: '2026-12-10' } }
+
+    it('lets Kara move her only upcoming visit to another free day', () => {
+      expect(canBook(kara, { ...withKara, date: '2026-12-04' })).toEqual({ ok: true })
+    })
+
+    it('lets her keep the day and change the time, since the held day is her own', () => {
+      expect(canBook(kara, { ...withKara, date: '2026-12-10', startMinute: 12 * 60 })).toEqual({ ok: true })
+    })
+
+    it('refuses moving onto a day another booking holds', () => {
+      expect(canBook(kara, { ...withKara, date: '2026-12-06' })).toEqual({ ok: false, reason: 'day_unavailable' })
+    })
+
+    it('still refuses a new booking when she is not moving one', () => {
+      expect(canBook(kara, { ...withKara, moving: undefined, date: '2026-12-04' })).toEqual({
+        ok: false,
+        reason: 'has_upcoming',
+      })
+    })
+  })
+
+  it('reports who-you-are problems before what-you-picked problems', () => {
+    expect(canBook({ ...client, bookingPaused: true }, { ...ctx, date: '2026-12-05' })).toEqual({
+      ok: false,
+      reason: 'paused',
+    })
+  })
+})
+
+describe('dayHoldFor', () => {
+  const real = { demo: false }
+
+  it('holds the day for bookings that occupy the chair', () => {
+    expect(dayHoldFor('BOOKED', '2026-12-04', real)).toBe('2026-12-04')
+    expect(dayHoldFor('COMPLETED', '2026-12-04', real)).toBe('2026-12-04')
+  })
+
+  it('releases the day for cancelled and no-show bookings', () => {
+    expect(dayHoldFor('CANCELLED', '2026-12-04', real)).toBeNull()
+    expect(dayHoldFor('NO_SHOW', '2026-12-04', real)).toBeNull()
+  })
+
+  it('never holds a day for a demo user, so App Review cannot take a real client\'s day', () => {
+    expect(dayHoldFor('BOOKED', '2026-12-04', { demo: true })).toBeNull()
+    expect(dayHoldFor('COMPLETED', '2026-12-04', { demo: true })).toBeNull()
+  })
+})
+
+describe('applyNoShow', () => {
+  it('counts the no-show without pausing below the limit', () => {
+    expect(applyNoShow({ noShowCount: 0, bookingPaused: false }, 2)).toEqual({ noShowCount: 1, bookingPaused: false })
+  })
+
+  it('pauses booking when the count reaches the limit', () => {
+    expect(applyNoShow({ noShowCount: 1, bookingPaused: false }, 2)).toEqual({ noShowCount: 2, bookingPaused: true })
+  })
+
+  it('keeps a pause in place on further no-shows', () => {
+    expect(applyNoShow({ noShowCount: 2, bookingPaused: true }, 2)).toEqual({ noShowCount: 3, bookingPaused: true })
+  })
+
+  it('re-pauses after Yoyo cleared it if the client is still at or over the limit', () => {
+    expect(applyNoShow({ noShowCount: 2, bookingPaused: false }, 2)).toEqual({ noShowCount: 3, bookingPaused: true })
+  })
+})
+
+describe('canClientChange', () => {
+  const today = '2026-11-30'
+
+  it('allows changing a booked visit on a later day', () => {
+    expect(canClientChange({ status: 'BOOKED', date: '2026-12-04' }, today)).toBe(true)
+  })
+
+  it('refuses visits that are today or in the past', () => {
+    expect(canClientChange({ status: 'BOOKED', date: '2026-11-30' }, today)).toBe(false)
+    expect(canClientChange({ status: 'BOOKED', date: '2026-11-29' }, today)).toBe(false)
+  })
+
+  it('refuses visits that are no longer booked', () => {
+    expect(canClientChange({ status: 'CANCELLED', date: '2026-12-04' }, today)).toBe(false)
+    expect(canClientChange({ status: 'COMPLETED', date: '2026-12-04' }, today)).toBe(false)
+  })
+})

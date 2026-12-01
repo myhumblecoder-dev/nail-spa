@@ -1,0 +1,128 @@
+<!-- BEGIN:nextjs-agent-rules -->
+
+# This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+# Nail Spa: how work moves through this repo
+
+Nail Spa is an invite-only booking app for a one-chair home nail studio, owned by BotGuild AI LLC. One SwiftUI app (`ios/`) serves the owner (Yoyo) and iPhone clients; the Next.js project (`src/`) is the website for everyone else **and** the API both use. What to build is in [docs/PRD.md](docs/PRD.md). How and why is in [docs/architecture.md](docs/architecture.md): read the section for whatever you are about to touch.
+
+Everything above the `END:nextjs-agent-rules` marker is rewritten by `next dev`. Add project rules below this line only.
+
+## Production is one push away
+
+There is **no branch protection**: the repo is private on GitHub's free plan, which has no protection or rulesets for private repos.
+
+- **Never push to `main`.** Vercel deploys a push to `main` immediately, and the build runs `prisma db push --accept-data-loss` against the production database (`scripts/vercel-build.mjs`). Local guards (`.githooks/pre-push`, `.claude/hooks/guard-bash.mjs`, copied from Roughly) block it once installed; the rule holds whether or not they are.
+- **Branch flow:** `feat/*`, `fix/*`, `docs/*` or `chore/*` → PR into `develop` → a release PR `develop → main` titled `Release: <what users get>`. Merging the release PR is the production deploy.
+- **Schema changes must be additive.** There are no migrations. A rename, drop or type change needs a written plan and the owner's OK before merging, because nothing will stop it.
+- **The server ships at once; the app takes days to get through review.** Every API change must keep working with the iOS build currently in TestFlight or the App Store. Remove or change a field only after no live build reads it.
+- **Preview deployments use their own database**, never production's (`DATABASE_URL` is scoped per Vercel environment). Never change that scoping.
+
+## Who may merge
+
+- **Into `develop`:** an agent may merge without asking once **both** are true: CI is green for the PR's head commit, and an independent review has passed it. Independent means a reviewer that was given the diff and the issue, not the author's account of the change. A required check that never started (for example, no macOS runner) is not green: re-run it.
+- **Into `main`:** only the owner, or an agent with the owner's explicit OK for that release PR.
+
+## Ask first
+
+These can't be undone or are seen by the public. Get the owner's explicit OK for each one; approval for one doesn't cover the next.
+
+- Merging any PR into `main`.
+- Running `ios-cd.yml`: it uploads to TestFlight and spends a build number for good.
+- Anything that touches App Store Connect or the Apple Developer account: app records, App IDs, Bundle ID registration, keys, submitting for review, listing or reviewer-notes pushes.
+- Anything in Twilio beyond reading: A2P 10DLC brand/campaign registration, buying numbers, changing the Messaging or Verify services.
+- `prisma db push` (or `pnpm db:reset` / `pnpm db:seed`) against anything other than the local Docker database. The seed refuses non-localhost URLs; don't work around it.
+- Anything that sends outside the repo: texts or pushes to real people, emails, posts.
+- Changing `IDENTITY_HMAC_KEY` anywhere: rotating it silently unblocks every blocked identity.
+
+## Definition of done
+
+Everything runs locally against fakes: no Twilio, APNs, Apple, Google or Anthropic credentials needed. Setup and walkthrough: [docs/local-testing.md](docs/local-testing.md).
+
+**Test first (TDD is a rule, [ADR 0060](docs/adrs/0060-tdd-red-green-refactor.md)).** For every logic change: write the failing test first and see it fail (**red**), write the least code that makes it pass (**green**), then refactor with the tests still green. A bug fix starts with a test that reproduces the bug. The PR description notes the red→green evidence for each logic change (the test name and that it failed before the change).
+
+**Server** — in this order, because typecheck needs the build's generated route types:
+
+```bash
+pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run
+```
+
+Use `pnpm exec vitest run`, not `pnpm test -- --run` (a filter matching nothing would still exit 0).
+
+**iOS** — `ios/project.yml` is the source of truth. The `.xcodeproj` is generated and gitignored, so edit `project.yml`, never Xcode's project settings.
+
+```bash
+scripts/ios-test.sh unit   # every iOS change; what CI runs
+scripts/ios-test.sh ui     # any change to an iOS flow, or to an API a flow calls
+```
+
+`unit` is equivalent to:
+
+```bash
+cd ios && xcodegen generate
+UDID=$(xcrun simctl list devices available | grep -m1 iPhone | grep -oE '[0-9A-F-]{36}')
+xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDID" \
+  -only-testing:NailSpaTests CODE_SIGNING_ALLOWED=NO
+```
+
+`ui` additionally starts Docker Postgres, runs `pnpm db:reset` (local only), starts `pnpm dev` with `DEV_AUTH=1` and fake providers, runs `-only-testing:NailSpaUITests` on the same simulator, and stops the server. The first available iPhone simulator, the same way CI picks one; a fixed device name breaks when a newer runtime lacks it. CI runs on `macos-26` and runs `unit` only (no Docker on macOS runners), so the `ui` result is yours to report.
+
+**End to end:** for a user-visible change, run the flow in the Simulator against the local stack (persona picker, `000000` code, outbox, dev clock, `curl` the cron) and say in the PR what you exercised.
+
+**Bugs:** reproduce a bug locally before shipping a fix. Don't infer a cause from a thin production log; if the log is too thin, make it say more. In the PR, say which parts of the fix are proven and which are a hypothesis.
+
+## Rules that are easy to break
+
+- **Owner-only data never reaches a client route.** Owner routes live under `src/app/api/v1/owner/**` and call `requireOwner`; client routes return DTOs from `src/lib/dto.ts`, never raw rows. Notes, the invite tree, request cards, other people's phones, the phrase and the address are owner-only. The address reaches a client only in the day-before reminder text, never in any web or app response.
+- **No enumeration.** Phone-code, invite-preview and join-request responses must not reveal whether a number, code, phrase or name matched.
+- **Studio time only.** Dates are `"YYYY-MM-DD"` studio-local strings and times are minutes after midnight. Convert only in `src/lib/studioTime.ts`; take "now" only from `src/lib/clock.ts`.
+- **`dayHold` is written only by `src/lib/booking.ts`**, together with `status`. It is the one-client-per-day guarantee.
+- **External services only through `src/lib/providers/`.** Never import Twilio, APNs or the Anthropic SDK elsewhere; that is what keeps every flow testable with fakes.
+- **Dev tools stay dev.** `/api/dev/*` and `/dev/*` must go through `devToolsEnabled()`; iOS dev code must be inside `#if DEBUG`. Never weaken either guard.
+- **Every send has an idempotency key** in `Notice`. Every push carries a `route`.
+- **Prompt discipline:** facts and numbers are computed in code and handed to the model, which only narrates them. The model never decides admission, removal or bookings, and never sees Yoyo's private notes, phones, emails or the address. Adding a model means adding it to `RATES` in the same change. Never mark `LLM_MODEL` Sensitive in Vercel.
+
+## Conventions
+
+- **Commits:** conventional style with a scope, e.g. `feat(booking): …`, `fix(ios): …`, `docs(architecture): …`. The subject says what changes for the user; the body says why.
+- **Comments explain why, not what.**
+- **Tests sit beside the code** (`foo.ts` → `foo.test.ts`). Route tests mock `@/lib/db` and `@/lib/apiAuth` (see `src/lib/devices.test.ts`).
+- **Keep it simple.** This is a one-chair studio. Say no to payments in the app, multiple staff, Android native, public listing, reviews, or clients chatting with the AI unless the owner asks.
+
+## Decisions
+
+Every design and architecture decision has an ADR in [docs/adrs/](docs/adrs/README.md). Read the ones that touch your change before changing it.
+
+- **A change that makes or reverses a decision adds an ADR in the same PR**: a new one from `docs/adrs/template.md`, or one that supersedes an existing ADR. Add it to the index in `docs/adrs/README.md`.
+- **ADRs are immutable.** Don't edit an Accepted ADR's text; supersede it and change only the old one's `Status` line. If an ADR and `docs/architecture.md` disagree, the newer ADR wins and the doc is fixed in the same PR.
+- **The reviewer checks for it.** A PR that changes a decision without an ADR, or contradicts an Accepted ADR without superseding it, does not pass.
+
+## Where things are
+
+| Need | Look in |
+|---|---|
+| What the product must do | `docs/PRD.md` |
+| Why something is built this way | `docs/architecture.md` |
+| Each design decision, its reasons and rejected options | `docs/adrs/` (index: `docs/adrs/README.md`) |
+| Running and testing everything locally | `docs/local-testing.md` |
+| Shipping an iOS build | `ios/RELEASING.md`, `ios/SUBMITTING.md` (M5) |
+| Reviewer notes and store copy | `ios/REVIEW-NOTES.md`, `ios/STORE-LISTING.md` (M5) |
+| The reference app these patterns come from | `../nutrition-coach` (Roughly) |
+
+## The team
+
+Work is planned as GitHub Issues and done by role agents defined in `.claude/agents/`:
+
+| Agent | Does |
+|---|---|
+| `ios-engineer` | One issue in `ios/` → one PR to `develop` |
+| `server-engineer` | One issue in `src/`, `prisma/`, `scripts/` → one PR to `develop` |
+| `reviewer` | Independent, read-only review of a PR; ends with a `VERDICT:` line |
+
+An orchestrating session breaks a goal into issues, runs engineers in separate worktrees (at most two or three at a time), sends each PR to `reviewer`, and merges into `develop` under the rules in "Who may merge". The owner approves the plan and the `develop → main` release.
