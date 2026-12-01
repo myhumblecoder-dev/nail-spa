@@ -111,6 +111,87 @@ final class OwnerCalendarUITests: XCTestCase {
         XCTAssertTrue(app.buttons["day.close"].waitForExistence(timeout: timeout))
     }
 
+    /// Closing a 3-day range closes exactly those 3 studio dates, whatever
+    /// zone the phone is in: the picker shows days in the phone's zone, the
+    /// studio's dates are strings (review of #102).
+    /// Also: a day in the range that is already off keeps its note.
+    func testClosingARangeClosesExactlyThoseDatesInTokyo() throws {
+        try closeThreeDays(phoneZone: "Asia/Tokyo", middleAlreadyClosedWithNote: "Away")
+    }
+
+    func testClosingARangeClosesExactlyThoseDatesInLosAngeles() throws {
+        try closeThreeDays(phoneZone: "America/Los_Angeles")
+    }
+
+    private func closeThreeDays(phoneZone: String, middleAlreadyClosedWithNote note: String? = nil) throws {
+        let today = try studioToday()
+        let owner = try signIn("persona_owner")
+        let start = try threeOpenDays(from: Dates.adding(10, to: today), owner: owner)
+        let middle = Dates.adding(1, to: start)
+        let through = Dates.adding(2, to: start)
+        let window = (Dates.adding(-2, to: start), Dates.adding(4, to: start))
+        let before = try closedDays(window, owner: owner)
+        if let note {
+            _ = try call("PUT", "/api/v1/owner/closed-days/\(middle)", token: owner, body: ["note": note])
+            addTeardownBlock { [weak self] in _ = try? self?.call("DELETE", "/api/v1/owner/closed-days/\(middle)", token: owner) }
+        }
+        addTeardownBlock { [weak self] in
+            guard let self, let after = try? self.closedDays(window, owner: owner) else { return }
+            for date in after.subtracting(before) {
+                _ = try? self.call("DELETE", "/api/v1/owner/closed-days/\(date)", token: owner)
+            }
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestPersona", "persona_owner", "-APIBaseURL", baseURL]
+        // TZ sets the app's TimeZone.current, as the phone's own zone would.
+        app.launchEnvironment["TZ"] = phoneZone
+        app.launch()
+        openDay(app, start, today: today)
+
+        let range = app.buttons["day.closeRange"]
+        XCTAssertTrue(range.waitForExistence(timeout: timeout))
+        range.tap()
+        // The graphical picker's day buttons are labelled like "Sunday, December 13".
+        let day = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", Dates.monthDay(through))).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: timeout), "no picker button for \(through)")
+        day.tap()
+        app.buttons["range.confirm"].tap()
+        XCTAssertTrue(app.staticTexts["day.notice"].waitForExistence(timeout: timeout))
+
+        let after = try closedDays(window, owner: owner)
+        XCTAssertEqual(after.subtracting(before), [start, middle, through], "phone in \(phoneZone)")
+        if let note {
+            let reply = try call("GET", "/api/v1/owner/calendar?from=\(middle)&to=\(middle)", token: owner)
+            let day = ((reply["days"] as? [[String: Any]]) ?? []).first
+            XCTAssertEqual(day?["closedNote"] as? String, note, "the day already off kept its note")
+        }
+    }
+
+    /// Three days in a row, all open with no visit, inside one month (the
+    /// picker opens on the first one's month) and on the 10th or later
+    /// (so "December 1" can't match "December 13").
+    private func threeOpenDays(from: String, owner: String) throws -> String {
+        let to = Dates.adding(40, to: from)
+        let reply = try call("GET", "/api/v1/owner/calendar?from=\(from)&to=\(to)", token: owner)
+        let days = (reply["days"] as? [[String: Any]]) ?? []
+        let open = Set(days.filter { $0["booking"] == nil && ($0["closed"] as? Bool) == false }.compactMap { $0["date"] as? String })
+        var start = from
+        while start < to {
+            let run = [start, Dates.adding(1, to: start), Dates.adding(2, to: start)]
+            let sameMonth = Dates.month(run[0]) == Dates.month(run[2])
+            if sameMonth, Int(run[0].suffix(2))! >= 10, run.allSatisfy(open.contains) { return start }
+            start = Dates.adding(1, to: start)
+        }
+        throw Failure("no three open days from \(from)")
+    }
+
+    private func closedDays(_ window: (String, String), owner: String) throws -> Set<String> {
+        let reply = try call("GET", "/api/v1/owner/calendar?from=\(window.0)&to=\(window.1)", token: owner)
+        let days = (reply["days"] as? [[String: Any]]) ?? []
+        return Set(days.filter { ($0["closed"] as? Bool) == true }.compactMap { $0["date"] as? String })
+    }
+
     /// Today loads with "Needs you": the seed leaves Mia's last-week visit unpaid.
     func testTodayShowsWhatNeedsYou() throws {
         let app = launchAsOwner()
@@ -201,12 +282,19 @@ final class OwnerCalendarUITests: XCTestCase {
         return day
     }
 
-    /// Moves the server's clock forward whole days, to noon on the day after
-    /// `date` in the studio's zone (America/New_York in the seed), so the
-    /// visit is yesterday. Returns the server's new today.
+    /// Moves the server's clock to noon on the day after `date` in the
+    /// studio's zone (from `/studio`, so a different seeded zone still
+    /// lands on that day), making the visit yesterday. Returns the server's
+    /// new today.
     private func moveClock(toTheDayAfter date: String, from today: String) throws -> String {
         let target = Dates.adding(1, to: date)
-        _ = try call("POST", "/api/dev/clock", body: ["now": "\(target)T12:00:00-05:00"])
+        let studio = try call("GET", "/api/v1/studio", token: try signIn("persona_owner"))
+        let zone = try XCTUnwrap(TimeZone(identifier: try XCTUnwrap(studio["timezone"] as? String)))
+        let noon = Dates.formatter.date(from: target)!.addingTimeInterval(12 * 3600)
+        let offset = zone.secondsFromGMT(for: noon)
+        let sign = offset < 0 ? "-" : "+"
+        let stamp = String(format: "%@T12:00:00%@%02d:%02d", target, sign, abs(offset) / 3600, abs(offset) % 3600 / 60)
+        _ = try call("POST", "/api/dev/clock", body: ["now": stamp])
         let serverToday = try studioToday()
         XCTAssertEqual(serverToday, target)
         return serverToday
@@ -273,6 +361,16 @@ private enum Dates {
     }
 
     static func month(_ date: String) -> String { String(date.prefix(7)) }
+
+    /// "2026-12-13" → "December 13", as the graphical picker's labels read.
+    static func monthDay(_ date: String) -> String {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MMMM d"
+        return f.string(from: formatter.date(from: date)!)
+    }
 
     static func addingMonths(_ months: Int, to month: String) -> String {
         let first = formatter.date(from: month + "-01")!

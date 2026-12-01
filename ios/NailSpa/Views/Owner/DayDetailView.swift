@@ -145,6 +145,7 @@ struct DayDetailView: View {
 
 /// Close a run of days from the chosen one. One PUT per day, stopping at the
 /// first day a client holds (`RangeCloser`), and saying where it stopped.
+/// Days already closed are left alone, so their notes survive.
 private struct CloseRangeSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
@@ -154,10 +155,11 @@ private struct CloseRangeSheet: View {
     @State private var through: Date = .now
     @State private var running = false
 
+    /// In the phone's zone, as the picker shows days (`PickerDates`).
     private var bounds: ClosedRange<Date> {
-        let first = StudioDates.date(from: from) ?? .now
+        let first = PickerDates.date(for: from) ?? .now
         // 92 days: the most one calendar read returns, plenty for a holiday.
-        let last = StudioDates.date(from: StudioDates.adding(days: 91, to: from)) ?? first
+        let last = PickerDates.date(for: StudioDates.adding(days: 91, to: from)) ?? first
         return first...last
     }
 
@@ -167,12 +169,10 @@ private struct CloseRangeSheet: View {
                 Section {
                     LabeledContent("From", value: OwnerFormat.date(from))
                     DatePicker("Through", selection: $through, in: bounds, displayedComponents: .date)
-                        // Studio dates are counted in StudioDates' calendar, never the phone's zone.
-                        .environment(\.calendar, StudioDates.calendar)
-                        .environment(\.timeZone, StudioDates.calendar.timeZone)
+                        .datePickerStyle(.graphical)
                         .accessibilityIdentifier("range.through")
                 } footer: {
-                    Text("A day someone has booked stays open: cancel their visit first.")
+                    Text("A day someone has booked stays open: cancel their visit first. Days already closed keep their notes.")
                 }
             }
             .navigationTitle("Close several days")
@@ -187,14 +187,25 @@ private struct CloseRangeSheet: View {
             }
             .onAppear { through = bounds.lowerBound }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 
     private func run() async {
         running = true
         defer { running = false }
-        let dates = StudioDates.dates(from: from, through: StudioDates.string(from: through))
-        let result = await RangeCloser.close(dates: dates) { try await appState.api.closeDay($0) }
+        let last = PickerDates.string(from: through)
+        let dates = StudioDates.dates(from: from, through: last)
+        let alreadyClosed: Set<String>
+        do {
+            let days = try await appState.api.ownerCalendar(from: from, to: last)
+            alreadyClosed = Set(days.filter(\.closed).map(\.date))
+        } catch {
+            // Without knowing which days are off, a PUT could wipe a note: close nothing.
+            done(OwnerError.message(for: error))
+            dismiss()
+            return
+        }
+        let result = await RangeCloser.close(dates: dates, alreadyClosed: alreadyClosed) { try await appState.api.closeDay($0) }
         done(result.message)
         dismiss()
     }

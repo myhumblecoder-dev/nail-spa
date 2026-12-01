@@ -54,6 +54,23 @@ final class OwnerDayStateTests: XCTestCase {
         XCTAssertEqual(OwnerDayState.actions(for: paid, today: today), [.unpaid])
     }
 
+    /// Payment is its own axis: a paid visit keeps its status actions and
+    /// offers Mark unpaid where an unpaid one offers Mark paid.
+    func testAPaidBookedVisitTodayKeepsItsOutcomesAndOffersUnpaid() {
+        let paid = booking(date: today, paidAt: "2026-12-01T15:00:00.000Z")
+        XCTAssertEqual(OwnerDayState.actions(for: paid, today: today), [.complete, .noShow, .unpaid, .cancel])
+    }
+
+    func testAPaidNoShowCanStillBeUndone() {
+        let paid = booking(date: "2026-11-30", status: .noShow, paidAt: "2026-11-30T15:00:00.000Z")
+        XCTAssertEqual(OwnerDayState.actions(for: paid, today: today), [.complete, .unpaid])
+    }
+
+    func testAPaidCancelledVisitCanOnlyBeMarkedUnpaid() {
+        let paid = booking(date: "2026-11-30", status: .cancelled, paidAt: "2026-11-30T15:00:00.000Z")
+        XCTAssertEqual(OwnerDayState.actions(for: paid, today: today), [.unpaid])
+    }
+
     /// The one undo (ADR 0083): `complete` on a no-show.
     func testANoShowCanBeUndoneByCompleting() {
         let missed = booking(date: "2026-11-30", status: .noShow)
@@ -201,6 +218,42 @@ final class OwnerDayStateTests: XCTestCase {
             result.message,
             "Closed Thu 3 Dec. Stopped at Fri 4 Dec: Someone is booked that day. Cancel their visit first, then close the day."
         )
+    }
+
+    /// A day already off keeps its note: re-closing would replace it with none.
+    func testClosingARangeSkipsDaysAlreadyClosed() async {
+        var put: [String] = []
+        let result = await RangeCloser.close(
+            dates: ["2026-12-05", "2026-12-06", "2026-12-07"], alreadyClosed: ["2026-12-06"]
+        ) { put.append($0) }
+        XCTAssertEqual(put, ["2026-12-05", "2026-12-07"])
+        XCTAssertEqual(result.closed, ["2026-12-05", "2026-12-07"])
+        XCTAssertEqual(result.message, "Closed Sat 5 Dec – Mon 7 Dec. 1 day was already closed and keeps its note.")
+    }
+
+    func testClosingARangeThatIsAllClosedAlreadyChangesNothing() async {
+        var put: [String] = []
+        let result = await RangeCloser.close(dates: ["2026-12-06"], alreadyClosed: ["2026-12-06"]) { put.append($0) }
+        XCTAssertEqual(put, [])
+        XCTAssertEqual(result.message, "Those days are already closed.")
+    }
+
+    // MARK: - The range picker's dates (studio dates <-> the picker's Date)
+
+    /// The picker shows a day in the phone's zone. Whatever that zone, the
+    /// day it shows is the studio date it stands for, and reads back as it.
+    func testPickerDatesRoundTripInEveryZone() {
+        for id in ["Asia/Tokyo", "America/Los_Angeles", "Pacific/Kiritimati", "Pacific/Pago_Pago", "GMT"] {
+            let zone = TimeZone(identifier: id)!
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            for date in ["2026-12-04", "2026-03-08", "2026-11-01", "2027-01-01"] {
+                guard let picked = PickerDates.date(for: date, in: zone) else { return XCTFail("\(id) \(date)") }
+                let shown = calendar.dateComponents([.year, .month, .day], from: picked)
+                XCTAssertEqual(String(format: "%04d-%02d-%02d", shown.year!, shown.month!, shown.day!), date, "\(id) shows")
+                XCTAssertEqual(PickerDates.string(from: picked, in: zone), date, "\(id) reads back")
+            }
+        }
     }
 
     func testClosingARangeThatFailsAtOnceSaysNothingClosed() async {

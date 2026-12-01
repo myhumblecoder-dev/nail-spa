@@ -8,24 +8,28 @@ import Foundation
 /// always the server's (`OwnerToday.date`), never the phone's clock.
 enum OwnerDayState {
     static func actions(for booking: OwnerBooking, today: String) -> [OwnerAction] {
-        if booking.isPaid { return [.unpaid] }
         let dayHasCome = booking.date <= today
+        // Payment is its own axis (ADR 0083): `unpaid` clears any visit's
+        // payment; `paid` is for a booked or completed visit whose day has
+        // come. Being paid never hides the status actions.
+        let payment: [OwnerAction] = booking.isPaid
+            ? [.unpaid]
+            : ((booking.status == .booked || booking.status == .completed) && dayHasCome ? [.paid] : [])
         switch booking.status {
         case .booked:
-            var actions: [OwnerAction] = []
             // On the day itself these are offered although the start time may
             // not have passed: only the server knows the studio's minute, and
             // it refuses an early tap with its own message.
-            if dayHasCome { actions += [.complete, .noShow, .paid] }
+            let outcomes: [OwnerAction] = dayHasCome ? [.complete, .noShow] : []
             // A past unmarked visit is completed or missed, never cancelled.
-            if booking.date >= today { actions.append(.cancel) }
-            return actions
-        case .completed:
-            return dayHasCome ? [.paid] : []
+            let cancel: [OwnerAction] = booking.date >= today ? [.cancel] : []
+            return outcomes + payment + cancel
+        case .completed, .cancelled:
+            return payment
         case .noShow:
             // The one undo: completing a no-show takes the miss back off.
-            return [.complete]
-        case .cancelled, .unknown:
+            return [.complete] + payment
+        case .unknown:
             return []
         }
     }
@@ -125,9 +129,18 @@ struct RangeResult: Equatable {
 /// stops at the first day that can't be closed, usually one a client holds,
 /// and says so, rather than leaving a patchwork she has to work out.
 enum RangeCloser {
-    static func close(dates: [String], put: (String) async throws -> Void) async -> RangeResult {
+    /// Days in `alreadyClosed` are left alone: a PUT would replace their
+    /// note ("Family", "Away") with none.
+    static func close(dates: [String], alreadyClosed: Set<String> = [], put: (String) async throws -> Void) async -> RangeResult {
         var closed: [String] = []
-        for date in dates {
+        let skipped = dates.filter(alreadyClosed.contains)
+        if !dates.isEmpty && skipped.count == dates.count {
+            return RangeResult(closed: [], stoppedAt: nil, message: "Those days are already closed.")
+        }
+        let kept = skipped.isEmpty ? "" : skipped.count == 1
+            ? " 1 day was already closed and keeps its note."
+            : " \(skipped.count) days were already closed and keep their notes."
+        for date in dates where !alreadyClosed.contains(date) {
             do {
                 try await put(date)
                 closed.append(date)
@@ -139,7 +152,7 @@ enum RangeCloser {
                 )
             }
         }
-        return RangeResult(closed: closed, stoppedAt: nil, message: closed.isEmpty ? "Nothing to close." : "\(closedText(closed)).")
+        return RangeResult(closed: closed, stoppedAt: nil, message: closed.isEmpty ? "Nothing to close." : "\(closedText(closed)).\(kept)")
     }
 
     private static func closedText(_ closed: [String]) -> String {
