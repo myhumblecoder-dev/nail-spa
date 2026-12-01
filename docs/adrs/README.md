@@ -89,4 +89,5 @@ link to it.
 | [0073](0073-host-prefixed-session-cookie.md) | The web session cookie is `__Host-ns_session` wherever it is Secure | Accepted | Auth & security |
 | [0074](0074-removed-members-refused-by-default.md) | `requireSignedIn` refuses removed members unless a route opts in | Accepted | Auth & security |
 | [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted | Integrations |
+| [0076](0076-ui-tests-seed-without-reset.md) | The iOS UI-test harness seeds without a reset and runs its own server on a chosen port | Accepted | Process |
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted | Data & time |
