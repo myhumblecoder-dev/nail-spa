@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT, bookingDto, BOOKING_SELECT } from './dto'
+import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT, bookingDto, BOOKING_SELECT, termsDto } from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
 const settings = { termsVersion: 1 }
@@ -163,6 +163,24 @@ describe('serviceDto', () => {
 
   it('reads with a select of exactly those fields', () => {
     expect(SERVICE_SELECT).toEqual({ id: true, name: true, priceCents: true, durationMinutes: true })
+  })
+})
+
+describe('termsDto', () => {
+  const row = { termsVersion: 2, studioTerms: 'Cancel by the evening before.', secretPhrase: 'babycakes', address: '1 Home St' }
+
+  it('is the current version, the studio terms and the two platform page paths', () => {
+    expect(termsDto(row)).toEqual({
+      version: 2,
+      studioTerms: 'Cancel by the evening before.',
+      platformTermsUrl: '/terms',
+      privacyUrl: '/privacy',
+    })
+  })
+
+  it('never carries the phrase or the address, even when handed the whole row', () => {
+    const json = JSON.stringify(termsDto(row))
+    for (const value of ['babycakes', '1 Home St']) expect(json).not.toContain(value)
   })
 })
 
