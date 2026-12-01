@@ -4,7 +4,8 @@
  * would, with stub `git` and `gh` on PATH so "which branch am I on", "what is
  * this PR's base" and "which workflow was run N" have fixed answers: PR 2 and
  * run 9 point at main and iOS CD; other numbered PRs and the current branch's
- * PR at develop; anything else fails to resolve, as it would for real.
+ * PR at develop; anything else fails to resolve, as it would for real. PR 7
+ * is develop only in other/repo; PR 8's lookup hangs.
  */
 import { describe, it, expect } from 'vitest'
 import { execFileSync } from 'node:child_process'
@@ -24,6 +25,11 @@ const stubs = (branch: string) => {
       '#!/bin/sh',
       'case "$*" in',
       '  "pr view 2 "*) echo main ;;',
+      // PR 7 targets develop in other/repo but main here, so the lookup must carry -R.
+      '  "pr view 7 -R other/repo "*) echo develop ;;',
+      '  "pr view 7 "*) echo main ;;',
+      // PR 8's lookup hangs, as gh can on a bad network.
+      '  "pr view 8 "*) exec sleep 10 ;;',
       '  "pr view 99999 "*) exit 1 ;;',
       '  "pr view --json"*) echo develop ;;',
       '  "pr view "[0-9]*) echo develop ;;',
@@ -85,6 +91,19 @@ const cases: Record<'deny' | 'denyOnMain' | 'allow' | 'allowOnMain' | 'ask', str
     `DATABASE_URL=${REMOTE} pnpm exec prisma db push`, `export DATABASE_URL=${REMOTE} && prisma db push`,
     'DATABASE_URL=postgresql://x@db.example.com/x pnpm db:push',
     'DATABASE_URL=postgresql://localhost:pw@evil.example.com/db pnpm prisma db push',
+    // Every DATABASE_URL counts, not just the first; MY_DATABASE_URL is not one.
+    `export DATABASE_URL=${LOCAL} && DATABASE_URL=${REMOTE} pnpm prisma db push`,
+    `DATABASE_URL=${LOCAL} DATABASE_URL=${REMOTE} pnpm prisma db push`,
+    `MY_DATABASE_URL=${LOCAL} DATABASE_URL=${REMOTE} pnpm prisma db push`,
+    // A host query parameter overrides the authority (libpq, Prisma).
+    'DATABASE_URL=postgresql://u:p@localhost:5433/db?host=ep-x.neon.tech pnpm prisma db push',
+    // prisma anywhere in the runner's arguments.
+    `DATABASE_URL=${REMOTE} pnpm --filter web prisma db push`, `DATABASE_URL=${REMOTE} pnpm --filter web db:push`,
+    // The Prisma AI-consent gate is the owner's to open.
+    `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION=yes DATABASE_URL=${LOCAL} pnpm prisma db push --force-reset`,
+    'export PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION=1', 'env PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION=y pnpm db:reset',
+    // The refspec is split on ':' before shell syntax is cut from the destination.
+    'git push origin main^{}:main', 'git push origin HEAD^{}:refs/heads/main', 'git push origin chore/x:main)',
   ],
   denyOnMain: [
     'git push origin HEAD', 'git push -u origin HEAD', 'git push --set-upstream origin @', 'git push', 'git push origin',
@@ -108,13 +127,23 @@ const cases: Record<'deny' | 'denyOnMain' | 'allow' | 'allowOnMain' | 'ask', str
     'git config --show-origin --get core.hooksPath', 'git grep -n core.hooksPath', 'git log -S core.hooksPath --oneline',
     'pnpm build > log 2>&1 &', "cat <<-EOF\n\tbody\n\tEOF\necho done", 'git push -u origin \\\n  chore/x',
     'echo $((1<<2)) && git push origin chore/x', 'git config core.hooksPath .githooks',
+    // Merges into develop in a named repository resolve there.
+    'gh pr merge 5 -R other/repo', 'gh pr merge -R other/repo 5 --squash', 'gh pr merge 7 -R other/repo',
+    'gh pr merge 7 --repo other/repo --squash --delete-branch', 'gh pr merge 7 --repo=other/repo', 'gh pr merge 7 -Rother/repo',
+    `DATABASE_URL=${LOCAL} pnpm --filter web prisma db push`, 'MY_DATABASE_URL=x echo hi',
+    // Everyday work is never in the way.
+    'git push -u origin fix/guard-hardening', 'gh pr create --base develop --title x --body-file /tmp/b',
+    'pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run', 'docker compose up -d',
+    'cd ios && xcodegen generate', 'xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa CODE_SIGNING_ALLOWED=NO',
+    'pnpm db:reset && pnpm dev',
   ],
   allowOnMain: ['git log --grep push origin/main', 'git push origin HEAD:chore/x'],
   ask: [
     // A workflow the guard cannot identify may be iOS CD.
     'gh workflow run 123456', 'gh workflow run deploy.yml', 'gh run rerun',
     // Merges and retargets that are not plainly into develop.
-    'gh pr merge 2 --merge', 'gh pr merge --subject 1 2', 'gh pr merge 99999', 'gh pr merge 5 -R other/repo',
+    'gh pr merge 2 --merge', 'gh pr merge --subject 1 2', 'gh pr merge 99999', 'gh pr merge 2 -R other/repo',
+    'gh pr merge 7', 'gh pr merge 8',
     'gh pr edit 12 --base main', 'gh pr edit 12 --base=main', 'gh api -X PUT repos/o/r/pulls/1/merge',
     'gh api repos/o/r/merges -f base=main -f head=develop',
     'gh api graphql -f query="mutation { mergePullRequest(input: {}) { clientMutationId } }"',
@@ -122,7 +151,8 @@ const cases: Record<'deny' | 'denyOnMain' | 'allow' | 'allowOnMain' | 'ask', str
     'gh pr merge $(touch /tmp/guard-pwned)',
     // A schema command whose database the guard cannot see (it comes from .env.local).
     'npx prisma db push', 'pnpm prisma db push', 'pnpm db:push', 'npx prisma migrate reset',
-    'echo localhost; prisma db push --accept-data-loss',
+    'echo localhost; prisma db push --accept-data-loss', `MY_DATABASE_URL=${LOCAL} pnpm prisma db push`,
+    'pnpm --filter web prisma db push', 'pnpm --filter web db:push',
     // App Store Connect writes (scripts arrive in M5).
     'node scripts/asc-listing.mjs --push', 'cd scripts && node asc-submit-update.mjs --version 1.2 --push',
   ],
@@ -134,6 +164,27 @@ describe('guard-bash', () => {
   it.each(cases.allow)('allows %j', (c) => expect(decide(c)).toBe('allow'))
   it.each(cases.allowOnMain)('allows %j on main', (c) => expect(decide(c, 'main')).toBe('allow'))
   it.each(cases.ask)('asks before %j', (c) => expect(decide(c)).toBe('ask'))
+
+  it('gives up on a hung gh lookup within 3s and asks', () => {
+    const start = Date.now()
+    expect(decide('gh pr merge 8')).toBe('ask')
+    expect(Date.now() - start).toBeLessThan(5000)
+  }, 15000)
+
+  it('stops looking things up after the first ask', () => {
+    const start = Date.now()
+    expect(decide('gh workflow run deploy.yml; gh pr merge 8; gh pr merge 8; gh pr merge 8')).toBe('ask')
+    expect(Date.now() - start).toBeLessThan(2000)
+  }, 15000)
+
+  it('still denies after an earlier ask', () => {
+    expect(decide('gh workflow run deploy.yml; git push origin main')).toBe('deny')
+  })
+
+  it.each(['not json', '{"tool_input":'])('fails open, never exit 2, on malformed input (%j)', (input) => {
+    const out = execFileSync('node', [hook], { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
+    expect(out).toBe('')
+  })
 
   it('names AGENTS.md when it refuses a push to main', () => {
     const out = execFileSync('node', [hook], {

@@ -20,7 +20,8 @@ pnpm dev                          # http://localhost:3000
 Run from an AI agent (Claude Code), `pnpm db:reset` stops at Prisma's own
 check: `db push --force-reset` refuses unless a person consents, even against
 localhost. That check is Prisma's, not ours; an agent asks you rather than
-setting `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION` itself.
+setting `PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION` itself, and
+`.claude/hooks/guard-bash.mjs` denies any agent command that names it.
 
 The dev-only lines in `.env.local`:
 

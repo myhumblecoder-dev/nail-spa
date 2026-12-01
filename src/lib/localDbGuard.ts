@@ -11,12 +11,21 @@
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1'])
 
 export function assertLocalDatabase(url: string | undefined, command = 'this command'): void {
-  let host = ''
+  let parsed: URL | null = null
   try {
-    host = url ? new URL(url).hostname.toLowerCase() : ''
+    parsed = url ? new URL(url) : null
   } catch {
-    host = ''
+    parsed = null
   }
+  // libpq, and Prisma after it, let a `host` or `hostaddr` query parameter
+  // override the authority: `localhost:5433/db?host=ep-x.neon.tech` is Neon.
+  // Any such parameter is refused, even one naming localhost.
+  if (parsed && [...parsed.searchParams.keys()].some((key) => /^host(addr)?$/i.test(key))) {
+    throw new Error(
+      `Refusing: ${command} only runs against localhost (DATABASE_URL sets its host in a query parameter).`,
+    )
+  }
+  const host = parsed ? parsed.hostname.toLowerCase() : ''
   if (!LOCAL_HOSTS.has(host)) {
     // Name the host only; the URL itself carries the password.
     const seen = host ? `DATABASE_URL host is "${host}"` : 'DATABASE_URL is missing or unreadable'

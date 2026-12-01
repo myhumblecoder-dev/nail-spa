@@ -7,6 +7,7 @@ describe('assertLocalDatabase', () => {
     'postgresql://postgres@127.0.0.1:5433/nail_spa',
     'postgresql://localhost/nail_spa',
     'postgres://user:pw@LOCALHOST:5433/db',
+    'postgresql://postgres@localhost:5433/nail_spa?schema=public&sslmode=disable',
   ])('allows %s', (url) => {
     expect(() => assertLocalDatabase(url, 'db:reset')).not.toThrow()
   })
@@ -20,6 +21,20 @@ describe('assertLocalDatabase', () => {
     'postgresql://user@db.example.com/localhost',
     'postgresql://user@10.0.0.5:5432/db',
   ])('refuses %s', (url) => {
+    expect(() => assertLocalDatabase(url, 'db:reset')).toThrow(
+      'Refusing: db:reset only runs against localhost',
+    )
+  })
+
+  // libpq and Prisma let a `host` (or `hostaddr`) query parameter override the
+  // authority, so a localhost authority proves nothing once one is present.
+  it.each([
+    'postgresql://u:p@localhost:5433/db?host=ep-x.neon.tech',
+    'postgresql://u:p@localhost:5433/db?schema=public&host=ep-x.neon.tech',
+    'postgresql://u:p@127.0.0.1:5433/db?hostaddr=10.0.0.5',
+    'postgresql://u:p@localhost:5433/db?HOST=ep-x.neon.tech',
+    'postgresql://u:p@localhost:5433/db?host=localhost',
+  ])('refuses a host query parameter (%s)', (url) => {
     expect(() => assertLocalDatabase(url, 'db:reset')).toThrow(
       'Refusing: db:reset only runs against localhost',
     )
