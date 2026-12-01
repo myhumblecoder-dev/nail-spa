@@ -52,6 +52,40 @@ final class APIClient {
         let _: Ack = try await send("/api/v1/auth/signout", method: "POST")
     }
 
+    // MARK: - Booking (architecture §4)
+
+    func studio() async throws -> Studio {
+        try await send("/api/v1/studio")
+    }
+
+    func services() async throws -> [Service] {
+        let list: ServiceList = try await send("/api/v1/services")
+        return list.services
+    }
+
+    /// Every date from tomorrow to the window end. No `from`/`to`: the server
+    /// clamps them to exactly that range anyway, and leaving them out means
+    /// the phone's clock never decides where the window starts.
+    func availability() async throws -> [DayAvailability] {
+        let reply: AvailabilityDates = try await send("/api/v1/availability")
+        return reply.dates
+    }
+
+    /// `404 not_bookable` when the day stopped being bookable meanwhile.
+    func starts(on date: String) async throws -> [StartTime] {
+        let reply: DayStarts = try await send("/api/v1/availability/\(date)")
+        return reply.starts
+    }
+
+    func bookings() async throws -> BookingList {
+        try await send("/api/v1/bookings")
+    }
+
+    func book(_ booking: NewBooking) async throws -> Booking {
+        let reply: BookingReply = try await send("/api/v1/bookings", method: "POST", body: booking)
+        return reply.booking
+    }
+
     // MARK: - Transport
 
     /// Every call goes through here, so the 401 and error-body rules hold for

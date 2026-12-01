@@ -5,6 +5,7 @@ import SwiftUI
 /// The selected tab and each tab's stack live in the `Router`.
 struct ClientTabs: View {
     let tabs: [ClientTab]
+    @Environment(AppState.self) private var appState
     @Environment(Router.self) private var router
 
     var body: some View {
@@ -29,7 +30,7 @@ struct ClientTabs: View {
     @ViewBuilder
     private func root(for tab: ClientTab) -> some View {
         switch tab {
-        case .visit: TabPlaceholder(title: "My appointment", detail: "Your upcoming visit and past visits.")
+        case .visit: VisitView(api: appState.api) { router.clientTab = .messages }
         case .messages: TabPlaceholder(title: "Messages", detail: "Your thread with Yoyo.")
         case .invite: TabPlaceholder(title: "Invite a friend", detail: "Invite a friend to book with Yoyo.")
         case .account: ClientAccountView()

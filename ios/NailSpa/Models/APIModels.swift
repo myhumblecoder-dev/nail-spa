@@ -83,6 +83,68 @@ extension JSONDecoder {
     static let api = JSONDecoder()
 }
 
+// MARK: - Booking (architecture §4, S9.1/S9.2)
+
+/// `studioDto`. Never the address (ADR 0068): there is no field for it.
+struct Studio: Decodable, Equatable {
+    let studioName: String
+    let ownerName: String
+    /// The zone `StudioCalendar` is pinned to.
+    let timezone: String
+    let dayStartMinute: Int
+    let dayEndMinute: Int
+    let slotStepMinutes: Int
+    let bookingWindowDays: Int
+    let venmoHandle: String?
+}
+
+/// `serviceDto`: one item on the active menu, in Yoyo's order.
+struct Service: Decodable, Equatable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let priceCents: Int
+    let durationMinutes: Int
+}
+
+struct ServiceList: Decodable {
+    let services: [Service]
+}
+
+/// A day's state in the booking window. `unknown` for a state the server
+/// adds later: shown as not bookable rather than failing the whole grid.
+enum DayState: String, Decodable, Equatable {
+    case bookable
+    case closed
+    case taken
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = DayState(rawValue: raw) ?? .unknown
+    }
+}
+
+struct DayAvailability: Decodable, Equatable {
+    let date: String
+    let state: DayState
+}
+
+struct AvailabilityDates: Decodable {
+    let dates: [DayAvailability]
+}
+
+/// One start time and the services that end by close if started then
+/// (ADR 0067). The app enables a service only if its id is listed here.
+struct StartTime: Decodable, Equatable, Hashable {
+    let minute: Int
+    let serviceIds: [String]
+}
+
+struct DayStarts: Decodable {
+    let date: String
+    let starts: [StartTime]
+}
+
 enum BookingStatus: String, Decodable, Equatable {
     case booked = "BOOKED"
     case completed = "COMPLETED"
@@ -94,4 +156,35 @@ enum BookingStatus: String, Decodable, Equatable {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = BookingStatus(rawValue: raw) ?? .unknown
     }
+}
+
+/// `bookingDto`: one of the caller's own visits, with the service as it was
+/// when booked (ADR 0046). No address, ever (ADR 0068).
+struct Booking: Decodable, Equatable, Identifiable {
+    let id: String
+    let date: String
+    let startMinute: Int
+    let serviceName: String
+    let durationMinutes: Int
+    let priceCents: Int
+    let status: BookingStatus
+    let paid: Bool
+    let canPay: Bool
+    let canChange: Bool
+}
+
+struct BookingList: Decodable, Equatable {
+    let upcoming: [Booking]
+    let past: [Booking]
+}
+
+struct BookingReply: Decodable {
+    let booking: Booking
+}
+
+/// `POST /api/v1/bookings`.
+struct NewBooking: Encodable, Equatable {
+    let serviceId: String
+    let date: String
+    let startMinute: Int
 }
