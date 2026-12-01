@@ -3,7 +3,14 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { notify, notifyOwner } from '@/lib/notify'
-import { createBooking, changeBooking, cancelBooking, listBookings, ownerUpdateBooking } from './bookingService'
+import {
+  createBooking,
+  changeBooking,
+  cancelBooking,
+  cancelForRemoval,
+  listBookings,
+  ownerUpdateBooking,
+} from './bookingService'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -39,7 +46,7 @@ const settings = {
   noShowLimit: 2,
   address: '1 Secret Lane',
 }
-const kara = { id: 'persona_l1', name: 'Kara Lee', status: 'ACTIVE', bookingPaused: false, isDemo: false, noShowCount: 0 }
+const kara = { id: 'persona_l1', name: 'Kara Lee', status: 'ACTIVE', bookingPaused: false, isDemo: false, noShowCount: 0, pauseClearedAt: null }
 const gel = { id: 'svc_gel', name: 'Gel manicure', priceCents: 4500, durationMinutes: 60, active: true }
 const fullset = { id: 'svc_fullset', name: 'Gel full set', priceCents: 7500, durationMinutes: 90, active: true }
 const karaTomorrow = {
@@ -512,7 +519,7 @@ describe('listBookings', () => {
 })
 
 describe('ownerUpdateBooking', () => {
-  const mia = { id: 'persona_l2', name: 'Mia Chen', status: 'ACTIVE', bookingPaused: false, isDemo: false, noShowCount: 1 }
+  const mia = { id: 'persona_l2', name: 'Mia Chen', status: 'ACTIVE', bookingPaused: false, isDemo: false, noShowCount: 1, pauseClearedAt: null }
   const miaToday = {
     id: 'bk_mia_today',
     clientId: 'persona_l2',
@@ -586,7 +593,8 @@ describe('ownerUpdateBooking', () => {
     const result = await act('no_show')
     expect(db.booking.update).toHaveBeenCalledWith({
       where: { id: 'bk_mia_today' },
-      data: { status: 'NO_SHOW', dayHold: null },
+      // noShowAt: when it was marked, so a later clear-pause can tell it apart (ADR 0088).
+      data: { status: 'NO_SHOW', dayHold: null, noShowAt: NOW },
       select: expect.objectContaining({ id: true }),
     })
     expect(db.user.update).toHaveBeenCalledWith({
@@ -698,10 +706,55 @@ describe('ownerUpdateBooking', () => {
       expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.user.findUniqueOrThrow.mock.invocationCallOrder[0])
     })
 
-    it('after a clear-pause in between (count 0, not paused), the undo leaves 0 and not paused', async () => {
-      db.user.findUniqueOrThrow.mockResolvedValue({ ...mia, noShowCount: 0, bookingPaused: false } as never)
+    it('a miss marked before the last clear-pause is undone without touching the count: the clear already forgave it (ADR 0088)', async () => {
+      // Miss A, B (paused) → clear → miss C (count 1) → undo A: the count stays 1.
+      db.booking.findFirst.mockResolvedValue({
+        ...miaToday,
+        date: '2026-11-10',
+        status: 'NO_SHOW',
+        noShowAt: new Date('2026-11-10T17:00:00Z'),
+      } as never)
+      db.user.findUniqueOrThrow.mockResolvedValue({
+        ...mia,
+        noShowCount: 1,
+        bookingPaused: false,
+        pauseClearedAt: new Date('2026-11-20T12:00:00Z'),
+      } as never)
+      const result = await act('complete')
+      expect(db.booking.update).toHaveBeenCalledWith({
+        where: { id: 'bk_mia_today' },
+        data: { status: 'COMPLETED', dayHold: null },
+        select: expect.objectContaining({ id: true }),
+      })
+      expect(db.user.update).not.toHaveBeenCalled()
+      expect(result).toMatchObject({ ok: true, booking: { status: 'COMPLETED' } })
+    })
+
+    it('a miss marked after the last clear-pause does come off the count', async () => {
+      db.booking.findFirst.mockResolvedValue({
+        ...miaToday,
+        date: '2026-11-24',
+        status: 'NO_SHOW',
+        noShowAt: new Date('2026-11-24T17:00:00Z'),
+      } as never)
+      db.user.findUniqueOrThrow.mockResolvedValue({
+        ...mia,
+        noShowCount: 1,
+        bookingPaused: false,
+        pauseClearedAt: new Date('2026-11-20T12:00:00Z'),
+      } as never)
       await act('complete')
       expect(db.user.update).toHaveBeenCalledWith({ where: { id: 'persona_l2' }, data: { noShowCount: 0, bookingPaused: false } })
+    })
+
+    it("reads the visit's noShowAt and the client's pauseClearedAt to decide", async () => {
+      await act('complete')
+      expect(db.booking.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ select: expect.objectContaining({ noShowAt: true }) }),
+      )
+      expect(db.user.findUniqueOrThrow).toHaveBeenCalledWith(
+        expect.objectContaining({ select: expect.objectContaining({ pauseClearedAt: true }) }),
+      )
     })
 
     it('sends the client nothing', async () => {
@@ -727,5 +780,43 @@ describe('ownerUpdateBooking', () => {
     expect(db.booking.update).not.toHaveBeenCalled()
     expect(db.user.update).not.toHaveBeenCalled()
     expect(notify).not.toHaveBeenCalled()
+  })
+})
+
+describe('cancelForRemoval', () => {
+  // 10:00 on Tue 1 Dec in New York.
+  const at = new Date('2026-12-01T15:00:00Z')
+  const rows = [
+    { id: 'bk_later_today', date: TODAY, startMinute: 660, status: 'BOOKED' },
+    { id: 'bk_started', date: TODAY, startMinute: 600, status: 'BOOKED' },
+    { id: 'bk_plus3', date: PLUS3, startMinute: 630, status: 'BOOKED' },
+  ]
+
+  beforeEach(() => {
+    db.booking.findMany.mockResolvedValue(rows as never)
+    db.booking.update.mockResolvedValue({} as never)
+  })
+
+  it('cancels every booked visit not yet started, by SYSTEM, freeing each day through holdState', async () => {
+    const cancelled = await cancelForRemoval(prisma as never, { id: 'persona_l2', isDemo: false }, at, 'America/New_York')
+    expect(db.booking.findMany).toHaveBeenCalledWith({
+      where: { clientId: 'persona_l2', status: 'BOOKED', date: { gte: TODAY } },
+      select: { id: true, date: true, startMinute: true, status: true },
+    })
+    expect(cancelled).toEqual([
+      { id: 'bk_later_today', date: TODAY },
+      { id: 'bk_plus3', date: PLUS3 },
+    ])
+    expect(db.booking.update).toHaveBeenCalledTimes(2)
+    expect(db.booking.update).toHaveBeenCalledWith({
+      where: { id: 'bk_plus3' },
+      data: { status: 'CANCELLED', dayHold: null, cancelledBy: 'SYSTEM', cancelledAt: at },
+    })
+  })
+
+  it('sends nothing itself: the removal sends one neutral text after its commit', async () => {
+    await cancelForRemoval(prisma as never, { id: 'persona_l2', isDemo: false }, at, 'America/New_York')
+    expect(notify).not.toHaveBeenCalled()
+    expect(notifyOwner).not.toHaveBeenCalled()
   })
 })

@@ -93,4 +93,5 @@ link to it.
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md) | Data & time |
 | [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
 | [0080](0080-dev-jwks-override-with-committed-test-key.md) | Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE` | Accepted | Auth & security |
-| [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted | Data & time |
+| [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted; partly superseded by [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md) | Data & time |
+| [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md) | Clear-pause is timestamped so undoing an older no-show can't erase a newer one; removal and the client list's scope | Accepted | Data & time |

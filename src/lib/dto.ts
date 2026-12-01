@@ -235,3 +235,94 @@ export function ownerBookingDto(booking: OwnerBookingRow): OwnerBookingDto {
     paidAt: booking.paidAt ? booking.paidAt.toISOString() : null,
   }
 }
+
+/**
+ * How Yoyo sees where a member came from (ux §4.6, ADR 0070). Clients never
+ * see it. An approved requester is never shown as an ordinary invite.
+ */
+export function levelLabel(m: {
+  depth: number | null
+  joinedVia: 'OWNER_BOOTSTRAP' | 'INVITE' | 'REQUEST' | null
+  inviterName: string | null
+}): string | null {
+  if (m.depth === 0) return 'Owner'
+  if (m.joinedVia === 'REQUEST') return m.inviterName ? `via request (confirmed by ${m.inviterName})` : 'via request'
+  if (m.depth === 1) return 'Friend'
+  if (m.depth === 2) return `Friend of ${m.inviterName ?? FORMER_CLIENT}`
+  return null
+}
+
+/** One row of Yoyo's client list, and the header of a client's detail. */
+export const OWNER_CLIENT_SELECT = {
+  id: true,
+  name: true,
+  phone: true,
+  status: true,
+  depth: true,
+  joinedVia: true,
+  admittedAt: true,
+  removedAt: true,
+  noShowCount: true,
+  bookingPaused: true,
+  isDemo: true,
+  invitedBy: { select: { id: true, name: true } },
+  bookings: { select: { id: true, date: true, startMinute: true, serviceName: true, status: true } },
+} satisfies Prisma.UserSelect
+
+export type OwnerClientRow = Prisma.UserGetPayload<{ select: typeof OWNER_CLIENT_SELECT }>
+
+export type OwnerClientDto = {
+  id: string
+  name: string
+  /** E.164, in full: Yoyo's own client list. */
+  phone: string | null
+  status: OwnerClientRow['status']
+  levelLabel: string | null
+  depth: number | null
+  joinedVia: OwnerClientRow['joinedVia']
+  /** ISO instant they were admitted. */
+  memberSince: string | null
+  removedAt: string | null
+  /** Studio date of the latest visit marked done. */
+  lastVisit: string | null
+  nextVisit: { id: string; date: string; startMinute: number; serviceName: string } | null
+  noShowCount: number
+  bookingPaused: boolean
+  isDemo: boolean
+}
+
+/** `today` is the studio's date; "next" is the soonest BOOKED visit from today on. */
+export function ownerClientDto(row: OwnerClientRow, today: string): OwnerClientDto {
+  const byDate = (a: { date: string; startMinute: number }, b: { date: string; startMinute: number }) =>
+    a.date.localeCompare(b.date) || a.startMinute - b.startMinute
+  const next = row.bookings.filter((b) => b.status === 'BOOKED' && b.date >= today).sort(byDate)[0]
+  const last = row.bookings.filter((b) => b.status === 'COMPLETED').sort(byDate).at(-1)
+  return {
+    id: row.id,
+    name: row.name ?? FORMER_CLIENT,
+    phone: row.phone,
+    status: row.status,
+    levelLabel: levelLabel({ depth: row.depth, joinedVia: row.joinedVia, inviterName: row.invitedBy?.name ?? null }),
+    depth: row.depth,
+    joinedVia: row.joinedVia,
+    memberSince: row.admittedAt ? row.admittedAt.toISOString() : null,
+    removedAt: row.removedAt ? row.removedAt.toISOString() : null,
+    lastVisit: last ? last.date : null,
+    nextVisit: next ? { id: next.id, date: next.date, startMinute: next.startMinute, serviceName: next.serviceName } : null,
+    noShowCount: row.noShowCount,
+    bookingPaused: row.bookingPaused,
+    isDemo: row.isDemo,
+  }
+}
+
+/** One of Yoyo's private notes. Owner routes only; never to the model (ADR 0010). */
+export type OwnerNoteDto = { id: string; body: string; createdAt: string; updatedAt: string }
+
+export function ownerNoteDto(note: { id: string; body: string; createdAt: Date; updatedAt: Date }): OwnerNoteDto {
+  return {
+    id: note.id,
+    body: note.body,
+    createdAt: note.createdAt.toISOString(),
+    updatedAt: note.updatedAt.toISOString(),
+  }
+}

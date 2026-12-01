@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest'
-import { meDto, ME_SELECT, type MeUser, studioDto, serviceDto, SERVICE_SELECT, bookingDto, BOOKING_SELECT, termsDto } from './dto'
+import {
+  meDto,
+  ME_SELECT,
+  type MeUser,
+  studioDto,
+  serviceDto,
+  SERVICE_SELECT,
+  bookingDto,
+  BOOKING_SELECT,
+  termsDto,
+  levelLabel,
+  ownerClientDto,
+  ownerNoteDto,
+} from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
 const settings = { termsVersion: 1 }
@@ -257,5 +270,101 @@ describe('bookingDto', () => {
     expect(paid).toMatchObject({ paid: true, canPay: false })
     expect(bookingDto({ ...row, date: '2026-11-20', status: 'CANCELLED' as never }, at).canPay).toBe(false)
     expect(bookingDto({ ...row, date: '2026-11-20', status: 'NO_SHOW' as never }, at).canPay).toBe(false)
+  })
+})
+
+describe('levelLabel (owner only, ux §4.6, ADR 0070)', () => {
+  it('a level-1 member is "Friend"', () => {
+    expect(levelLabel({ depth: 1, joinedVia: 'INVITE', inviterName: 'Yoyo' })).toBe('Friend')
+  })
+
+  it('a level-2 invitee is "Friend of {inviter}"', () => {
+    expect(levelLabel({ depth: 2, joinedVia: 'INVITE', inviterName: 'Kara Lee' })).toBe('Friend of Kara Lee')
+  })
+
+  it('an approved requester is "via request (confirmed by X)", never an ordinary invite', () => {
+    expect(levelLabel({ depth: 2, joinedVia: 'REQUEST', inviterName: 'Kara Lee' })).toBe('via request (confirmed by Kara Lee)')
+    expect(levelLabel({ depth: 2, joinedVia: 'REQUEST', inviterName: null })).toBe('via request')
+  })
+
+  it("an inviter who has deleted their account is a former client", () => {
+    expect(levelLabel({ depth: 2, joinedVia: 'INVITE', inviterName: null })).toBe('Friend of Former client')
+  })
+
+  it('the owner is "Owner"', () => {
+    expect(levelLabel({ depth: 0, joinedVia: 'OWNER_BOOTSTRAP', inviterName: null })).toBe('Owner')
+  })
+})
+
+describe('ownerClientDto', () => {
+  const today = '2026-12-01'
+  const visit = (id: string, date: string, status: string, startMinute = 600) => ({
+    id,
+    date,
+    startMinute,
+    serviceName: 'Gel manicure',
+    status,
+  })
+  const mia = {
+    id: 'persona_l2',
+    name: 'Mia Chen',
+    phone: '+15555550102',
+    status: 'ACTIVE',
+    depth: 2,
+    joinedVia: 'INVITE',
+    admittedAt: new Date('2026-09-02T12:00:00Z'),
+    removedAt: null,
+    noShowCount: 2,
+    bookingPaused: true,
+    isDemo: false,
+    invitedBy: { id: 'persona_l1', name: 'Kara Lee' },
+    bookings: [
+      visit('bk_a', '2026-11-10', 'NO_SHOW'),
+      visit('bk_b', '2026-11-24', 'COMPLETED'),
+      visit('bk_c', '2026-12-09', 'BOOKED'),
+      visit('bk_d', '2026-12-04', 'BOOKED'),
+      visit('bk_e', '2026-12-05', 'CANCELLED'),
+    ],
+  }
+
+  it("shows Yoyo the full phone, the level, member since, last and next visit and the no-show state", () => {
+    expect(ownerClientDto(mia as never, today)).toEqual({
+      id: 'persona_l2',
+      name: 'Mia Chen',
+      phone: '+15555550102',
+      status: 'ACTIVE',
+      levelLabel: 'Friend of Kara Lee',
+      depth: 2,
+      joinedVia: 'INVITE',
+      memberSince: '2026-09-02T12:00:00.000Z',
+      removedAt: null,
+      lastVisit: '2026-11-24',
+      nextVisit: { id: 'bk_d', date: '2026-12-04', startMinute: 600, serviceName: 'Gel manicure' },
+      noShowCount: 2,
+      bookingPaused: true,
+      isDemo: false,
+    })
+  })
+
+  it('no visits yet: lastVisit and nextVisit are null', () => {
+    expect(ownerClientDto({ ...mia, bookings: [] } as never, today)).toMatchObject({ lastVisit: null, nextVisit: null })
+  })
+})
+
+describe('ownerNoteDto', () => {
+  it('the note and its times, nothing else', () => {
+    const note = {
+      id: 'note_mia',
+      clientId: 'persona_l2',
+      body: 'Prefers almond.',
+      createdAt: new Date('2026-11-24T12:00:00Z'),
+      updatedAt: new Date('2026-11-25T12:00:00Z'),
+    }
+    expect(ownerNoteDto(note)).toEqual({
+      id: 'note_mia',
+      body: 'Prefers almond.',
+      createdAt: '2026-11-24T12:00:00.000Z',
+      updatedAt: '2026-11-25T12:00:00.000Z',
+    })
   })
 })
