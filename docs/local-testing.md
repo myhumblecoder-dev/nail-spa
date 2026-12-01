@@ -126,6 +126,22 @@ shares `signin:ip:unknown`); the 31st is `429 {"error":"too_many_attempts"}`.
 Clear it with `DELETE FROM "RateLimit"` in your database, or move the dev clock
 an hour on.
 
+The phone step with `curl` (token `$T` from a sign-in or `POST /api/dev/signin`):
+
+```bash
+ph() { curl -s localhost:3000/api/v1/phone/$1 -H 'content-type: application/json' -H "authorization: Bearer $T" -d "$2"; }
+ph start '{"phone":"+15555550104"}'                                   # {"sent":true}, entry in /dev/outbox
+ph check '{"phone":"+15555550104","code":"000000","name":"Nina Park"}' # {"me":{… "stage":"needs_terms"}}
+ph check '{"phone":"+15555550101","code":"000000","name":"K"}'         # from an empty new user: {token, expires, me: Kara}
+ph check '{"phone":"+15555550105","code":"000000","name":"R"}'         # Rae's number: {"me":{… "stage":"removed"}}
+```
+
+Both are limited per IP, and every local call without `x-forwarded-for`
+shares one bucket (`phone-start:ip:unknown` 20 a day,
+`phone-check:ip:unknown` 50 a day), as well as per user and per number
+(architecture §8.1). A `429 too_many_codes` locally means clear
+`RateLimit` as above, or move the dev clock a day on.
+
 Switch persona from Account → Developer → Sign out (owner: Settings → Developer) and choose again. The website
 has the same list at `http://localhost:3000/dev`.
 

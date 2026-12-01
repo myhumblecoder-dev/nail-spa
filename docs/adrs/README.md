@@ -93,3 +93,4 @@ link to it.
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted | Data & time |
 | [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
 | [0080](0080-dev-jwks-override-with-committed-test-key.md) | Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE` | Accepted | Auth & security |
+| [0086](0086-phone-step-outcomes-and-attempt-limits.md) | The phone step: a blocked number removes a newcomer, links merge under one lock, code attempts are rate limited | Accepted | Auth & security |
