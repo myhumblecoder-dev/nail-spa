@@ -16,7 +16,8 @@
 // Yoyo's booking actions (ownerUpdateBooking) take the same client lock, so a
 // no-show that pauses a client and that client's own booking never interleave.
 //
-// status and dayHold are only ever written as booking.holdState() gives them.
+// status and dayHold are only ever written as booking.holdState() gives them
+// (or, for an undone no-show only, booking.undoneNoShowState()).
 // Texts and pushes go out after the commit, never inside the transaction: a
 // rolled-back booking must not have been announced, and a slow provider must
 // not hold the client's lock.
@@ -35,6 +36,8 @@ import {
   ownerTransition,
   type BookingRefusal,
   type OwnerAction,
+  undoNoShow,
+  undoneNoShowState,
 } from '@/lib/booking'
 import {
   BOOKING_SELECT,
@@ -447,6 +450,20 @@ export async function ownerUpdateBooking(bookingId: string, action: OwnerAction)
         data: { paidAt: step.paid ? now() : null },
         select: OWNER_BOOKING_SELECT,
       })
+      return { client, booking, paused: false, cancelled: false }
+    }
+
+    if (step.kind === 'undo_no_show') {
+      // Under the client lock: a concurrent second tap reads COMPLETED and is a
+      // no-op, so the miss comes off once. Nothing is sent: the client was never
+      // told about the visit's outcome, only about a pause, and a lifted pause
+      // shows itself the next time they book.
+      const booking = await tx.booking.update({
+        where: { id: current.id },
+        data: undoneNoShowState(),
+        select: OWNER_BOOKING_SELECT,
+      })
+      await tx.user.update({ where: { id: client.id }, data: undoNoShow(client, settings.noShowLimit) })
       return { client, booking, paused: false, cancelled: false }
     }
 

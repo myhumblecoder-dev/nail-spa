@@ -156,5 +156,18 @@ describe('ownerUpdateBooking no_show (Postgres)', () => {
 
     expect(await ownerUpdateBooking(booking.id, 'no_show')).toMatchObject({ ok: true })
     expect(await prisma.user.findUniqueOrThrow({ where: { id: client } })).toMatchObject({ noShowCount: noShowLimit })
+
+    // Undo, tapped four times at once: the client lock lets one through; the
+    // rest see COMPLETED and change nothing. One miss comes off, the pause lifts.
+    const undos = await Promise.all(Array.from({ length: 4 }, () => ownerUpdateBooking(booking.id, 'complete')))
+    for (const r of undos) expect(r).toMatchObject({ ok: true, booking: { status: 'COMPLETED' } })
+    expect(await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } })).toMatchObject({
+      status: 'COMPLETED',
+      dayHold: null,
+    })
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: client } })).toMatchObject({
+      noShowCount: noShowLimit - 1,
+      bookingPaused: false,
+    })
   })
 })

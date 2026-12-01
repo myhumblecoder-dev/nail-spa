@@ -10,7 +10,37 @@ import {
   applyNoShow,
   canClientChange,
   ownerTransition,
+  undoNoShow,
+  undoneNoShowState,
 } from './booking'
+
+describe('undoNoShow', () => {
+  it('takes the miss back off the count', () => {
+    expect(undoNoShow({ noShowCount: 1, bookingPaused: false }, 2)).toEqual({ noShowCount: 0, bookingPaused: false })
+  })
+
+  it('clears the pause when the count drops below the limit', () => {
+    expect(undoNoShow({ noShowCount: 2, bookingPaused: true }, 2)).toEqual({ noShowCount: 1, bookingPaused: false })
+  })
+
+  it('keeps the pause while the count is still at or over the limit', () => {
+    expect(undoNoShow({ noShowCount: 3, bookingPaused: true }, 2)).toEqual({ noShowCount: 2, bookingPaused: true })
+  })
+
+  it('never goes below 0 (a cleared client already had a fresh start)', () => {
+    expect(undoNoShow({ noShowCount: 0, bookingPaused: false }, 2)).toEqual({ noShowCount: 0, bookingPaused: false })
+  })
+
+  it('never pauses anyone', () => {
+    expect(undoNoShow({ noShowCount: 5, bookingPaused: false }, 2)).toEqual({ noShowCount: 4, bookingPaused: false })
+  })
+})
+
+describe('undoneNoShowState', () => {
+  it('is COMPLETED without re-holding the day: someone may have booked it since', () => {
+    expect(undoneNoShowState()).toEqual({ status: 'COMPLETED', dayHold: null })
+  })
+})
 
 describe('addDays', () => {
   it('moves within a month', () => {
@@ -283,13 +313,19 @@ describe('ownerTransition', () => {
     expect(ownerTransition(visit('COMPLETED', TODAY, false), 'unpaid', TODAY)).toEqual({ kind: 'noop' })
   })
 
-  it('a settled visit cannot jump to another outcome', () => {
+  it('a settled visit cannot jump to another outcome, except undoing a no-show', () => {
     for (const from of ['COMPLETED', 'CANCELLED', 'NO_SHOW'] as const) {
       for (const action of ['cancel', 'complete', 'no_show'] as const) {
         if ((from === 'COMPLETED' && action === 'complete') || (from === 'CANCELLED' && action === 'cancel') || (from === 'NO_SHOW' && action === 'no_show')) continue
+        if (from === 'NO_SHOW' && action === 'complete') continue
         expect(ownerTransition(visit(from), action, TODAY)).toEqual({ kind: 'refused' })
       }
     }
+  })
+
+  it('complete on a NO_SHOW is the undo of a mistaken no-show (owner ruling, ADR 0083)', () => {
+    expect(ownerTransition(visit('NO_SHOW', '2026-11-20'), 'complete', TODAY)).toEqual({ kind: 'undo_no_show' })
+    expect(ownerTransition(visit('NO_SHOW', TODAY), 'complete', TODAY)).toEqual({ kind: 'undo_no_show' })
   })
 
   it('paid: a BOOKED or COMPLETED visit, any date (Venmo can come early); never a cancelled or missed one', () => {

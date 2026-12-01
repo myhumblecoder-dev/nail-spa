@@ -170,6 +170,8 @@ curl -s "localhost:3000/api/v1/owner/today" -H "authorization: Bearer $KARA"   #
 client, then move the dev clock to that day. The miss that reaches
 `noShowLimit` (2) pauses the client and texts "we missed you"; repeating an
 action a visit already has is a no-op, so a double tap never counts twice.
+`{"action":"complete"}` on that no-show undoes it: the count drops by one, the
+pause lifts, and the client gets no text.
 
 **Messages** — as Kara send a message; as Yoyo reply. Both sides update on open
 (and on push, §5).

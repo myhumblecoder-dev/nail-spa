@@ -1,8 +1,8 @@
 # 0083. Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-01
-- Deciders: server-engineer (S9.3); for the orchestrator and owner to accept
+- Deciders: Owner (BotGuild AI LLC; rulings on the no-show undo, "Former client", the 92-day range), orchestrator, server-engineer (S9.3)
 - Related: [architecture §4](../architecture.md#4-api-surface), [§5.2](../architecture.md#52-booking), [0005](0005-booking-rules-one-client-per-day.md), [0006](0006-no-show-pause.md), [0045](0045-one-client-per-day-unique-dayhold.md), [0055](0055-idempotent-sends-via-notice.md), [0077](0077-client-booking-writes-keys-and-upcoming.md) (refines its lock mode and change-notice sends)
 
 ## Context
@@ -23,9 +23,20 @@ is stronger than the job needs.
   later (a past unmarked visit is completed or missed, never cancelled);
   `complete` and `no_show` once its date is today or earlier. A settled visit
   (`COMPLETED`, `CANCELLED`, `NO_SHOW`) keeps its outcome: any other outcome is
-  `409 bad_transition`. `paid` for a `BOOKED` (any date: Venmo can come early)
-  or `COMPLETED` visit; `unpaid` clears `paidAt` on any visit. Correcting a
-  wrong outcome (a no-show that wasn't) is not in v1.
+  `409 bad_transition`, with one exception below. `paid` for a `BOOKED` (any
+  date: Venmo can come early) or `COMPLETED` visit; `unpaid` clears `paidAt`
+  on any visit.
+- **Undoing a mistaken no-show (owner ruling):** `complete` on a `NO_SHOW`
+  visit sets it `COMPLETED`, takes the miss back off (`undoNoShow`:
+  `noShowCount − 1`, never below 0) and lifts `bookingPaused` when the new
+  count is below `noShowLimit` (it never pauses anyone). The day is **not**
+  held again (`undoneNoShowState()`: `COMPLETED` with `dayHold = null`): the
+  no-show released it, someone may have booked it since, and the visit is in
+  the past. This is the one `COMPLETED` visit without a hold, a deliberate
+  refinement of [0045](0045-one-client-per-day-unique-dayhold.md); like every
+  status write it comes from `booking.ts`. Nothing is sent to the client. It
+  runs under the client's row lock, so concurrent taps undo once: the second
+  reads `COMPLETED` and is a no-op. No other outcome can be undone.
 - **Asking for what a visit already is is a `200` no-op**, not a 409: no write,
   no count, no send. A double tap on "No-show" never counts two misses.
 - **No-show** writes `NO_SHOW` through `holdState` (releasing the day) and the
@@ -66,17 +77,22 @@ is stronger than the job needs.
 - Positive: the legal moves are in one tested function; retries and double
   taps are harmless; a closed day can never end up with a booking on it.
 - Negative: one more lock per booking write (an advisory lock, held for the
-  transaction only). A mistaken outcome can't be undone through the API yet.
-- Follow-ups: clear-pause is S8's (`POST owner/clients/[id]/clear-pause`). If
-  Yoyo needs to undo a no-show, add an explicit `undo` action that reverses
-  `applyNoShow`, rather than allowing `NO_SHOW → COMPLETED`.
+  transaction only). Only a no-show can be undone; a mistaken cancel or
+  completion cannot.
+- Negative: "COMPLETED holds its day" now has one exception (an undone
+  no-show), so a reader can't assume every `COMPLETED` row has a `dayHold`.
+- Follow-ups: clear-pause is S8's (`POST owner/clients/[id]/clear-pause`).
 
 ## Alternatives considered
 
 - **409 for a repeated action:** makes a retried request look like an error to
   the app, and the client can't tell it apart from a real conflict.
-- **Let a settled visit move between outcomes:** a no-show → completed would
-  have to un-count the miss and maybe un-pause; too easy to get wrong silently.
+- **Let a settled visit move freely between outcomes:** each move would need
+  its own reversal of counts and holds; only the no-show undo was asked for.
+- **A separate `undo` action for a no-show:** the owner ruled that "mark it
+  done" is the natural correction, so `complete` on a `NO_SHOW` is the undo.
+- **Re-hold the day on undo:** could fail with `P2002` if the day was rebooked,
+  and protects nothing for a past visit.
 - **Serializable isolation for close vs book:** heavier, and needs retry
   handling on every booking write.
 - **Lock the `ClosedDay` row:** there is no row to lock until the day is closed.

@@ -401,7 +401,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 |---|---|
 | `GET owner/calendar?from&to` | `{days: [{date, closed, closedNote?, booking?}]}` for every date in the range (default today → window end; at most 92 days; `400 invalid_date`, `400 invalid_range`). `booking` is `ownerBookingDto` `{id, clientId, clientName, date, startMinute, serviceName, durationMinutes, priceCents, status, paidAt}`: the visit holding the day, else its latest no-show; never cancelled ones or the demo account's |
 | `GET owner/today` | `{date, closed, closedNote?, booking?, notesCount, needsYou: {requests, unpaid: [{bookingId, clientName, priceCents, date}], unreadThreads}}`. `notesCount` = Yoyo's notes on today's client; `requests` = requests `WITH_OWNER`; `unpaid` = every visit that has happened (ended or completed) and isn't paid, latest first; `unreadThreads` is 0 until S10.1 |
-| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` → `200 {booking}` (`ownerBookingDto`). Legal moves are `ownerTransition` ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)): cancel a `BOOKED` visit from today on (texts and pushes the client); complete / no-show a `BOOKED` visit whose day has come; paid a `BOOKED` or `COMPLETED` one; unpaid any. Anything else `409 bad_transition`; repeating what it already is is a `200` no-op. Unknown id `404 not_found`; bad body `400 invalid_body` |
+| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` → `200 {booking}` (`ownerBookingDto`). Legal moves are `ownerTransition` ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)): cancel a `BOOKED` visit from today on (texts and pushes the client); complete / no-show a `BOOKED` visit whose day has come; `complete` on a `NO_SHOW` undoes a mistaken no-show (count − 1, pause lifted below the limit, day not re-held, nothing sent); paid a `BOOKED` or `COMPLETED` one; unpaid any. Anything else `409 bad_transition`; repeating what it already is is a `200` no-op. Unknown id `404 not_found`; bad body `400 invalid_body` |
 | `PUT owner/closed-days/[date]` `{note?}`, `DELETE` | Close → `200 {date, closed: true, closedNote?}` / reopen → `200 {date, closed: false}` a day (a range is several PUTs). `409 day_has_booking` while a `BOOKED` visit holds it: Yoyo cancels it first, which tells the client. `400 invalid_date`, `400 invalid_body` (note over 200 characters) |
 | `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
@@ -504,6 +504,10 @@ The invariants that matter:
   `bookingPaused = true`. Clearing the pause is a separate owner action
   (`clear-pause`) that resets **both** (`noShowCount = 0`,
   `bookingPaused = false`): a fresh start ([ADR 0006](adrs/0006-no-show-pause.md)).
+  A no-show marked by mistake is undone by marking the visit complete: the
+  count drops by one (not below 0), the pause lifts once below the limit, and
+  the visit is `COMPLETED` without re-holding its day (the one `COMPLETED`
+  visit with `dayHold = null`, [ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
 
 ### 5.3 Invites
 

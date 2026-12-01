@@ -136,6 +136,29 @@ export function applyNoShow(
   return { noShowCount, bookingPaused: client.bookingPaused || noShowCount >= limit }
 }
 
+/**
+ * Takes back one no-show Yoyo marked by mistake: the count drops by one (never
+ * below 0, so a client cleared since keeps their fresh start), and a pause
+ * lifts once the count is below the limit. It never pauses anyone (ADR 0083).
+ */
+export function undoNoShow(
+  client: { noShowCount: number; bookingPaused: boolean },
+  limit: number,
+): { noShowCount: number; bookingPaused: boolean } {
+  const noShowCount = Math.max(0, client.noShowCount - 1)
+  return { noShowCount, bookingPaused: client.bookingPaused && noShowCount >= limit }
+}
+
+/**
+ * The write for an undone no-show: COMPLETED, but the day is NOT held again.
+ * The no-show released it and someone may have booked it since; the visit is
+ * in the past either way, so holding it protects nothing. The one COMPLETED
+ * visit without a dayHold (ADR 0083 refines ADR 0045 here).
+ */
+export function undoneNoShowState(): { status: 'COMPLETED'; dayHold: null } {
+  return { status: 'COMPLETED', dayHold: null }
+}
+
 // Same-day visits are excluded for the same reason same-day booking is: Yoyo plans the
 // day the evening before, so on the day itself the client messages her instead.
 // Any longer cancellation cut-off is a possible later setting, not v1.
@@ -148,6 +171,8 @@ export type OwnerAction = 'cancel' | 'complete' | 'no_show' | 'paid' | 'unpaid'
 export type OwnerTransition =
   | { kind: 'status'; to: Exclude<BookingStatus, 'BOOKED'> }
   | { kind: 'paid'; paid: boolean }
+  /** `complete` on a NO_SHOW: write undoneNoShowState() and the counts from undoNoShow(). */
+  | { kind: 'undo_no_show' }
   | { kind: 'noop' }
   | { kind: 'refused' }
 
@@ -155,8 +180,10 @@ export type OwnerTransition =
  * What one of Yoyo's booking actions does (PATCH owner/bookings/[id]). Only a
  * BOOKED visit gets an outcome: cancelled while it is still ahead (today
  * included), done or missed once its day has come. A settled visit keeps its
- * outcome; asking for the outcome it already has is a no-op, so a double tap
- * never counts a second no-show or sends a second text (ADR 0083).
+ * outcome, with one exception: `complete` on a NO_SHOW undoes a mistaken
+ * no-show (owner ruling). Asking for the outcome a visit already has is a
+ * no-op, so a double tap never counts a second no-show or sends a second text
+ * (ADR 0083).
  */
 export function ownerTransition(
   booking: { status: BookingStatus; date: string; paid: boolean },
@@ -170,6 +197,8 @@ export function ownerTransition(
     case 'no_show': {
       const to = ({ cancel: 'CANCELLED', complete: 'COMPLETED', no_show: 'NO_SHOW' } as const)[action]
       if (status === to) return { kind: 'noop' }
+      // The one way back from a settled outcome: Yoyo marked a no-show by mistake.
+      if (status === 'NO_SHOW' && action === 'complete') return { kind: 'undo_no_show' }
       if (status !== 'BOOKED') return { kind: 'refused' }
       const allowed = action === 'cancel' ? date >= today : date <= today
       return allowed ? { kind: 'status', to } : { kind: 'refused' }
