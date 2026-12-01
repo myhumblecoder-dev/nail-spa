@@ -75,6 +75,31 @@ plain components. No shadcn/ui in v1.**
   (an accessible combobox, say), add that one component then, mapped onto our
   tokens, rather than adopting the kit.
 
+What exists (S5.1):
+
+- **Tokens** (`src/app/globals.css`): the 13 colours under the ux names in
+  kebab-case (`bg-bg`, `bg-card`, `text-ink`, `text-secondary`, `bg-accent`,
+  `text-on-accent`, `bg-accent-wash`, `text-accent-ink`, …), and nothing else
+  ([ADR 0072](adrs/0072-web-colours-only-ux-tokens.md)); type `text-title`,
+  `text-heading`, `text-body`, `text-emphasis`, `text-caption` in rem; radii
+  `rounded-card` (16) / `rounded-control` (12); sizes `min-h-tap` (44),
+  `min-h-button` (50), `px-gutter` (16), `max-w-content` (480). Tailwind's 4px
+  spacing step gives the 4/8/12/16/24/32 scale; `tabular-nums` for times and
+  prices. `globals.test.ts` checks every value and contrast pair.
+- **Layout** (`src/app/layout.tsx`): one centred 480px column with a 16px
+  gutter. The title comes from `Settings.studioName`, read per request
+  (`connection()`), so every page renders dynamically and the build needs no
+  database.
+- **Components** (`src/components/`): `Button` (primary / secondary / text /
+  danger; `buttonClasses()` for links), `Field` (label, hint, error wired with
+  `aria-describedby`/`aria-invalid`), `Card`, `Banner` (info / error / offline),
+  `BottomNav` (one nav landmark: bottom tabs on phones, top bar from 768px;
+  Invite absent for level 2), `Screen` (the page's `<main>` and only `<h1>`).
+  Icons from `lucide-react`, imported one by one, always `aria-hidden` beside a
+  word.
+- **`/dev/ui`** (dev tools only, ADR 0058) shows every component and token to
+  check both themes by eye.
+
 ### Environments
 
 | | Database | `VERCEL_ENV` | Schema push |

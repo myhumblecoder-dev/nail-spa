@@ -85,3 +85,4 @@ link to it.
 | [0069](0069-identical-neutral-responses.md) | Declined, removed and blocked people see the same neutral response | Accepted | UX |
 | [0070](0070-approved-requester-invited-by-first-confirmer.md) | An approved requester's `invitedBy` is the first member who confirmed | Accepted | Data & time |
 | [0071](0071-reminder-key-includes-visit-date.md) | The reminder's idempotency key includes the visit date | Accepted | Integrations |
+| [0072](0072-web-colours-only-ux-tokens.md) | Website colours come only from the ux tokens; Tailwind's default palette is removed | Accepted | Web UI |
