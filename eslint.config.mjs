@@ -22,6 +22,28 @@ const eslintConfig = defineConfig([
   {
     rules: { "react/no-unescaped-entities": "off" },
   },
+  // External services only through the provider seams (ADR 0056), so every
+  // flow keeps running against fakes. eslint.config.test.ts proves it bites.
+  {
+    ignores: ["src/lib/providers/**", "src/lib/push.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: ["node:http2", "http2"].map((name) => ({
+            name,
+            message: "APNs goes through src/lib/providers (ADR 0056).",
+          })),
+          patterns: [
+            {
+              group: ["twilio", "twilio/*", "@anthropic-ai/sdk", "@anthropic-ai/sdk/*"],
+              message: "Twilio and Anthropic go through src/lib/providers (ADR 0056).",
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;

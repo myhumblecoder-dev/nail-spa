@@ -1059,7 +1059,7 @@ Anthropic SDK directly.
 |---|---|---|---|
 | Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify | Logs; accepts **`000000`** only |
 | Texts | `sendText(phone, body, key)` | Twilio Messaging Service | Console + dev outbox |
-| Push | `sendPush(token, {title, body, route})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
+| Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
 | AI | `complete(purpose, input)` | Anthropic SDK | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), no network; still writes `AiUsage` with model `fake` |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
@@ -1069,6 +1069,16 @@ production a `fake` value **throws at startup** — a misconfigured production
 must fail loudly, not text nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
 fake. Locally each real provider can be switched on singly (e.g.
 `SMS_PROVIDER=twilio` with a test number) to check that integration.
+
+In code: `getProviders()` from `src/lib/providers/index.ts` returns
+`{verify, sms, push, llm}`, chosen once when the module loads.
+`SMS_PROVIDER` covers both phone codes and texts (both are Twilio); the real
+values are `twilio`, `apns` and `anthropic`, and any other value throws rather
+than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
+the module when the Node server starts, so a production server with a `fake`
+value refuses to start. A lint rule (`no-restricted-imports` in
+`eslint.config.mjs`) keeps `twilio`, `@anthropic-ai/sdk` and `node:http2` out of
+everything but `src/lib/providers/**` and `src/lib/push.ts`.
 
 **The clock is the only source of "now".** Rules in `src/lib` take `now` as a
 parameter; routes and the cron get it from `clock.now()`. A test (or a
@@ -1094,7 +1104,10 @@ time would be read in the dev machine's zone. The route answers `200 {now}`,
 it survives hot reload) of every fake text, push and verification. Read it at
 `http://localhost:3000/dev/outbox` (auto-refreshing table) or
 `GET /api/dev/outbox?to=+15555550101` (JSON, for scripts and tests);
-`DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`.
+`DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`. The
+outbox belongs to the process that sent: a `pnpm tsx` script calling a fake
+records in its own outbox, not the dev server's. An unencoded `+` in `?to=`
+(which a query string reads as a space) is read back as `+`.
 
 ### 14.6 Links in the Simulator
 
