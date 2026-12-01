@@ -113,6 +113,11 @@ export function bookingPausedText(studio: StudioNames): string {
  * request card and the briefing, architecture §9). Not in ux-design §6.1: it
  * is the push's own words behind the studio name.
  */
+/** After a verified phone links a new Apple or Google sign-in to a member (ADR 0031, 0086). */
+export function signInAddedText(studio: StudioNames): string {
+  return say(studio, `a new sign-in was added to your ${studio.studioName} account. If this wasn't you, message ${studio.ownerName}.`)
+}
+
 export function ownerFallbackText(studio: StudioNames, push: PushCopy): string {
   return say(studio, `${push.title}. ${push.body}`)
 }
@@ -158,6 +163,11 @@ export function briefingPush(v: { visit: BriefingVisit | null; notes: number }):
 
 export function unpaidNudgePush(v: { clientName: string }): PushCopy {
   return { title: 'Payment', body: `Did ${firstName(v.clientName)} pay today? Tap to mark it.` }
+}
+
+/** The owner's own devices hear about a sign-in added to her account (ADR 0086). */
+export function ownerSignInAddedPush(studio: StudioNames): PushCopy {
+  return { title: 'New sign-in', body: `A new sign-in was added to your ${studio.studioName} account.` }
 }
 
 export function reminderPush(v: { startMinute: number; serviceName: string }): PushCopy {

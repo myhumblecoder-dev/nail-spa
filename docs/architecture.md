@@ -224,8 +224,18 @@ laptop gets a fresh, empty `PENDING` user. When that user verifies a phone that
 onto the existing member, deletes the empty user, and re-issues the session for
 the member. Proof of the phone (a fresh Twilio code) is the proof of identity.
 
-- Only an empty user may be merged away (no request, no bookings, no messages).
-- If the phone belongs to a `REMOVED`/blocked identity: refuse, neutrally.
+- Only an empty user may be merged away (no request, no bookings, no messages,
+  no invites, notes or vouch questions); its accounts move, its sessions and
+  device tokens go with it, the member keeps their name. Anyone else gets
+  `409 phone_in_use`.
+- Every link texts the number ("a new sign-in was added to your … account"),
+  and the owner's existing devices also get a push, via `notify()`.
+- If the phone belongs to a `REMOVED`/blocked identity: refuse, neutrally. A
+  `PENDING` caller becomes `REMOVED` (the number is not stored), so `/me`
+  shows `removed`; an admitted member gets `403 phone_unavailable` and nothing
+  changes ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)).
+- Every claim runs under one Postgres advisory lock, so bootstrap and merge
+  decisions still hold when written (`src/lib/accountLink.ts`).
 - `Account` has `@@unique([provider, providerAccountId])`, so one Google
   identity can never end up on two members.
 - Settings also offers "Add Apple / Google sign-in" while signed in (same
@@ -365,8 +375,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo}` (`meDto`; `phoneMasked` like `•••-•••-0101`) |
 | `PATCH /api/v1/me` | S | Change name |
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
-| `POST /api/v1/phone/start` | S | `{phone}` → Twilio Verify send. Same response for every number |
-| `POST /api/v1/phone/check` | S | `{phone, code, name}` → sets phone; may link accounts (§2.4) |
+| `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
+| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name trimmed, 1–60) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes`, `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
 | `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
@@ -736,9 +746,11 @@ future, only later.
 
 | Key | Limit | Response when hit |
 |---|---|---|
-| `phone-start:user:<id>` | 5 / hour, 10 / day | 429 `too_many_codes` |
-| `phone-start:phone:<hmac>` | 5 / day | same 429 (does not reveal whose number) |
+| `phone-start:user:<id>:hour` / `:day` | 5 / hour, 10 / day | 429 `too_many_codes` |
+| `phone-start:phone:<hmac>` | 3 / 10 min (short: anyone can fill it) | same 429 (does not reveal whose number) |
 | `phone-start:ip:<ip>` | 20 / day | same |
+| `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
+| `phone-check:ip:<ip>` | 50 / day | same |
 | `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour | 429 |
 | `signin:ip:<ip>` | 30 / hour | 429 |
