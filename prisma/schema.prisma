@@ -363,6 +363,11 @@ model Booking {
   /// many nulls under a unique index. Written only by src/lib/booking.ts.
   dayHold String? @unique
 
+  /// How many times the client has changed this booking. Names each change in
+  /// its Notice key (`booking-change:<id>:<n>`), so every change sends one
+  /// "Booking changed" text and a retried request never sends two.
+  changeCount Int @default(0)
+
   cancelledAt DateTime?
   cancelledBy CancelledBy?
   paidAt      DateTime?

@@ -113,6 +113,19 @@ export function dayHoldFor(status: BookingStatus, date: string, opts: { demo: bo
   return status === 'BOOKED' || status === 'COMPLETED' ? date : null
 }
 
+/**
+ * What a booking write sets for its status: the status and its dayHold, always together.
+ * bookingService spreads this into every create and update, so no write can set one
+ * without the other (ADR 0045).
+ */
+export function holdState<S extends BookingStatus>(
+  status: S,
+  date: string,
+  opts: { demo: boolean },
+): { status: S; dayHold: string | null } {
+  return { status, dayHold: dayHoldFor(status, date, opts) }
+}
+
 export function applyNoShow(
   client: { noShowCount: number; bookingPaused: boolean },
   limit: number,
@@ -123,9 +136,82 @@ export function applyNoShow(
   return { noShowCount, bookingPaused: client.bookingPaused || noShowCount >= limit }
 }
 
+/**
+ * Takes back one no-show Yoyo marked by mistake: the count drops by one (never
+ * below 0, so a client cleared since keeps their fresh start), and a pause
+ * lifts once the count is below the limit. It never pauses anyone (ADR 0083).
+ */
+export function undoNoShow(
+  client: { noShowCount: number; bookingPaused: boolean },
+  limit: number,
+): { noShowCount: number; bookingPaused: boolean } {
+  const noShowCount = Math.max(0, client.noShowCount - 1)
+  return { noShowCount, bookingPaused: client.bookingPaused && noShowCount >= limit }
+}
+
+/**
+ * The write for an undone no-show: COMPLETED, but the day is NOT held again.
+ * The no-show released it and someone may have booked it since; the visit is
+ * in the past either way, so holding it protects nothing. The one COMPLETED
+ * visit without a dayHold (ADR 0083 refines ADR 0045 here).
+ */
+export function undoneNoShowState(): { status: 'COMPLETED'; dayHold: null } {
+  return { status: 'COMPLETED', dayHold: null }
+}
+
 // Same-day visits are excluded for the same reason same-day booking is: Yoyo plans the
 // day the evening before, so on the day itself the client messages her instead.
 // Any longer cancellation cut-off is a possible later setting, not v1.
 export function canClientChange(booking: { status: BookingStatus; date: string }, today: string): boolean {
   return booking.status === 'BOOKED' && booking.date > today
+}
+
+export type OwnerAction = 'cancel' | 'complete' | 'no_show' | 'paid' | 'unpaid'
+
+export type OwnerTransition =
+  | { kind: 'status'; to: Exclude<BookingStatus, 'BOOKED'> }
+  | { kind: 'paid'; paid: boolean }
+  /** `complete` on a NO_SHOW: write undoneNoShowState() and the counts from undoNoShow(). */
+  | { kind: 'undo_no_show' }
+  | { kind: 'noop' }
+  | { kind: 'refused' }
+
+/**
+ * What one of Yoyo's booking actions does (PATCH owner/bookings/[id]). Only a
+ * BOOKED visit gets an outcome: cancelled while it is still ahead (today
+ * included), done or missed once its start time has passed. Paid once its day
+ * has come: payment is in person, so there is no prepayment in v1. A settled
+ * visit keeps its outcome, with one exception: `complete` on a NO_SHOW undoes
+ * a mistaken no-show. Asking for the outcome a visit already has is a no-op,
+ * so a double tap never counts a second no-show or sends a second text
+ * (owner rulings, ADR 0083). `at` is the studio's today and minute now.
+ */
+export function ownerTransition(
+  booking: { status: BookingStatus; date: string; startMinute: number; paid: boolean },
+  action: OwnerAction,
+  at: { today: string; minute: number },
+): OwnerTransition {
+  const { status, date, startMinute, paid } = booking
+  const dayHasCome = date <= at.today
+  const started = date < at.today || (date === at.today && startMinute <= at.minute)
+  switch (action) {
+    case 'cancel':
+    case 'complete':
+    case 'no_show': {
+      const to = ({ cancel: 'CANCELLED', complete: 'COMPLETED', no_show: 'NO_SHOW' } as const)[action]
+      if (status === to) return { kind: 'noop' }
+      // The one way back from a settled outcome: Yoyo marked a no-show by mistake.
+      if (status === 'NO_SHOW' && action === 'complete') return { kind: 'undo_no_show' }
+      if (status !== 'BOOKED') return { kind: 'refused' }
+      const allowed = action === 'cancel' ? date >= at.today : started
+      return allowed ? { kind: 'status', to } : { kind: 'refused' }
+    }
+    case 'paid':
+      if (paid) return { kind: 'noop' }
+      return (status === 'BOOKED' || status === 'COMPLETED') && dayHasCome
+        ? { kind: 'paid', paid: true }
+        : { kind: 'refused' }
+    case 'unpaid':
+      return paid ? { kind: 'paid', paid: false } : { kind: 'noop' }
+  }
 }

@@ -175,10 +175,13 @@ similar reasons. The custom path needs **no provider secrets for sign-in**
 | Web | Apple | Redirect to Apple with `response_type=code id_token`, `response_mode=form_post`; Apple POSTs to `/api/auth/apple/callback` | Services ID `AUTH_APPLE_SERVICES_ID` |
 | Web | Google | Redirect to Google with `response_type=id_token`, `response_mode=form_post`; Google POSTs to `/api/auth/google/callback` | Web client ID `AUTH_GOOGLE_WEB_CLIENT_ID` |
 
-One verifier, `src/lib/identity.ts` (generalising `appleToken.ts`): `jose`
+One verifier, `src/lib/identity.ts` (`verifyIdToken`; it replaced Roughly's `appleToken.ts`): `jose`
 `jwtVerify` against the provider's JWKS, checking signature, `iss`
 (`https://appleid.apple.com`; Google's `https://accounts.google.com` **or**
 `accounts.google.com`), `aud` from the table, `exp`, and on the web, `nonce`.
+Also: RS256 only; `aud` must be exactly our string (no arrays); Google's `azp`,
+when present, must equal it; `iat` no older than an hour and no more than a
+minute in the future. An email is used only when `email_verified` is true.
 Never echo the verification error (Roughly).
 
 Web flow details that bite:
@@ -355,7 +358,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}` |
-| `POST /api/v1/auth/google` | — (iOS) | `{idToken}` → `{token, expires, me}` |
+| `POST /api/v1/auth/google` | — (iOS) | `{idToken, fullName?}` → `{token, expires, me}` |
 | `GET /api/auth/{apple,google}/start` | — (web) | Set state/nonce cookie, redirect to provider |
 | `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set the session cookie (`sessionCookie`), 303 back |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
@@ -364,8 +367,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
 | `POST /api/v1/phone/start` | S | `{phone}` → Twilio Verify send. Same response for every number |
 | `POST /api/v1/phone/check` | S | `{phone, code, name}` → sets phone; may link accounts (§2.4) |
-| `GET /api/v1/terms` | S | Current version, studio terms text, platform terms/privacy URLs |
-| `POST /api/v1/terms/accept` | S | `{version}`; must equal current |
+| `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
+| `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
 ### Getting in
 
@@ -388,10 +391,10 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/v1/services` | C | Active menu in `sortOrder`: `{services: [{id, name, priceCents, durationMinutes}]}` (`serviceDto`) |
 | `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. A day where no active service fits at any start (empty menu, or every service longer than the day) is `closed` too: no dead-end days. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
 | `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, nothing on the menu fits, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}`. Error responses are `private, no-store` like the successes |
-| `GET /api/v1/bookings` | C | My upcoming + past. Never the address |
-| `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}`; 409 `day_taken` on the unique index |
-| `PATCH /api/v1/bookings/[id]` | C | Change day/time/service |
-| `DELETE /api/v1/bookings/[id]` | C | Cancel |
+| `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). Never the address |
+| `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
+| `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
+| `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages` / `POST` | C | My thread with Yoyo |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
 
@@ -399,9 +402,10 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 
 | Method & path | Purpose |
 |---|---|
-| `GET owner/calendar?from&to` | Bookings with client names, closed days |
-| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` |
-| `PUT owner/closed-days/[date]`, `DELETE` | Close / reopen a day (or a range via several PUTs); refuses a day with a held booking until it is cancelled |
+| `GET owner/calendar?from&to` | `{days: [{date, closed, closedNote?, booking?}]}` for every date in the range (default today → window end; at most 92 days; `400 invalid_date`, `400 invalid_range`). `booking` is `ownerBookingDto` `{id, clientId, clientName, date, startMinute, serviceName, durationMinutes, priceCents, status, paidAt}`: the visit holding the day, else its latest no-show; never cancelled ones or the demo account's |
+| `GET owner/today` | `{date, closed, closedNote?, booking?, notesCount, needsYou: {requests, unpaid: [{bookingId, clientName, priceCents, date}], unreadThreads}}`. `notesCount` = Yoyo's notes on today's client; `requests` = requests `WITH_OWNER`; `unpaid` = every visit that has happened (ended or completed) and isn't paid, latest first; `unreadThreads` is 0 until S10.1 |
+| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` → `200 {booking}` (`ownerBookingDto`). Legal moves are `ownerTransition` ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)): cancel a `BOOKED` visit from today on (texts and pushes the client); complete / no-show a `BOOKED` visit whose start time has passed (studio time); `complete` on a `NO_SHOW` undoes a mistaken no-show (count − 1, pause lifted below the limit, day not re-held, nothing sent); paid a `BOOKED` or `COMPLETED` one whose day has come (no prepayment); unpaid any. Anything else `409 bad_transition`; repeating what it already is is a `200` no-op. Unknown id `404 not_found`; bad body `400 invalid_body` |
+| `PUT owner/closed-days/[date]` `{note?}`, `DELETE` | Close → `200 {date, closed: true, closedNote?}` / reopen → `200 {date, closed: false}` a day (a range is several PUTs). `409 day_has_booking` while a `BOOKED` visit holds it: Yoyo cancels it first, which tells the client. `400 invalid_date`, `400 invalid_body` (note over 200 characters) |
 | `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
@@ -409,8 +413,9 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
 | `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
 | `POST owner/requests/[id]/decision` | `{decision: approve\|decline}`; only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)), else 409 |
-| `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu |
-| `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address |
+| `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu, inactive items included; no delete (`active: false`). Duration a positive multiple of 15 and, while active, no longer than the working day; edits never touch bookings' snapshots ([ADR 0046](adrs/0046-booking-snapshots-price-and-service.md), [0085](adrs/0085-owner-settings-edits-never-move-bookings.md)). `400 invalid_service`, `404 not_found` |
+| `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address. PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
+| `GET owner/payments?from&to` | Payments log: completed visits (demo account excluded) from `from` to `to` inclusive (at most 366 days counting both ends) with `paid`/`paidAt` and snapshot prices, plus totals (`count`, `totalCents`, `paidCount`, `paidCents`, `unpaidCount`, `unpaidCents`); `400 invalid_range` |
 | `GET owner/threads`, `GET/POST owner/threads/[clientId]` | Message inbox and replies |
 | `GET owner/briefing?date` | The evening briefing (cached in `Briefing`) |
 | `GET owner/ai-usage` | Calendar-month-to-date (studio time) AI spend vs ceiling |
@@ -471,8 +476,24 @@ The invariants that matter:
   and no evening cut-off in v1 ([ADR 0007](adrs/0007-today-is-not-bookable.md)).
   Clients cannot change or cancel a same-day visit in the app; they message Yoyo.
 - **Per-client rules** (max upcoming, paused, window) are checked in an
-  interactive transaction that first takes `SELECT ... FOR UPDATE` on the
-  client's `User` row, so a double-tap cannot create two upcoming bookings.
+  interactive transaction that first takes `SELECT ... FOR NO KEY UPDATE` on
+  the client's `User` row, so a double-tap cannot create two upcoming bookings
+  (NO KEY: it doesn't block the key-share lock a `Booking` or `Notice` insert
+  for that user takes). This lives in `src/lib/bookingService.ts`; texts and
+  pushes go out only after the commit. Upcoming means `BOOKED` from today on.
+  Each client change bumps `Booking.changeCount`, which names its notices
+  (`booking-change:<id>:<n>`, [ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md));
+  a change whose `n` is no longer the booking's latest after the commit, or
+  whose visit is no longer `BOOKED` (cancelled meanwhile), sends nothing, so
+  texts never arrive out of order and "moved" never follows "cancelled"
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
+- **One client per day, `dayHold`:** every `COMPLETED` visit holds its day
+  except an undone no-show (below), which stays released
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md) supersedes
+  [ADR 0045](adrs/0045-one-client-per-day-unique-dayhold.md) in that part).
+- **A paused client can cancel but not move a visit**, on purpose: cancelling
+  only gives a day back; moving books a day, which the pause refuses
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
 - **The service must end by `dayEndMinute`:** `startMinute + durationMinutes ≤
   dayEndMinute`, `startMinute ≥ dayStartMinute`,
   `(startMinute − dayStartMinute) % slotStepMinutes == 0`. Pure function,
@@ -480,12 +501,24 @@ The invariants that matter:
   last slot in a 9–14 day).
 - **Snapshots:** `serviceName`, `durationMinutes`, `priceCents` are copied onto
   the booking. A menu edit never rewrites history or the Venmo amount.
-- Closing a day refuses while a held booking exists; Yoyo cancels it first
-  (which notifies the client). No silent cancellations.
+- Closing a day refuses (`409 day_has_booking`) while a `BOOKED` visit holds
+  it; Yoyo cancels it first (which notifies the client). No silent
+  cancellations. A booking write and a close of the same day both take a
+  per-day advisory lock (`lockDay`) before checking, so they can't both pass
+  ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
+- Yoyo's booking actions follow one table (`ownerTransition` in `booking.ts`):
+  only a `BOOKED` visit gets an outcome; done or no-show only once its start
+  time has passed (studio time); paid only once its day has come (payment is
+  in person, no prepayment in v1); asking for the outcome a visit already has
+  is a no-op, so a double tap never counts two no-shows.
 - No-show: owner marks `NO_SHOW` → `noShowCount++`; at `noShowLimit`,
   `bookingPaused = true`. Clearing the pause is a separate owner action
   (`clear-pause`) that resets **both** (`noShowCount = 0`,
   `bookingPaused = false`): a fresh start ([ADR 0006](adrs/0006-no-show-pause.md)).
+  A no-show marked by mistake is undone by marking the visit complete: the
+  count drops by one (not below 0), the pause lifts once below the limit, and
+  the visit is `COMPLETED` without re-holding its day (the one `COMPLETED`
+  visit with `dayHold = null`, [ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
 
 ### 5.3 Invites
 
@@ -560,6 +593,14 @@ your interest in Yoyo's. She isn't able to take new clients right now." + Sign
 out ([ADR 0069](adrs/0069-identical-neutral-responses.md),
 [ux-design §5](ux-design.md#5-states)). Declined, removed and blocked people see
 exactly the same copy.
+
+At sign-in (`src/lib/signIn.ts`), a removed member whose account still exists
+signs into their own removed user. A blocked `sub` or email with no account (or
+on an account that is not removed) creates nothing: the route answers the same
+`200 {token, expires, me}` with `stage "removed"`, but the token is never stored
+and authenticates nothing ([ADR 0078](adrs/0078-blocked-sign-in-gets-unbacked-removed-answer.md)).
+Only a provider-verified email is stored or checked; an unverified one is
+treated as absent.
 
 Declining a request does **not** block anyone; only removal writes
 `BlockedIdentity` rows.
@@ -996,7 +1037,7 @@ nail-spa/
 │   │       └── v1/                 the JSON API (§4); owner/** is owner-only
 │   ├── components/                 our own small UI components (no shadcn)
 │   └── lib/
-│       ├── db.ts  apiAuth.ts  identity.ts  appleToken.ts
+│       ├── db.ts  apiAuth.ts  identity.ts  signIn.ts  nativeSignIn.ts
 │       ├── membership.ts  invites.ts  joinRequests.ts  nameMatch.ts  blocklist.ts
 │       ├── booking.ts  availability.ts  studioTime.ts  settings.ts
 │       ├── notify.ts  notices.ts  copy.ts  links.ts  push.ts  sms.ts  devices.ts
@@ -1171,6 +1212,11 @@ a seed from last month is not stale. It creates:
   `src/lib/blocklist.ts`), and an apple `Account` row linking that sub to her.
 - The App Review account (`persona_demo`) is depth 2 (`joinedVia REQUEST`), so it
   can never invite and text a number a reviewer types.
+- A fake device for Yoyo (`DeviceToken` `dev-owner-device`, `sandbox`), so
+  owner pushes reach `/dev/outbox`.
+- It deletes the `Notice` rows whose keys name a seeded booking id, because
+  those ids are reused on every seed; otherwise a re-seeded booking's change or
+  cancel text would be skipped as a duplicate.
 
 Every `dayHold` comes from `booking.dayHoldFor`. `prisma db seed` runs the same
 script (`migrations.seed` in `prisma.config.ts`).

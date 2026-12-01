@@ -234,3 +234,28 @@ describe('requireOwner', () => {
     await expectError(await requireOwner(req()), 403, 'forbidden')
   })
 })
+
+describe('a member-only route across a terms change (S3.4)', () => {
+  // Stands in for a booking route: the guard idiom and nothing else.
+  async function bookingStub(request: Request) {
+    const user = await requireMember(request)
+    if (user instanceof Response) return user
+    return Response.json({ bookings: [] })
+  }
+
+  it('serves Kara on v1, refuses her once v2 is out, and serves her again after she accepts v2', async () => {
+    signedIn(kara)
+    expect((await bookingStub(req())).status).toBe(200)
+
+    mockSettings.mockResolvedValue({ termsVersion: 2 } as never)
+    await expectError(await bookingStub(req()), 403, 'forbidden')
+
+    signedIn({ ...kara, termsVersion: 2 })
+    expect((await bookingStub(req())).status).toBe(200)
+  })
+
+  it('refuses a member who never accepted any version', async () => {
+    signedIn({ ...kara, termsVersion: null })
+    await expectError(await bookingStub(req()), 403, 'forbidden')
+  })
+})

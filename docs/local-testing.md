@@ -53,6 +53,7 @@ DEV_AUTH=1                 # enables /api/dev/* and /dev/* (never works in a pro
 CRON_SECRET=dev-cron-secret
 IDENTITY_HMAC_KEY=dev-only-identity-key
 AUTH_SECRET=dev-only-auth-secret
+AUTH_JWKS_OVERRIDE='{"keys":[…]}'  # testkit key set: native sign-in accepts test tokens (ADR 0080)
 LINK_BASE=nailspa://       # links in texts open the Simulator app
 # SMS_PROVIDER / PUSH_PROVIDER / LLM_PROVIDER default to "fake" outside production;
 # leave them unset (see below).
@@ -94,11 +95,36 @@ The sign-in screen shows Apple and Google as usual and, in Debug only, a
 | Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (it could otherwise text a number a reviewer types) |
 
 Rae is blocked by phone (`+15555550105`), email (`rae@example.com`) and Apple
-`sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). From S3.1,
-sign a token for that sub with `src/lib/identity.testkit.ts` (dev-only
-`AUTH_JWKS_OVERRIDE`) and `curl` `POST /api/v1/auth/apple`: you get
-`me.stage` `"removed"`. Verifying her phone on another account is refused the
-same neutral way.
+`sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). Sign a
+token for that sub with `src/lib/identity.testkit.ts` and `curl`
+`POST /api/v1/auth/apple` (below): you get `me.stage` `"removed"`. Verifying
+her phone on another account is refused the same neutral way.
+
+**Native sign-in with test tokens** (no Apple or Google account needed,
+ADR 0080). `.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's
+public key set, which the server reads only while dev tools are on. For Google
+also set `AUTH_GOOGLE_IOS_CLIENT_ID` to any string (e.g.
+`dev-google-ios-client-id`).
+
+```bash
+kit() { pnpm exec tsx --env-file=.env.local src/lib/identity.testkit.ts "$@"; }
+# A new person: 200 {token, expires, me} with me.stage "needs_phone"
+curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
+  -d "{\"identityToken\":\"$(kit apple 001.newcomer)\",\"fullName\":\"Nina Park\"}"
+# Rae (blocked and removed): 200, me.stage "removed"
+curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
+  -d "{\"identityToken\":\"$(kit apple dev-apple-sub-rae)\"}"
+# Google: same response, body field idToken
+curl -s localhost:3000/api/v1/auth/google -H 'content-type: application/json' \
+  -d "{\"idToken\":\"$(kit google g-1)\"}"
+```
+
+A blocked `sub` with no account gets the same `200` and `"removed"`, with a
+token that authenticates nothing (ADR 0078). Sign-in is limited to 30 attempts
+an hour per IP (`signin:ip:<ip>`; without `x-forwarded-for` every local call
+shares `signin:ip:unknown`); the 31st is `429 {"error":"too_many_attempts"}`.
+Clear it with `DELETE FROM "RateLimit"` in your database, or move the dev clock
+an hour on.
 
 Switch persona from Account → Developer → Sign out (owner: Settings → Developer) and choose again. The website
 has the same list at `http://localhost:3000/dev`.
@@ -150,6 +176,29 @@ No-show (Calendar, or Today's "Needs you"). Close a day in Calendar or Settings 
 Days off; a day with a booking refuses until you cancel it. Clear Mia's pause
 from People › Clients › Mia: her no-show count resets to 0.
 
+The same with `curl` (S9.3 API):
+
+```bash
+signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
+OWNER=$(signin persona_owner); KARA=$(signin persona_l1)
+H="authorization: Bearer $OWNER"
+curl -s "localhost:3000/api/v1/owner/today" -H "$H" | jq            # date, booking, needsYou.unpaid
+curl -s "localhost:3000/api/v1/owner/calendar?from=$(date +%F)&to=$(date -v+28d +%F)" -H "$H" | jq '.days[] | select(.booking or .closed)'
+curl -s -X PATCH localhost:3000/api/v1/owner/bookings/bk_mia_last_week -H "$H" \
+  -H 'content-type: application/json' -d '{"action":"paid"}' | jq          # paidAt set; "unpaid" clears it
+curl -s -X PUT localhost:3000/api/v1/owner/closed-days/$(date -v+1d +%F) -H "$H"   # 409 day_has_booking (Kara)
+curl -s -X PATCH localhost:3000/api/v1/owner/bookings/bk_kara_tomorrow -H "$H" \
+  -H 'content-type: application/json' -d '{"action":"cancel"}'               # Kara gets "Yoyo has had to cancel"
+curl -s "localhost:3000/api/v1/owner/today" -H "authorization: Bearer $KARA"   # 403 forbidden
+```
+
+`no_show` and `complete` need a visit whose start time has passed: book one as a
+client, then move the dev clock to that day. The miss that reaches
+`noShowLimit` (2) pauses the client and texts "we missed you"; repeating an
+action a visit already has is a no-op, so a double tap never counts twice.
+`{"action":"complete"}` on that no-show undoes it: the count drops by one, the
+pause lifts, and the client gets no text.
+
 **Messages** — as Kara send a message; as Yoyo reply. Both sides update on open
 (and on push, §5).
 
@@ -197,6 +246,12 @@ Every fake text, push and code lands in the **outbox**:
 - `http://localhost:3000/dev/outbox` — a live table.
 - `curl -s 'localhost:3000/api/dev/outbox?to=%2B15555550101' | jq` — JSON.
 
+The seed gives Yoyo a fake device (`dev-owner-device`, sandbox), so owner
+pushes ("New booking", "Booking moved", "Cancelled") show up in the outbox. The
+seed also deletes Notice rows that name seeded bookings (`bk_kara_tomorrow`
+and the rest), so after a re-seed changing or cancelling Kara's visit texts
+again instead of being skipped as a duplicate.
+
 To make the **server** send something, through the real `notify()` (Notice
 ledger, copy, channels), post to the dev-only notify route. A `pnpm tsx` script
 calling `notify()` records in its own process's outbox, not the dev server's,
@@ -219,7 +274,11 @@ To see pushes **in the Simulator**, including what a tap opens:
 
 - Start the server with `SIM_PUSH=1`; each fake push is also sent with
   `xcrun simctl push booted dev.myhumblecoder.nailspa <payload>`. Allow
-  notifications in the app first.
+  notifications in the app first. `simctl push` targets the booted
+  Simulator, not a user: owner pushes for the seeded `dev-owner-device`
+  ("New booking", "Booking moved", "Cancelled") pop up there too, even while a
+  client persona is signed in. That is the fake, not a leak; check who a push
+  was for in the outbox.
 - Or send one by hand: `scripts/sim-push.sh /owner/requests/<id> "New request" "Priya Shah wants to join"`
   writes a payload with the `route` key and pushes it (`SIM_UDID=<udid>`
   when more than one simulator is booted).

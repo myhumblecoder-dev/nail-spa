@@ -58,7 +58,7 @@ link to it.
 | [0042](0042-no-app-attest-in-v1.md) | No App Attest in v1 | Accepted | Auth & security |
 | [0043](0043-studio-local-dates-and-minutes.md) | Studio-local date strings and minutes after midnight | Accepted | Data & time |
 | [0044](0044-clock-is-only-source-of-now.md) | The clock module is the only source of "now" | Accepted | Data & time |
-| [0045](0045-one-client-per-day-unique-dayhold.md) | One client per day is enforced by a unique `dayHold` column | Accepted | Data & time |
+| [0045](0045-one-client-per-day-unique-dayhold.md) | One client per day is enforced by a unique `dayHold` column | Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md) | Data & time |
 | [0046](0046-booking-snapshots-price-and-service.md) | Bookings snapshot service name, duration and price | Accepted | Data & time |
 | [0047](0047-invite-codes-hashed-single-use.md) | Invite codes: 128-bit, stored hashed, single-use, expiring | Accepted | Data & time |
 | [0048](0048-name-matching-code-first.md) | Match named members in deterministic code only; a tie is no match | Accepted | Data & time |
@@ -90,4 +90,9 @@ link to it.
 | [0074](0074-removed-members-refused-by-default.md) | `requireSignedIn` refuses removed members unless a route opts in | Accepted | Auth & security |
 | [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted | Integrations |
 | [0076](0076-ui-tests-seed-without-reset.md) | The iOS UI-test harness seeds without a reset and runs its own server on a chosen port | Accepted | Process |
+| [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md) | Data & time |
+| [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
+| [0080](0080-dev-jwks-override-with-committed-test-key.md) | Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE` | Accepted | Auth & security |
 | [0082](0082-router-held-routes-and-push-tap-ui-test.md) | The Router holds routes until stage active, sends other-role routes to the landing tab, and the push tap is UI-tested in a second pass | Accepted | Integrations |
+| [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted | Data & time |
+| [0085](0085-owner-settings-edits-never-move-bookings.md) | Owner settings and menu edits are validated up front and never move or cancel a booking | Accepted | Data & time |
