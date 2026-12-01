@@ -187,6 +187,24 @@ Every fake text, push and code lands in the **outbox**:
 - `http://localhost:3000/dev/outbox` — a live table.
 - `curl -s 'localhost:3000/api/dev/outbox?to=%2B15555550101' | jq` — JSON.
 
+To make the **server** send something, through the real `notify()` (Notice
+ledger, copy, channels), post to the dev-only notify route. A `pnpm tsx` script
+calling `notify()` records in its own process's outbox, not the dev server's,
+so this is the way to see a server send on `/dev/outbox`:
+
+```bash
+curl -s -X POST localhost:3000/api/dev/notify -H 'content-type: application/json' \
+  -d '{"to":"persona_l1","event":"booking_cancelled_by_owner","key":"try-1",
+       "data":{"bookingId":"bk_kara_tomorrow","date":"2026-12-04"}}'
+# → {"status":"sent","channels":["sms"]}     (plus "push" once Kara has a device)
+# The same key again → {"status":"skipped","reason":"duplicate"}: one outbox entry.
+```
+
+`to` is a user id or `{"phone": "+1555…"}`; `event` is any row of the table at
+the top of `src/lib/notify.ts`, and `data` its fields (the `EventData` type).
+The key stays in the `Notice` table, so pick a fresh one per try (or delete
+`Notice` rows with that key prefix afterwards).
+
 To see pushes **in the Simulator**, including what a tap opens:
 
 - Start the server with `SIM_PUSH=1`; each fake push is also sent with

@@ -1,0 +1,80 @@
+// The send ledger (architecture §6.2, ADR 0055). Every text and push has a key
+// naming the *event*; a send first claims that key by inserting a Notice row,
+// and the unique index on `key` is what stops two runs texting anyone twice.
+
+import { Prisma, type Notice } from '@prisma/client'
+import { prisma } from '@/lib/db'
+import { now } from '@/lib/clock'
+
+/** A failed notice is retried until it has had this many attempts. */
+export const MAX_ATTEMPTS = 3
+const ERROR_CHARS = 500
+
+export type NoticeChannel = 'sms' | 'push' | 'sms+push'
+
+/** Keys name the event, never the attempt. */
+export const noticeKey = {
+  bookingConfirm: (bookingId: string) => `booking-confirm:${bookingId}`,
+  /** Includes the visit date, so a visit moved after its reminder is reminded again (ADR 0071). */
+  reminder: (bookingId: string, date: string) => `reminder:${bookingId}:${date}`,
+  briefing: (date: string) => `briefing:${date}`,
+  unpaid: (date: string) => `unpaid:${date}`,
+  requestCard: (requestId: string) => `request-card:${requestId}`,
+  requestDeclined: (requestId: string) => `request-declined:${requestId}`,
+} as const
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+}
+
+/**
+ * Claims `key` for this run. Returns the row to send under, or null when
+ * another run owns the key: skip.
+ *
+ * A key whose earlier send failed (and has attempts left) is taken back with
+ * one conditional update, so re-running the same notify is how a retry
+ * happens, and two retries racing for one failed row cannot both win it. A
+ * `claimed` row is never taken back: that send may have gone out before its
+ * run crashed, and a missing text beats a duplicate (ADR 0055).
+ */
+export async function claim(key: string, channel: NoticeChannel): Promise<Notice | null> {
+  try {
+    return await prisma.notice.create({ data: { key, channel, status: 'claimed' } })
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error
+  }
+  const retaken = await prisma.notice.updateMany({
+    where: { key, status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
+    data: { status: 'claimed', channel },
+  })
+  if (retaken.count === 0) return null
+  return prisma.notice.findUnique({ where: { key } })
+}
+
+/** `partialError`: a channel that failed while another got through. */
+export async function markSent(id: string, partialError?: string): Promise<void> {
+  await prisma.notice.update({
+    where: { id },
+    data: {
+      status: 'sent',
+      attempts: { increment: 1 },
+      sentAt: now(),
+      lastError: partialError ? partialError.slice(0, ERROR_CHARS) : null,
+    },
+  })
+}
+
+export async function markFailed(id: string, error: string): Promise<void> {
+  await prisma.notice.update({
+    where: { id },
+    data: { status: 'failed', attempts: { increment: 1 }, lastError: error.slice(0, ERROR_CHARS) },
+  })
+}
+
+/** Failed notices the tick should try again, oldest first. */
+export function retryable(): Promise<Notice[]> {
+  return prisma.notice.findMany({
+    where: { status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
+    orderBy: { createdAt: 'asc' },
+  })
+}

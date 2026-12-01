@@ -86,3 +86,4 @@ link to it.
 | [0070](0070-approved-requester-invited-by-first-confirmer.md) | An approved requester's `invitedBy` is the first member who confirmed | Accepted | Data & time |
 | [0071](0071-reminder-key-includes-visit-date.md) | The reminder's idempotency key includes the visit date | Accepted | Integrations |
 | [0072](0072-web-colours-only-ux-tokens.md) | Website colours come only from the ux tokens; Tailwind's default palette is removed | Accepted | Web UI |
+| [0073](0073-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key; one delivered channel counts as sent | Proposed | Integrations |
