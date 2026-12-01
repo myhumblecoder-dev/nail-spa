@@ -15,7 +15,10 @@ Stack: SwiftUI iOS app (`ios/`, generated with XcodeGen), Next.js on Vercel (web
 ```bash
 cp .env.example .env.local   # local secrets (gitignored)
 docker compose up -d         # Postgres on localhost:5433
-pnpm install
-pnpm prisma db push          # apply the schema
+pnpm install                 # also turns on the pre-push hook (.githooks)
+pnpm db:reset                # schema + seed; refuses anything but localhost
 pnpm dev                     # http://localhost:3000
 ```
+
+`pnpm db:push` applies schema changes without wiping data; `pnpm test:db` runs
+the tests that need the local database. More: [docs/local-testing.md](docs/local-testing.md).
