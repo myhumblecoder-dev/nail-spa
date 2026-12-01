@@ -36,7 +36,7 @@ export async function POST(request: Request) {
   const phone = usPhone(body?.phone)
   if (!phone) return fail(400, 'bad_phone', 'Enter a US mobile number, like 555 555 0123.')
   const name = personName(body?.name)
-  if (!name) return fail(400, 'bad_name', 'Enter your name, up to 60 characters.')
+  if (!name) return fail(400, 'bad_name', 'Enter your name in letters, up to 60 characters.')
 
   const at = now()
   const limits = phoneCheckLimits({ userId: user.id, phoneHmac: identityHmac('phone', phone), ip: clientIp(request) })
