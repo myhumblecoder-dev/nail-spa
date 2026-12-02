@@ -2,8 +2,9 @@
 
 One file per design or architecture decision: what we decided, why, and what we
 rejected. How and when to write one: [0000](0000-record-architecture-decisions.md).
-Start a new one from [template.md](template.md), take the next free number, and
-add a row here in the same PR.
+Start a new one from [template.md](template.md), use the number the orchestrator
+assigned in your brief (parallel PRs collide if each takes the next free one),
+and add a row here in the same PR.
 
 ADRs are immutable once Accepted. To change a decision, add a new ADR that
 supersedes the old one and change only the old one's Status line. The detail
