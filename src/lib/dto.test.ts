@@ -14,6 +14,10 @@ import {
   OWNER_CLIENT_SELECT,
   ownerNoteDto,
   inviteDto,
+  confirmationState,
+  confirmationAskDto,
+  confirmationDto,
+  CONFIRMATION_SELECT,
 } from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
@@ -409,6 +413,91 @@ describe('ownerNoteDto', () => {
       body: 'Prefers almond.',
       createdAt: '2026-11-24T12:00:00.000Z',
       updatedAt: '2026-11-25T12:00:00.000Z',
+    })
+  })
+})
+
+describe('confirmations (S7.2, ux §4.3, ADR 0094)', () => {
+  const AT = new Date('2026-12-01T15:00:00Z')
+  const DEADLINE = new Date('2026-12-03T14:00:00Z')
+  const row = (over: { answer?: 'YES' | 'NO' | null; status?: string; deadlineAt?: Date } = {}) => ({
+    id: 'conf_priya_kara',
+    answer: over.answer ?? null,
+    createdAt: new Date('2026-12-01T14:00:00Z'),
+    request: {
+      id: 'req_priya',
+      status: (over.status ?? 'CONFIRMING') as 'CONFIRMING',
+      nameGiven: 'Priya Shah',
+      deadlineAt: over.deadlineAt ?? DEADLINE,
+    },
+  })
+  // Everything the member must never see, riding on the row as a whole one would.
+  const leaky = (r: ReturnType<typeof row>) => ({
+    ...r,
+    memberId: 'persona_l1',
+    namedAs: 'Kara Lee',
+    note: 'Gym friend, lovely.',
+    request: {
+      ...r.request,
+      phraseOk: true,
+      requesterId: 'persona_requester',
+      facts: { named: [] },
+      summary: 'x',
+      confirmations: [{ namedAs: 'Jen S.' }],
+      requester: { phone: '+15555550103' },
+    },
+  })
+
+  describe('confirmationState', () => {
+    it('open while the request is confirming, unanswered and before its deadline', () => {
+      expect(confirmationState(row(), AT)).toBe('open')
+    })
+
+    it('answered once the member has answered, whatever happened to the request since', () => {
+      expect(confirmationState(row({ answer: 'YES' }), AT)).toBe('answered')
+      expect(confirmationState(row({ answer: 'NO', status: 'WITH_OWNER' }), AT)).toBe('answered')
+      expect(confirmationState(row({ answer: 'YES', status: 'APPROVED' }), AT)).toBe('answered')
+    })
+
+    it.each(['WITH_OWNER', 'APPROVED', 'DECLINED', 'FILTERED'])('closed when unanswered and the request is %s', (status) => {
+      expect(confirmationState(row({ status }), AT)).toBe('closed')
+    })
+
+    it('closed when unanswered and the deadline has passed, even before the cron moves it', () => {
+      expect(confirmationState(row({ deadlineAt: AT }), AT)).toBe('closed')
+      expect(confirmationState(row({ deadlineAt: new Date(AT.getTime() + 1) }), AT)).toBe('open')
+    })
+  })
+
+  describe('confirmationAskDto', () => {
+    it('is exactly {id, requesterName, askedAt}: the name as typed, nothing else', () => {
+      expect(confirmationAskDto(leaky(row()))).toStrictEqual({
+        id: 'conf_priya_kara',
+        requesterName: 'Priya Shah',
+        askedAt: '2026-12-01T14:00:00.000Z',
+      })
+    })
+  })
+
+  describe('confirmationDto', () => {
+    it('is exactly {id, requesterName, state}', () => {
+      expect(confirmationDto(leaky(row()), AT)).toStrictEqual({
+        id: 'conf_priya_kara',
+        requesterName: 'Priya Shah',
+        state: 'open',
+      })
+      expect(confirmationDto(leaky(row({ status: 'DECLINED' })), AT).state).toBe('closed')
+    })
+  })
+
+  describe('CONFIRMATION_SELECT', () => {
+    it("never reads the note, who else was named, the phrase result or the requester's account", () => {
+      expect(CONFIRMATION_SELECT).toStrictEqual({
+        id: true,
+        answer: true,
+        createdAt: true,
+        request: { select: { id: true, status: true, nameGiven: true, deadlineAt: true } },
+      })
     })
   })
 })
