@@ -3,6 +3,7 @@ import { admissionStage, canInvite, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
 import { maskPhone } from '@/lib/phone'
 import { inviteListState, type InviteListState } from '@/lib/invites'
+import { preview } from '@/lib/copy'
 
 // Every client response is built here from an explicit select, never a raw
 // row (ADR 0036). Each builder names its output fields one by one, so a field
@@ -341,5 +342,82 @@ export function ownerNoteDto(note: { id: string; body: string; createdAt: Date; 
     body: note.body,
     createdAt: note.createdAt.toISOString(),
     updatedAt: note.updatedAt.toISOString(),
+  }
+}
+
+/** One message as both sides read it (ADR 0012, 0093). */
+export const MESSAGE_SELECT = {
+  id: true,
+  body: true,
+  fromOwner: true,
+  createdAt: true,
+  readAt: true,
+} satisfies Prisma.MessageSelect
+
+export type MessageRow = Prisma.MessageGetPayload<{ select: typeof MESSAGE_SELECT }>
+
+/**
+ * `GET/POST /api/v1/messages`: the client's own thread. No `readAt`: clients
+ * get no read receipts in v1 (ADR 0093); adding one later is additive.
+ */
+export type MessageDto = { id: string; body: string; fromOwner: boolean; createdAt: string }
+
+export function messageDto(message: MessageRow): MessageDto {
+  return {
+    id: message.id,
+    body: message.body,
+    fromOwner: message.fromOwner,
+    createdAt: message.createdAt.toISOString(),
+  }
+}
+
+/** Yoyo's view of a message: when the other side read it. Owner routes only. */
+export type OwnerMessageDto = MessageDto & { readAt: string | null }
+
+export function ownerMessageDto(message: MessageRow): OwnerMessageDto {
+  return { ...messageDto(message), readAt: message.readAt ? message.readAt.toISOString() : null }
+}
+
+/** One row of Yoyo's inbox (`GET /api/v1/owner/threads`). */
+export type OwnerThreadDto = {
+  clientId: string
+  clientName: string
+  /** The latest message, cut to a 100-character preview. */
+  lastMessage: string
+  lastFromOwner: boolean
+  lastAt: string
+  /** Messages from the client she hasn't opened yet. */
+  unread: number
+  /** False once the client is removed or deleted: the thread is read-only. */
+  canReply: boolean
+}
+
+/** What the inbox reads per client: the latest message and the unread count. */
+export const OWNER_THREAD_SELECT = {
+  id: true,
+  name: true,
+  status: true,
+  messages: {
+    select: { body: true, fromOwner: true, createdAt: true },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: 1,
+  },
+  _count: { select: { messages: { where: { fromOwner: false, readAt: null } } } },
+} satisfies Prisma.UserSelect
+
+export type OwnerThreadRow = Prisma.UserGetPayload<{ select: typeof OWNER_THREAD_SELECT }>
+
+/** Null for a client with no messages yet: there is no inbox row to show. */
+export function ownerThreadDto(row: OwnerThreadRow): OwnerThreadDto | null {
+  const last = row.messages[0]
+  if (!last) return null
+  return {
+    clientId: row.id,
+    clientName: row.name ?? FORMER_CLIENT,
+    lastMessage: preview(last.body),
+    lastFromOwner: last.fromOwner,
+    lastAt: last.createdAt.toISOString(),
+    unread: row._count.messages,
+    canReply: row.status === 'ACTIVE',
   }
 }

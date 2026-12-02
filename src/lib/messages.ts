@@ -1,0 +1,188 @@
+// One thread per client, between them and Yoyo (ADR 0012); the API's rules
+// are in ADR 0093. Every query is scoped by the thread's client id, which a
+// client route takes from the session and never from the request.
+//
+// Reading a thread marks the other side's messages read: the client's GET
+// marks Yoyo's, Yoyo's GET marks the client's. The whole thread, not just the
+// page, because opening it shows the newest messages first.
+//
+// Sends go after the write and never undo it: a failed send is in the Notice
+// ledger (ADR 0075), and a throw is logged rather than turning a stored
+// message into a 500 the sender would retry (and so send twice).
+
+import { z } from 'zod'
+import { prisma } from '@/lib/db'
+import { now } from '@/lib/clock'
+import { notify, notifyOwner } from '@/lib/notify'
+import { noticeKey } from '@/lib/notices'
+import {
+  FORMER_CLIENT,
+  MESSAGE_SELECT,
+  OWNER_THREAD_SELECT,
+  messageDto,
+  ownerMessageDto,
+  ownerThreadDto,
+  type MessageDto,
+  type MessageRow,
+  type OwnerMessageDto,
+  type OwnerThreadDto,
+} from '@/lib/dto'
+
+export const MESSAGE_PAGE = 50
+
+/** A message body from either side: 1–2000 characters once trimmed. */
+export const MessageBody = z.object({ body: z.string().trim().min(1).max(2000) })
+
+export const INVALID_BODY = { error: 'invalid_body', message: 'Write a message of up to 2000 characters.' } as const
+
+export type MessagePage<M> = { messages: M[]; hasMore: boolean }
+
+type Refused = { ok: false; status: 404 | 409; error: 'not_found' | 'client_inactive'; message: string }
+
+const NOT_FOUND: Refused = { ok: false, status: 404, error: 'not_found', message: "We couldn't find that client." }
+const INACTIVE: Refused = {
+  ok: false,
+  status: 409,
+  error: 'client_inactive',
+  message: "This client is no longer active, so you can't reply here.",
+}
+
+/** The demo account's thread stays out of Yoyo's inbox, like its bookings stay off her calendar. */
+const inboxClient = { role: 'CLIENT', isDemo: false } as const
+
+/**
+ * Up to MESSAGE_PAGE messages before `before` (newest page when absent),
+ * returned oldest first. `null` when `before` is not a message in this thread:
+ * one answer whether it exists elsewhere or not at all.
+ */
+async function page(clientId: string, before?: string): Promise<MessagePage<MessageRow> | null> {
+  let where: object = { clientId }
+  if (before !== undefined) {
+    const cursor = await prisma.message.findFirst({
+      where: { id: before, clientId },
+      select: { id: true, createdAt: true },
+    })
+    if (!cursor) return null
+    // createdAt can tie; the id breaks the tie the same way the order does.
+    where = {
+      clientId,
+      OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }],
+    }
+  }
+  const rows = await prisma.message.findMany({
+    where,
+    select: MESSAGE_SELECT,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: MESSAGE_PAGE + 1,
+  })
+  return { messages: rows.slice(0, MESSAGE_PAGE).reverse(), hasMore: rows.length > MESSAGE_PAGE }
+}
+
+/** Marks what the other side wrote as read by `reader`. */
+async function markRead(clientId: string, reader: 'client' | 'owner') {
+  await prisma.message.updateMany({
+    where: { clientId, fromOwner: reader === 'client', readAt: null },
+    data: { readAt: now() },
+  })
+}
+
+async function afterWrite(send: () => Promise<unknown>) {
+  try {
+    await send()
+  } catch (error) {
+    console.error('message notice failed', error)
+  }
+}
+
+// ---- Client --------------------------------------------------------------------
+
+export async function clientThread(
+  clientId: string,
+  before?: string
+): Promise<{ ok: true; page: MessagePage<MessageDto> } | { ok: false; error: 'invalid_before' }> {
+  await markRead(clientId, 'client')
+  const rows = await page(clientId, before)
+  if (!rows) return { ok: false, error: 'invalid_before' }
+  return { ok: true, page: { messages: rows.messages.map(messageDto), hasMore: rows.hasMore } }
+}
+
+/** `client` is the signed-in member; `body` is already validated. */
+export async function postClientMessage(client: { id: string; name: string | null }, body: string): Promise<MessageDto> {
+  const message = await prisma.message.create({
+    data: { clientId: client.id, fromOwner: false, body },
+    select: MESSAGE_SELECT,
+  })
+  await afterWrite(() =>
+    notifyOwner('owner_new_message', {
+      key: noticeKey.message(message.id),
+      data: { clientId: client.id, clientName: client.name ?? 'A client', text: body },
+    })
+  )
+  return messageDto(message)
+}
+
+// ---- Owner ---------------------------------------------------------------------
+
+/** Unread threads first, then the latest message first. */
+export function sortThreads(threads: OwnerThreadDto[]): OwnerThreadDto[] {
+  return [...threads].sort(
+    (a, b) => Number(b.unread > 0) - Number(a.unread > 0) || b.lastAt.localeCompare(a.lastAt)
+  )
+}
+
+export async function ownerThreads(): Promise<OwnerThreadDto[]> {
+  const rows = await prisma.user.findMany({
+    where: { ...inboxClient, messages: { some: {} } },
+    select: OWNER_THREAD_SELECT,
+  })
+  return sortThreads(rows.map(ownerThreadDto).filter((t): t is OwnerThreadDto => t !== null))
+}
+
+/** Clients (not the demo account) with a message Yoyo hasn't read: Today's "needs you". */
+export function countUnreadThreads(): Promise<number> {
+  return prisma.user.count({ where: { ...inboxClient, messages: { some: { fromOwner: false, readAt: null } } } })
+}
+
+async function findClient(clientId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: clientId },
+    select: { id: true, name: true, role: true, status: true },
+  })
+  return user?.role === 'CLIENT' ? user : null
+}
+
+export type OwnerThread = {
+  client: { id: string; name: string; canReply: boolean }
+} & MessagePage<OwnerMessageDto>
+
+export async function ownerThread(
+  clientId: string,
+  before?: string
+): Promise<{ ok: true; thread: OwnerThread } | Refused | { ok: false; status: 400; error: 'invalid_before'; message: string }> {
+  const client = await findClient(clientId)
+  if (!client) return NOT_FOUND
+  await markRead(client.id, 'owner')
+  const rows = await page(client.id, before)
+  if (!rows) return { ok: false, status: 400, error: 'invalid_before', message: "We couldn't load older messages." }
+  return {
+    ok: true,
+    thread: {
+      client: { id: client.id, name: client.name ?? FORMER_CLIENT, canReply: client.status === 'ACTIVE' },
+      messages: rows.messages.map(ownerMessageDto),
+      hasMore: rows.hasMore,
+    },
+  }
+}
+
+/** Only an active client can be written to; a removed or deleted one's thread is read-only. */
+export async function ownerReply(clientId: string, body: string): Promise<{ ok: true; message: OwnerMessageDto } | Refused> {
+  const client = await findClient(clientId)
+  if (!client) return NOT_FOUND
+  if (client.status !== 'ACTIVE') return INACTIVE
+  const message = await prisma.message.create({
+    data: { clientId: client.id, fromOwner: true, body },
+    select: MESSAGE_SELECT,
+  })
+  await afterWrite(() => notify(client.id, 'message_from_owner', { key: noticeKey.message(message.id), data: { text: body } }))
+  return { ok: true, message: ownerMessageDto(message) }
+}

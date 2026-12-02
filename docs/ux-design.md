@@ -426,6 +426,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Removed | `Yoyo's: your account has been closed and upcoming visits cancelled. Thanks for coming in.` |
 | Booking paused (after 2nd no-show) | `Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out.` |
 | New sign-in linked by phone (ADR 0086) | `Yoyo's: a new sign-in was added to your Yoyo's account. If this wasn't you, message Yoyo.` |
+| Yoyo replied, client has no device for a push (ADR 0093) | `Yoyo's: Yoyo replied to your message. {link}` (never the reply itself) |
 
 Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens.
 

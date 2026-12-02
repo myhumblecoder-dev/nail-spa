@@ -101,3 +101,4 @@ link to it.
 | [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md) | Clear-pause is timestamped so undoing an older no-show can't erase a newer one; removal and the client list's scope | Accepted | Data & time |
 | [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md) | Invites: redeem in one locked transaction, only while the inviter is a member; no text to removed or blocked numbers | Accepted | Data & time |
 | [0091](0091-website-is-a-landing-page-ios-only-client.md) | The website is a landing page with an App Store download; the iOS app is the only client | Accepted | Platform |
+| [0093](0093-messages-api-reply-text-and-read-state.md) | Messages API: a reply text for clients with no device, read on open, read-only threads for former clients | Accepted | Integrations |
