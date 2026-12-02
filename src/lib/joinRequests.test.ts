@@ -4,12 +4,24 @@ import { prisma } from '@/lib/db'
 import { notify } from '@/lib/notify'
 import { identityHmac } from '@/lib/blocklist'
 import { JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
-import { parseJoinRequest, submitJoinRequest, sendMemberAsks, type JoinRequestBody } from './joinRequests'
+import {
+  parseJoinRequest,
+  submitJoinRequest,
+  sendMemberAsks,
+  parseAnswer,
+  listOpenAsks,
+  findConfirmation,
+  answerConfirmation,
+  maybeHandToOwner,
+  type JoinRequestBody,
+} from './joinRequests'
+import { CONFIRMATION_SELECT } from './dto'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     settings: { upsert: vi.fn() },
-    joinRequest: { findUnique: vi.fn(), create: vi.fn() },
+    joinRequest: { findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+    joinConfirmation: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
     user: { findMany: vi.fn() },
     account: { findMany: vi.fn() },
     blockedIdentity: { findMany: vi.fn() },
@@ -356,5 +368,203 @@ describe('sendMemberAsks', () => {
   it('sends nothing for no asks', async () => {
     await sendMemberAsks([])
     expect(mockNotify).not.toHaveBeenCalled()
+  })
+})
+
+// ---- S7.2: answering a vouch ask (ADR 0094) -----------------------------------------
+
+const DEADLINE = new Date(NOW.getTime() + 47 * HOUR)
+const confRow = (over: { answer?: 'YES' | 'NO' | null; status?: string; deadlineAt?: Date } = {}) => ({
+  id: 'conf_priya_kara',
+  answer: over.answer ?? null,
+  createdAt: new Date(NOW.getTime() - HOUR),
+  request: { id: 'req_priya', status: over.status ?? 'CONFIRMING', nameGiven: 'Priya Shah', deadlineAt: over.deadlineAt ?? DEADLINE },
+})
+
+describe('parseAnswer', () => {
+  it('takes YES or NO and an optional note, trimmed', () => {
+    expect(parseAnswer({ answer: 'YES', note: '  Gym friend, lovely. ' })).toEqual({
+      ok: true,
+      body: { answer: 'YES', note: 'Gym friend, lovely.' },
+    })
+    expect(parseAnswer({ answer: 'NO' })).toEqual({ ok: true, body: { answer: 'NO', note: null } })
+  })
+
+  it('a blank or null note is no note', () => {
+    expect(parseAnswer({ answer: 'YES', note: '   ' })).toEqual({ ok: true, body: { answer: 'YES', note: null } })
+    expect(parseAnswer({ answer: 'YES', note: null })).toEqual({ ok: true, body: { answer: 'YES', note: null } })
+  })
+
+  it('a note of exactly 280 characters is fine', () => {
+    expect(parseAnswer({ answer: 'YES', note: 'x'.repeat(280) })).toMatchObject({ ok: true })
+  })
+
+  it.each([
+    ['no body', null],
+    ['no answer', { note: 'hi' }],
+    ['lower-case answer', { answer: 'yes' }],
+    ['MAYBE', { answer: 'MAYBE' }],
+    ['a note over 280', { answer: 'YES', note: 'x'.repeat(281) }],
+    ['a note that is not text', { answer: 'YES', note: 5 }],
+  ])('%s → invalid', (_label, raw) => {
+    expect(parseAnswer(raw)).toEqual({ ok: false })
+  })
+})
+
+describe('listOpenAsks', () => {
+  it("reads only the caller's unanswered asks on live, confirming requests, oldest first", async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([confRow()] as never)
+    expect(await listOpenAsks('persona_l1', NOW)).toEqual([confRow()])
+    expect(mockPrisma.joinConfirmation.findMany).toHaveBeenCalledWith({
+      where: { memberId: 'persona_l1', answer: null, request: { is: { status: 'CONFIRMING', deadlineAt: { gt: NOW } } } },
+      select: CONFIRMATION_SELECT,
+      orderBy: { createdAt: 'asc' },
+    })
+  })
+})
+
+describe('findConfirmation', () => {
+  it('scopes the id by memberId = caller', async () => {
+    mockPrisma.joinConfirmation.findFirst.mockResolvedValue(confRow() as never)
+    expect(await findConfirmation('persona_l1', 'conf_priya_kara')).toEqual(confRow())
+    expect(mockPrisma.joinConfirmation.findFirst).toHaveBeenCalledWith({
+      where: { id: 'conf_priya_kara', memberId: 'persona_l1' },
+      select: CONFIRMATION_SELECT,
+    })
+  })
+})
+
+describe('answerConfirmation', () => {
+  const yes = { answer: 'YES' as const, note: 'Gym friend, lovely.' }
+
+  it('Kara answers yes: answer, note and respondedAt are written by one conditional update', async () => {
+    mockPrisma.joinConfirmation.findFirst.mockResolvedValue(confRow() as never)
+    mockPrisma.joinConfirmation.updateMany.mockResolvedValue({ count: 1 } as never)
+    expect(await answerConfirmation('persona_l1', 'conf_priya_kara', yes, NOW)).toEqual({
+      ok: true,
+      requestId: 'req_priya',
+      confirmation: { id: 'conf_priya_kara', requesterName: 'Priya Shah', state: 'answered' },
+    })
+    expect(mockPrisma.joinConfirmation.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'conf_priya_kara',
+        memberId: 'persona_l1',
+        answer: null,
+        request: { is: { status: 'CONFIRMING', deadlineAt: { gt: NOW } } },
+      },
+      data: { answer: 'YES', note: 'Gym friend, lovely.', respondedAt: NOW },
+    })
+  })
+
+  it("someone else's id, or a missing one, is 404 and writes nothing", async () => {
+    mockPrisma.joinConfirmation.findFirst.mockResolvedValue(null as never)
+    expect(await answerConfirmation('persona_l2', 'conf_priya_kara', yes, NOW)).toEqual({
+      ok: false,
+      status: 404,
+      error: 'not_found',
+    })
+    expect(mockPrisma.joinConfirmation.findFirst).toHaveBeenCalledWith({
+      where: { id: 'conf_priya_kara', memberId: 'persona_l2' },
+      select: CONFIRMATION_SELECT,
+    })
+    expect(mockPrisma.joinConfirmation.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('answering twice is 409 already_answered, and the first answer stands', async () => {
+    mockPrisma.joinConfirmation.findFirst.mockResolvedValue(confRow({ answer: 'NO' }) as never)
+    expect(await answerConfirmation('persona_l1', 'conf_priya_kara', yes, NOW)).toEqual({
+      ok: false,
+      status: 409,
+      error: 'already_answered',
+    })
+    expect(mockPrisma.joinConfirmation.updateMany).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['decided', confRow({ status: 'DECLINED' })],
+    ['with Yoyo', confRow({ status: 'WITH_OWNER' })],
+    ['past its deadline', confRow({ deadlineAt: NOW })],
+  ])('a request %s is 409 closed and writes nothing', async (_label, row) => {
+    mockPrisma.joinConfirmation.findFirst.mockResolvedValue(row as never)
+    expect(await answerConfirmation('persona_l1', 'conf_priya_kara', yes, NOW)).toEqual({
+      ok: false,
+      status: 409,
+      error: 'closed',
+    })
+    expect(mockPrisma.joinConfirmation.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('losing a race to a second tap is already_answered', async () => {
+    mockPrisma.joinConfirmation.findFirst
+      .mockResolvedValueOnce(confRow() as never)
+      .mockResolvedValueOnce(confRow({ answer: 'YES' }) as never)
+    mockPrisma.joinConfirmation.updateMany.mockResolvedValue({ count: 0 } as never)
+    expect(await answerConfirmation('persona_l1', 'conf_priya_kara', yes, NOW)).toMatchObject({
+      ok: false,
+      error: 'already_answered',
+    })
+  })
+
+  it('losing a race to the deadline or a decision is closed', async () => {
+    mockPrisma.joinConfirmation.findFirst
+      .mockResolvedValueOnce(confRow() as never)
+      .mockResolvedValueOnce(confRow({ status: 'WITH_OWNER' }) as never)
+    mockPrisma.joinConfirmation.updateMany.mockResolvedValue({ count: 0 } as never)
+    expect(await answerConfirmation('persona_l1', 'conf_priya_kara', yes, NOW)).toMatchObject({ ok: false, error: 'closed' })
+  })
+
+  it('a request deleted under it (requester admitted by invite) is not_found', async () => {
+    mockPrisma.joinConfirmation.findFirst.mockResolvedValueOnce(confRow() as never).mockResolvedValueOnce(null as never)
+    mockPrisma.joinConfirmation.updateMany.mockResolvedValue({ count: 0 } as never)
+    expect(await answerConfirmation('persona_l1', 'conf_priya_kara', yes, NOW)).toMatchObject({
+      ok: false,
+      error: 'not_found',
+    })
+  })
+})
+
+describe('maybeHandToOwner', () => {
+  const buildCard = vi.fn()
+
+  it('last answer: CONFIRMING → WITH_OWNER by a conditional update, then the card is built', async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }, { answer: 'NO' }] as never)
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
+    expect(await maybeHandToOwner('req_priya', NOW, buildCard)).toBe(true)
+    // Unmatched names (memberId null) have nobody to answer, so they never hold a request up.
+    expect(mockPrisma.joinConfirmation.findMany).toHaveBeenCalledWith({
+      where: { requestId: 'req_priya', memberId: { not: null } },
+      select: { answer: true },
+    })
+    expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: 'req_priya', status: 'CONFIRMING' },
+      data: { status: 'WITH_OWNER' },
+    })
+    expect(buildCard).toHaveBeenCalledWith('req_priya', NOW)
+  })
+
+  it('a matched member still to answer: nothing moves', async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }, { answer: null }] as never)
+    expect(await maybeHandToOwner('req_priya', NOW, buildCard)).toBe(false)
+    expect(mockPrisma.joinRequest.updateMany).not.toHaveBeenCalled()
+    expect(buildCard).not.toHaveBeenCalled()
+  })
+
+  it('no matched member at all: left to the deadline, not handed over here', async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([] as never)
+    expect(await maybeHandToOwner('req_priya', NOW, buildCard)).toBe(false)
+    expect(mockPrisma.joinRequest.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('already moved (the cron, or the other answer, got there first): no second card', async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }] as never)
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 0 } as never)
+    expect(await maybeHandToOwner('req_priya', NOW, buildCard)).toBe(false)
+    expect(buildCard).not.toHaveBeenCalled()
+  })
+
+  it('uses the S7.3 card hook by default (a no-op until then)', async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }] as never)
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
+    await expect(maybeHandToOwner('req_priya', NOW)).resolves.toBe(true)
   })
 })
