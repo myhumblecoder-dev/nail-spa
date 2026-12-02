@@ -86,6 +86,36 @@ final class APIClient {
         return reply.booking
     }
 
+    /// The window with the visit being moved left out, so its own day shows
+    /// bookable (ux §4.5: the current slot counts as open).
+    func availability(excluding bookingId: String) async throws -> [DayAvailability] {
+        let reply: AvailabilityDates = try await send("/api/v1/availability?excludeBookingId=\(Self.encoded(bookingId))")
+        return reply.dates
+    }
+
+    func starts(on date: String, excluding bookingId: String) async throws -> [StartTime] {
+        let reply: DayStarts = try await send("/api/v1/availability/\(date)?excludeBookingId=\(Self.encoded(bookingId))")
+        return reply.starts
+    }
+
+    /// Move a visit (`PATCH`). The old day stays held until the new one is won.
+    func change(_ bookingId: String, _ change: ChangeBooking) async throws -> Booking {
+        let reply: BookingReply = try await send("/api/v1/bookings/\(Self.encoded(bookingId))", method: "PATCH", body: change)
+        return reply.booking
+    }
+
+    /// Cancel a visit (`DELETE`): the day is freed for someone else.
+    func cancel(_ bookingId: String) async throws -> Booking {
+        let reply: BookingReply = try await send("/api/v1/bookings/\(Self.encoded(bookingId))", method: "DELETE")
+        return reply.booking
+    }
+
+    /// Ids are the server's, but they still go into a path or query: encode
+    /// anything outside the unreserved set (ADR 0082).
+    private static func encoded(_ id: String) -> String {
+        id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? id
+    }
+
     // MARK: - Transport
 
     /// Every call goes through here, so the 401 and error-body rules hold for

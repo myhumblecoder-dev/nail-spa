@@ -3,15 +3,19 @@ import SwiftUI
 /// Book a visit (ux-design §4.4): one sheet, day → time → service revealed in
 /// turn, with a sticky summary and Book at the bottom. The server re-checks
 /// everything on Book; its refusal messages are shown as written.
+///
+/// Change (ux-design §4.5) is the same sheet with `changing`: prefilled with
+/// the visit, its own slot counted as open, and **Move my visit**.
 struct BookView: View {
     @State private var model: BookFlowModel
     /// The month page of the day grid; its header is pinned separately.
     @State private var page = 0
+    @State private var addingToCalendar: CalendarExport?
     let onMessageYoyo: () -> Void
     @Environment(\.dismiss) private var dismiss
 
-    init(store: VisitStore, onMessageYoyo: @escaping () -> Void) {
-        _model = State(initialValue: BookFlowModel(store: store))
+    init(store: VisitStore, changing: Booking? = nil, onMessageYoyo: @escaping () -> Void) {
+        _model = State(initialValue: BookFlowModel(store: store, changing: changing))
         self.onMessageYoyo = onMessageYoyo
     }
 
@@ -19,7 +23,7 @@ struct BookView: View {
         NavigationStack {
             content
                 .background(Theme.bg.ignoresSafeArea())
-                .navigationTitle("Book a visit")
+                .navigationTitle(model.changing == nil ? "Book a visit" : "Change your visit")
                 .navigationBarTitleDisplayMode(.inline)
                 // A solid bar: content scrolled up must not show through it.
                 .toolbarBackground(Theme.bg, for: .navigationBar)
@@ -32,6 +36,7 @@ struct BookView: View {
                 }
         }
         .task { await model.load() }
+        .sheet(item: $addingToCalendar) { AddToCalendarSheet(export: $0).ignoresSafeArea() }
     }
 
     @ViewBuilder
@@ -110,19 +115,20 @@ struct BookView: View {
             .onChange(of: model.months.count) { _, count in
                 if page >= count { page = max(0, count - 1) }
             }
+            .onChange(of: model.draft.date) { showSelectedMonth() }
             // Each step appears below the last; bring it into view so it
             // isn't left under the sticky summary.
             .onChange(of: model.draft.starts) { _, starts in
-                guard !starts.isEmpty else { return }
+                guard !starts.isEmpty, model.followsSteps else { return }
                 withAnimation { proxy.scrollTo(Step.time, anchor: .bottom) }
             }
             .onChange(of: model.draft.startMinute) { _, minute in
-                guard minute != nil else { return }
+                guard minute != nil, model.followsSteps else { return }
                 withAnimation { proxy.scrollTo(Step.service, anchor: .bottom) }
             }
             // The summary grows by a line once a service is picked.
             .onChange(of: model.draft.serviceId) { _, id in
-                guard id != nil else { return }
+                guard id != nil, model.followsSteps else { return }
                 withAnimation { proxy.scrollTo(Step.service, anchor: .bottom) }
             }
         }
@@ -211,10 +217,10 @@ struct BookView: View {
             Button {
                 Task { await model.book() }
             } label: {
-                if model.isBooking { ProgressView().tint(Theme.onAccent) } else { Text("Book") }
+                if model.isBooking { ProgressView().tint(Theme.onAccent) } else { Text(model.submitTitle) }
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(!model.draft.isComplete || model.isBooking)
+            .disabled(!model.canSubmit)
             .accessibilityIdentifier("book.submit")
         }
         .padding(Theme.gutter)
@@ -261,13 +267,33 @@ struct BookView: View {
     private func booked(_ booking: Booking) -> some View {
         MessageScreen(
             symbol: "checkmark.circle",
-            title: SlotFormatter.bookedMessage(date: booking.date, startMinute: booking.startMinute, in: model.calendar),
+            title: model.doneTitle(for: booking),
             message: "\(booking.serviceName) · \(SlotFormatter.price(cents: booking.priceCents)) · \(booking.durationMinutes) min"
         ) {
-            Button("Done") { dismiss() }
-                .buttonStyle(PrimaryButtonStyle())
-                .accessibilityIdentifier("book.done")
+            VStack(spacing: 12) {
+                if let export = CalendarExport(
+                    booking: booking, studioName: model.studio?.studioName ?? "Yoyo's", calendar: model.calendar
+                ) {
+                    Button {
+                        addingToCalendar = export
+                    } label: {
+                        Label("Add to Calendar", systemImage: "calendar.badge.plus")
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("book.addToCalendar")
+                }
+                Button("Done") { dismiss() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityIdentifier("book.done")
+            }
         }
+    }
+
+    /// Changing: open on the month of the visit being moved, not today's.
+    private func showSelectedMonth() {
+        guard let date = model.draft.date,
+              let index = model.months.firstIndex(where: { date.hasPrefix($0.id) }) else { return }
+        page = index
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

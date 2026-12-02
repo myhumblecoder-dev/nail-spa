@@ -54,21 +54,21 @@ final class BookingUITests: XCTestCase {
     }
 
     /// A start where only 60-minute services fit: the 90-minute full set is
-    /// listed but disabled, with the reason (ux §4.4). Mia has no upcoming
-    /// visit; her pause only shows when she tries to book, and then in the
-    /// server's own words.
-    func testLongerServicesAreDisabledForALateStartAndPauseIsShownOnBook() throws {
-        let api = try API(baseURL: baseURL, persona: "persona_l2")
+    /// listed but disabled, with the reason (ux §4.4). Shown through Change,
+    /// which opens the same sheet for a client who already has a visit.
+    func testLongerServicesAreDisabledForALateStart() throws {
+        let api = try API(baseURL: baseURL, persona: "persona_l1")
+        if try api.upcoming().isEmpty {
+            try api.book(serviceId: "svc_gel", date: try api.openDay(atLeast: 4), startMinute: 600)
+        }
         let day = try api.openDay(atLeast: 5)
         let late = try XCTUnwrap(
             try api.starts(on: day).first { !$0.serviceIds.contains("svc_fullset") && $0.serviceIds.contains("svc_gel") },
             "no start where the gel fits but the full set doesn't"
         )
 
-        let app = launch(as: "persona_l2")
-        let book = app.buttons["visit.book"]
-        XCTAssertTrue(book.waitForExistence(timeout: timeout))
-        book.tap()
+        let app = launch(as: "persona_l1")
+        tap(app.buttons["visit.change"])
 
         pickDay(day, in: app)
         tap(app.buttons["time.\(late.minute)"])
@@ -79,12 +79,21 @@ final class BookingUITests: XCTestCase {
         XCTAssertTrue(fullSet.waitForExistence(timeout: timeout), "no disabled full set in the menu")
         XCTAssertFalse(fullSet.isEnabled, "the full set should be disabled at \(late.minute)")
         XCTAssertTrue(app.buttons["Gel manicure, 45 dollars, 60 minutes"].isEnabled)
-        tap(app.buttons["Gel manicure, 45 dollars, 60 minutes"])
+    }
 
-        tap(app.buttons["book.submit"])
+    /// Mia is paused (two no-shows): My appointment says so up front, in the
+    /// server's words (#38 owner ruling), and Book shows the same instead of
+    /// a calendar she can't book from.
+    func testAPausedClientIsToldUpFrontAndOnBook() throws {
+        let app = launch(as: "persona_l2")
         let paused = app.staticTexts["paused.message"].firstMatch
-        XCTAssertTrue(paused.waitForExistence(timeout: timeout), "no paused state")
+        XCTAssertTrue(paused.waitForExistence(timeout: timeout), "no paused notice on My appointment")
         XCTAssertTrue(paused.label.hasPrefix("Booking is paused on your account."), paused.label)
+
+        tap(app.buttons["visit.bookToolbar"])
+        XCTAssertTrue(app.buttons["book.close"].waitForExistence(timeout: timeout), "Book didn't open")
+        XCTAssertTrue(app.staticTexts["paused.message"].firstMatch.exists, "no paused state on Book")
+        XCTAssertFalse(app.buttons["book.submit"].exists, "a paused client gets no Book button")
     }
 
     /// One visit at a time (ux §5): Book shows the visit she already has.
@@ -137,7 +146,7 @@ final class BookingUITests: XCTestCase {
     }
 }
 
-/// The public API as the persona, for setup the UI can't do yet (cancel is S9.7).
+/// The public API as the persona, for setup that isn't what the test is about.
 private struct API {
     struct Booking: Decodable { let id: String; let canChange: Bool }
     struct Bookings: Decodable { let upcoming: [Booking] }

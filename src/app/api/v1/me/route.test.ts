@@ -26,6 +26,7 @@ const priyaRow = {
   termsVersion: 1,
   depth: null,
   isDemo: false,
+  bookingPaused: false,
   joinRequest: { status: 'CONFIRMING' },
 }
 
@@ -60,6 +61,7 @@ describe('GET /api/v1/me', () => {
       termsVersionRequired: 1,
       phoneMasked: '•••-•••-0103',
       isDemo: false,
+      bookingPaused: false,
     })
     expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: 'persona_requester' },
