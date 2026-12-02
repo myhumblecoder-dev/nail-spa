@@ -8,6 +8,7 @@ import { hit, JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
 import { matchName } from '@/lib/nameMatch'
 import { notify } from '@/lib/notify'
 import { personName } from '@/lib/personName'
+import { CONFIRMATION_SELECT, confirmationDto, confirmationState, type ConfirmationDto } from '@/lib/dto'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
 // architecture §5.4, ADRs 0003, 0037, 0048, 0087).
@@ -164,4 +165,122 @@ export async function sendMemberAsks(asks: MemberAsk[]): Promise<void> {
       console.error('join request: member ask failed', ask.confirmationId, error)
     }
   }
+}
+
+// ---- Answering a vouch ask (S7.2, ux §4.3, ADR 0094) ---------------------------------
+//
+// Only the matched member may see or answer a confirmation: every query is
+// scoped by memberId = caller, so another member's id is the same not_found
+// as one that does not exist. An answer is final, and only counts while the
+// request is CONFIRMING and before its deadline: after that the card is (or
+// is about to be) built from what was said in time.
+
+export type AnswerBody = { answer: 'YES' | 'NO'; note: string | null }
+
+const Answer = z.object({
+  answer: z.enum(['YES', 'NO']),
+  // Only Yoyo reads it (ux §4.3). Blank means no note.
+  note: z
+    .string()
+    .trim()
+    .max(280)
+    .nullish()
+    .transform((n) => (n ? n : null)),
+})
+
+export function parseAnswer(raw: unknown): { ok: true; body: AnswerBody } | { ok: false } {
+  const parsed = Answer.safeParse(raw)
+  return parsed.success ? { ok: true, body: parsed.data } : { ok: false }
+}
+
+/** Where a confirmation still counts: its request is live and in time. */
+const liveRequest = (now: Date) => ({ is: { status: 'CONFIRMING' as const, deadlineAt: { gt: now } } })
+
+/** The caller's unanswered asks on live requests, oldest first. */
+export async function listOpenAsks(memberId: string, now: Date) {
+  return prisma.joinConfirmation.findMany({
+    where: { memberId, answer: null, request: liveRequest(now) },
+    select: CONFIRMATION_SELECT,
+    orderBy: { createdAt: 'asc' },
+  })
+}
+
+/** The caller's own confirmation, or null for anyone else's or a missing one. */
+export async function findConfirmation(memberId: string, id: string) {
+  return prisma.joinConfirmation.findFirst({ where: { id, memberId }, select: CONFIRMATION_SELECT })
+}
+
+export type AnswerResult =
+  | { ok: true; requestId: string; confirmation: ConfirmationDto }
+  | { ok: false; status: 404; error: 'not_found' }
+  | { ok: false; status: 409; error: 'already_answered' | 'closed' }
+
+type Refusal = Extract<AnswerResult, { ok: false }>
+
+function refusal(row: Awaited<ReturnType<typeof findConfirmation>>, now: Date): Refusal {
+  if (!row) return { ok: false, status: 404, error: 'not_found' }
+  return confirmationState(row, now) === 'answered'
+    ? { ok: false, status: 409, error: 'already_answered' }
+    : { ok: false, status: 409, error: 'closed' }
+}
+
+/**
+ * Records the caller's answer. The write is conditional on the row still
+ * being unanswered and the request still live, so a double tap, the deadline
+ * cron or a decision racing it cannot overwrite the first answer or slip a
+ * late one in; whoever lost is told why from a fresh read.
+ */
+export async function answerConfirmation(
+  memberId: string,
+  id: string,
+  body: AnswerBody,
+  now: Date,
+): Promise<AnswerResult> {
+  const row = await findConfirmation(memberId, id)
+  if (!row || confirmationState(row, now) !== 'open') return refusal(row, now)
+
+  const { count } = await prisma.joinConfirmation.updateMany({
+    where: { id, memberId, answer: null, request: liveRequest(now) },
+    data: { answer: body.answer, note: body.note, respondedAt: now },
+  })
+  if (count === 0) return refusal(await findConfirmation(memberId, id), now)
+
+  return { ok: true, requestId: row.request.id, confirmation: confirmationDto({ ...row, answer: body.answer }, now) }
+}
+
+/**
+ * Builds Yoyo's request card. S7.3 replaces this stub with
+ * requestCard.buildRequestCard (facts, summary, the owner's notice); until
+ * then handing over only moves the status.
+ */
+export async function buildRequestCard(requestId: string, now: Date): Promise<void> {
+  void requestId
+  void now
+}
+
+/**
+ * Hands the request to Yoyo once every matched member has answered. Names
+ * that matched nobody (memberId null) have no one to answer and never hold it
+ * up; a request with no matched member at all waits for its deadline (the
+ * cron). The move is conditional on CONFIRMING, so the cron or the other
+ * member's answer getting there first means no second card.
+ */
+export async function maybeHandToOwner(
+  requestId: string,
+  now: Date,
+  buildCard: (requestId: string, now: Date) => Promise<void> = buildRequestCard,
+): Promise<boolean> {
+  const matched = await prisma.joinConfirmation.findMany({
+    where: { requestId, memberId: { not: null } },
+    select: { answer: true },
+  })
+  if (matched.length === 0 || matched.some((c) => c.answer === null)) return false
+
+  const { count } = await prisma.joinRequest.updateMany({
+    where: { id: requestId, status: 'CONFIRMING' },
+    data: { status: 'WITH_OWNER' },
+  })
+  if (count === 0) return false
+  await buildCard(requestId, now)
+  return true
 }
