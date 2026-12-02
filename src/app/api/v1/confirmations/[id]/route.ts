@@ -44,7 +44,8 @@ export async function POST(request: Request, ctx: RouteContext<'/api/v1/confirma
   if (!result.ok) return Response.json({ error: result.error }, { status: result.status, headers: NO_STORE })
 
   // Handing over builds Yoyo's card (S7.3, a model call), so it runs after the
-  // response. If it fails, the deadline cron still moves the request.
+  // response. A failure before the status update leaves it CONFIRMING for the
+  // deadline cron; one after it needs the WITH_OWNER-without-card sweep (ADR 0094).
   after(async () => {
     try {
       await maybeHandToOwner(result.requestId, at)

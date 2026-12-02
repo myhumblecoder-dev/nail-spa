@@ -49,8 +49,14 @@ so it must not be overwritten by a second tap.
   can tell Yoyo directly. A member who answers a minute after the deadline is
   told it is sorted.
 - Follow-ups: S7.3 replaces the `buildRequestCard` stub. The hand-over runs in
-  `after()`; if it fails, the request stays `CONFIRMING` until the deadline
-  cron moves it.
+  `after()`. If it fails before the status update, the request stays
+  `CONFIRMING` until the deadline cron (S11.2) moves it. If it fails after the
+  update (the card build throws or times out), the request is `WITH_OWNER`
+  with no card and no owner notice, which the deadline cron does not look at:
+  S7.3 or S11.2 must also build cards for `WITH_OWNER` requests with
+  `ownerNotifiedAt` null. Until S11.2 lands there is no cron at all, so
+  requests that only it would move stay `CONFIRMING`, and develop is not
+  released between this story and S7.3.
 
 ## Alternatives considered
 
