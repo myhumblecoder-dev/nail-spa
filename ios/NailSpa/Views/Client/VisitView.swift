@@ -1,16 +1,37 @@
 import SwiftUI
 
-/// My appointment, the client's home (ADR 0064, ux-design §3.3, §5): the
-/// upcoming visit or "No visit booked.", and the Book sheet from here.
+/// My appointment, the client's home (ADR 0064, ux-design §3.3, §4.5, §4.9,
+/// §5): the pay card while a visit is owed, the upcoming visit with Change and
+/// Cancel, or "No visit booked.", and past visits underneath.
 struct VisitView: View {
     @State private var store: VisitStore
-    @State private var showingBook = false
+    @State private var sheet: BookSheet?
+    @State private var confirmingCancel: Booking?
+    @Environment(Router.self) private var router
     @Environment(\.dynamicTypeSize) private var typeSize
     let onMessageYoyo: () -> Void
 
     init(api: APIClient, onMessageYoyo: @escaping () -> Void) {
         _store = State(initialValue: VisitStore(api: api))
         self.onMessageYoyo = onMessageYoyo
+    }
+
+    /// The Book sheet, new or moving the visit shown on the card.
+    private enum BookSheet: Identifiable {
+        case book
+        case change(Booking)
+
+        var id: String {
+            switch self {
+            case .book: "book"
+            case .change(let booking): "change-\(booking.id)"
+            }
+        }
+
+        var changing: Booking? {
+            if case .change(let booking) = self { return booking }
+            return nil
+        }
     }
 
     /// The tab's NavigationStack is the Router's (ClientTabs), so routed
@@ -21,8 +42,22 @@ struct VisitView: View {
                 if let paused = store.paused {
                     PausedNotice(message: paused, ownerName: store.ownerName, onMessage: onMessageYoyo)
                 }
+                if let error = store.error {
+                    Text(error)
+                        .font(.body)
+                        .foregroundStyle(Theme.accentInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .background(Theme.accentWash, in: RoundedRectangle(cornerRadius: Theme.controlRadius))
+                        .accessibilityIdentifier("visit.actionError")
+                }
+                ForEach(owed) { booking in
+                    PayCard(booking: booking, studio: store.studio, calendar: store.calendar)
+                }
                 content
-                pastVisits
+                if case .loaded(let list) = store.load {
+                    PastVisitsView(visits: PastVisitWord.listed(list.past), calendar: store.calendar)
+                }
             }
             .padding(Theme.gutter)
         }
@@ -33,19 +68,39 @@ struct VisitView: View {
         .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .automatic)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { showingBook = true } label: {
+                Button { sheet = .book } label: {
                     Label("Book a visit", systemImage: "calendar.badge.plus")
                 }
                 .accessibilityIdentifier("visit.bookToolbar")
             }
         }
-        .sheet(isPresented: $showingBook) {
-            BookView(store: store, onMessageYoyo: {
-                showingBook = false
+        .sheet(item: $sheet) { sheet in
+            BookView(store: store, changing: sheet.changing, onMessageYoyo: {
+                self.sheet = nil
                 onMessageYoyo()
             })
         }
+        .alert(
+            confirmingCancel.map { SlotFormatter.cancelQuestion($0, in: store.calendar) } ?? "",
+            isPresented: Binding(get: { confirmingCancel != nil }, set: { if !$0 { confirmingCancel = nil } }),
+            presenting: confirmingCancel
+        ) { booking in
+            Button("Cancel visit", role: .destructive) {
+                Task { await store.cancel(booking) }
+            }
+            Button("Keep it", role: .cancel) {}
+        }
         .task { await store.refresh() }
+        // A push or link about the booking (Yoyo moved or cancelled it) may
+        // land while this is already showing (#108).
+        .onChange(of: router.visitReloads) { Task { await store.refresh() } }
+    }
+
+    /// Visits the server says are owed, newest first: today's that has ended
+    /// as well as past ones.
+    private var owed: [Booking] {
+        guard case .loaded(let list) = store.load else { return [] }
+        return (list.upcoming + list.past).filter(\.canPay)
     }
 
     @ViewBuilder
@@ -61,13 +116,19 @@ struct VisitView: View {
                 .accessibilityIdentifier("visit.error")
         case .loaded(let list):
             if let next = list.upcoming.first {
-                AppointmentCard(booking: next, calendar: store.calendar)
+                VStack(alignment: .leading, spacing: 12) {
+                    AppointmentCard(booking: next, calendar: store.calendar)
+                    actions(for: next)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text("No visit booked.")
+                    // After a cancel, the confirmation stands in for "No visit booked." (ux §4.5).
+                    Text(store.notice ?? "No visit booked.")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(Theme.ink)
-                    Button("Book a visit") { showingBook = true }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(store.notice == nil ? "visit.empty" : "visit.notice")
+                    Button("Book a visit") { sheet = .book }
                         .buttonStyle(PrimaryButtonStyle())
                         .accessibilityIdentifier("visit.book")
                 }
@@ -75,16 +136,36 @@ struct VisitView: View {
         }
     }
 
-    /// Placeholder until S9.7 lists past visits with paid/unpaid.
-    private var pastVisits: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Past visits")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text("Your past visits will show here.")
-                .font(.footnote)
-                .foregroundStyle(Theme.secondary)
+    /// Change and Cancel only when the server's `canChange` allows; on the
+    /// visit day, a message to Yoyo instead (ADR 0007, ADR 0092).
+    @ViewBuilder
+    private func actions(for booking: Booking) -> some View {
+        switch VisitActions.for(booking, ownerName: store.ownerName) {
+        case .changeOrCancel:
+            VStack(spacing: 4) {
+                Button("Change") { sheet = .change(booking) }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("visit.change")
+                Button("Cancel visit") { confirmingCancel = booking }
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Theme.danger)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .disabled(store.isCancelling)
+                    .accessibilityIdentifier("visit.cancel")
+            }
+        case .messageOwner(let text):
+            VStack(alignment: .leading, spacing: 12) {
+                Text(text)
+                    .font(.body)
+                    .foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("visit.sameDay")
+                Button("Message \(store.ownerName)", action: onMessageYoyo)
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("visit.messageOwner")
+            }
+        case .none:
+            EmptyView()
         }
     }
 }

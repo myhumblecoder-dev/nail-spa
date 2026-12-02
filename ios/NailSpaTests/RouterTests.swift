@@ -167,6 +167,43 @@ final class RouterTests: XCTestCase {
         }
     }
 
+    // MARK: - Reloading Visit (#108)
+
+    /// Visit may already be showing when Yoyo moves or cancels the visit, so
+    /// switching to it is not enough: a booking route asks it to reload.
+    func testABookingRouteAsksTheVisitTabToReload() {
+        let r = router()
+        r.update(screen: kara)
+        XCTAssertEqual(r.visitReloads, 0)
+        r.open(path: "/bookings/bk_kara_tomorrow")
+        XCTAssertEqual(r.visitReloads, 1)
+        r.open(path: "/bookings/bk_kara_tomorrow")
+        XCTAssertEqual(r.visitReloads, 2, "every arrival reloads, even for the same booking")
+    }
+
+    func testOtherRoutesDoNotReloadVisit() {
+        let r = router()
+        r.update(screen: kara)
+        r.open(path: "/messages")
+        r.open(path: "/confirmations/c1")
+        XCTAssertEqual(r.visitReloads, 0)
+    }
+
+    func testABookingRouteHeldThroughLaunchReloadsOnceApplied() {
+        let r = router()
+        r.open(path: "/bookings/b1")
+        XCTAssertEqual(r.visitReloads, 0, "nothing to reload before the client tabs exist")
+        r.update(screen: kara)
+        XCTAssertEqual(r.visitReloads, 1)
+    }
+
+    func testABookingRouteForTheOwnerDoesNotReloadVisit() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/bookings/b1")
+        XCTAssertEqual(r.visitReloads, 0)
+    }
+
     // MARK: - Opening routes
 
     func testOpeningARouteSelectsTheTabAndSetsItsPath() {

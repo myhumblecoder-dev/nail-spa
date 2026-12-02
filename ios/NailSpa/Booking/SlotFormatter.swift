@@ -69,6 +69,15 @@ enum SlotFormatter {
         "You're booked! See you \(self.date(date, in: calendar)) at \(time(startMinute))."
     }
 
+    static func movedMessage(date: String, startMinute: Int, in calendar: StudioCalendar) -> String {
+        "All set — see you \(self.date(date, in: calendar)) at \(time(startMinute))."
+    }
+
+    /// The cancel confirmation (ux-design §4.5).
+    static func cancelQuestion(_ booking: Booking, in calendar: StudioCalendar) -> String {
+        "Cancel your visit on \(date(booking.date, in: calendar)) at \(time(booking.startMinute))?"
+    }
+
     /// The appointment card, read as one element (ux §7).
     static func appointmentLabel(_ booking: Booking, in calendar: StudioCalendar) -> String {
         "Your next visit: \(spokenDate(booking.date, in: calendar)) at \(spokenTime(booking.startMinute)), "
