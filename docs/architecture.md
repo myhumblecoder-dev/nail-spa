@@ -414,8 +414,9 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → `201 {invite, link}`: texts the link; returns the link once for the share sheet. `403 cannot_invite` (level 2), `400 phone_required` / `bad_phone` / `bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). If the number already belongs to a client (or a removed member, or is blocked), the answer is the same and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md), [0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
 | `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite → `200 {invite}`; anyone else's, used or unknown → one `404 not_found` |
 | `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}` |
-| `GET /api/v1/confirmations` | C | Vouch questions waiting for me |
-| `POST /api/v1/confirmations/[id]` | C | `{answer: YES/NO, note?}`; only the matched member may answer |
+| `GET /api/v1/confirmations` | C | `{confirmations: [{id, requesterName, askedAt}]}`, oldest first: my unanswered asks on requests still `CONFIRMING` and before their deadline. Only the requester's name as typed; never the other named member, the phrase result or match confidence |
+| `GET /api/v1/confirmations/[id]` | C | `{id, requesterName, state}`; `state` is `answered` once I answered, else `closed` if the request left `CONFIRMING` or its deadline passed, else `open` ([ADR 0094](adrs/0094-vouch-answers-once-while-confirming.md)). Anyone else's id, or one whose request was deleted, is the same `404 not_found` |
+| `POST /api/v1/confirmations/[id]` | C | `{answer: YES/NO, note?}` (note ≤ 280, trimmed; only Yoyo reads it) → `200 {id, requesterName, state: "answered"}`. Only the matched member (`memberId` = caller, else `404 not_found`); `409 already_answered`; `409 closed` once sorted or past the deadline; `400 invalid_body`. The last matched answer moves the request to `WITH_OWNER` after the response (`maybeHandToOwner`) |
 
 ### Booking
 
@@ -622,6 +623,13 @@ The invariants that matter:
   confirmations with `memberId = null`, so no member query can surface it.
   Member asks (`notify` key `vouch-ask:<confirmationId>`) are sent with
   `after()`, once the `202` has gone, so a send's latency says nothing.
+- **Answering** (`answerConfirmation`, [ADR 0094](adrs/0094-vouch-answers-once-while-confirming.md)):
+  one conditional update (`answer IS NULL`, request `CONFIRMING`, before
+  `deadlineAt`), so an answer is final and a late one is refused `closed`.
+  When every matched confirmation (`memberId` not null) has an answer,
+  `maybeHandToOwner` moves the request `CONFIRMING → WITH_OWNER` with a
+  conditional update and builds the card once (S7.3); a request with no
+  matched member waits for its deadline.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".

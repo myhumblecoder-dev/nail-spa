@@ -185,6 +185,52 @@ export function owesPayment(
   return booking.status === 'COMPLETED' || (booking.status === 'BOOKED' && ended)
 }
 
+/**
+ * A member's vouch ask (ux §4.3, ADR 0094): only the requester's name as they
+ * typed it. Never the member's own note back, who else was named, whether the
+ * phrase was right, how well the name matched, or anything about the
+ * requester's account.
+ */
+export const CONFIRMATION_SELECT = {
+  id: true,
+  answer: true,
+  createdAt: true,
+  request: { select: { id: true, status: true, nameGiven: true, deadlineAt: true } },
+} satisfies Prisma.JoinConfirmationSelect
+
+export type ConfirmationRow = Prisma.JoinConfirmationGetPayload<{ select: typeof CONFIRMATION_SELECT }>
+
+export type ConfirmationState = 'open' | 'answered' | 'closed'
+
+/**
+ * The member's own answer outranks the request's fate: once she has answered,
+ * she is told so, and never learns from a change to "closed" that the other
+ * named member answered or that Yoyo decided. Unanswered, the ask closes when
+ * the request leaves CONFIRMING or its deadline passes (before the cron runs).
+ */
+export function confirmationState(
+  row: { answer: ConfirmationRow['answer']; request: Pick<ConfirmationRow['request'], 'status' | 'deadlineAt'> },
+  now: Date,
+): ConfirmationState {
+  if (row.answer !== null) return 'answered'
+  if (row.request.status !== 'CONFIRMING' || now.getTime() >= row.request.deadlineAt.getTime()) return 'closed'
+  return 'open'
+}
+
+/** One entry of `GET /api/v1/confirmations`. */
+export type ConfirmationAskDto = { id: string; requesterName: string; askedAt: string }
+
+export function confirmationAskDto(row: ConfirmationRow): ConfirmationAskDto {
+  return { id: row.id, requesterName: row.request.nameGiven, askedAt: row.createdAt.toISOString() }
+}
+
+/** `GET/POST /api/v1/confirmations/[id]`. */
+export type ConfirmationDto = { id: string; requesterName: string; state: ConfirmationState }
+
+export function confirmationDto(row: ConfirmationRow, now: Date): ConfirmationDto {
+  return { id: row.id, requesterName: row.request.nameGiven, state: confirmationState(row, now) }
+}
+
 // ---- Owner-only -------------------------------------------------------------------
 // Returned only by routes under api/v1/owner (requireOwner). Still built field
 // by field, so nothing else on the row (dayHold, changeCount, the client's

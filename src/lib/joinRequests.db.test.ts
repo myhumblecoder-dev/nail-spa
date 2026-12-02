@@ -19,7 +19,7 @@ config({ path: join(root, '.env'), quiet: true })
 const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { getSettings } = await import('@/lib/settings')
-const { submitJoinRequest } = await import('@/lib/joinRequests')
+const { submitJoinRequest, answerConfirmation, maybeHandToOwner } = await import('@/lib/joinRequests')
 
 const RUN = `dbtest-jr-${process.pid}-${Date.now()}`
 const NOW = new Date('2026-12-01T15:00:00Z')
@@ -135,5 +135,75 @@ describe('submitJoinRequest (Postgres)', () => {
     expect(results.every((r) => r.stage === 'request_pending')).toBe(true)
     expect(results.flatMap((r) => r.asks)).toHaveLength(1)
     expect(await prisma.joinRequest.count({ where: { requesterId: u.id } })).toBe(1)
+  })
+})
+
+// S7.2: the answer and the hand-over are conditional updates (one through a
+// relation filter), so their race behaviour is proven here, not on mocks.
+describe('answering a vouch ask (Postgres)', () => {
+  // A CONFIRMING request naming our member and one name that matched nobody.
+  async function openRequest(deadlineAt = new Date(NOW.getTime() + timeoutHours * HOUR)) {
+    const u = await requester()
+    return prisma.joinRequest.create({
+      data: {
+        requesterId: u.id,
+        status: 'CONFIRMING',
+        nameGiven: 'Test Requester',
+        phraseOk: true,
+        createdAt: NOW,
+        deadlineAt,
+        confirmations: {
+          create: [
+            { namedAs: MEMBER_NAME, memberId, createdAt: NOW },
+            { namedAs: 'Jen S.', memberId: null, createdAt: NOW },
+          ],
+        },
+      },
+      include: { confirmations: true },
+    })
+  }
+  const ours = (r: Awaited<ReturnType<typeof openRequest>>) => r.confirmations.find((c) => c.memberId === memberId)!.id
+
+  it('stores the answer, then hands the request over exactly once', async () => {
+    const r = await openRequest()
+    const result = await answerConfirmation(memberId, ours(r), { answer: 'YES', note: 'Gym friend, lovely.' }, NOW)
+    expect(result).toMatchObject({ ok: true, requestId: r.id, confirmation: { state: 'answered' } })
+    expect(await prisma.joinConfirmation.findUniqueOrThrow({ where: { id: ours(r) } })).toMatchObject({
+      answer: 'YES',
+      note: 'Gym friend, lovely.',
+      respondedAt: NOW,
+    })
+
+    const handed = await Promise.all(Array.from({ length: 4 }, () => maybeHandToOwner(r.id, NOW)))
+    expect(handed.filter(Boolean)).toHaveLength(1)
+    expect((await prisma.joinRequest.findUniqueOrThrow({ where: { id: r.id } })).status).toBe('WITH_OWNER')
+  })
+
+  it('concurrent taps: one answer is stored, the rest are already_answered', async () => {
+    const r = await openRequest()
+    const results = await Promise.all(
+      (['YES', 'NO', 'YES', 'NO', 'YES', 'NO'] as const).map((answer) =>
+        answerConfirmation(memberId, ours(r), { answer, note: null }, NOW),
+      ),
+    )
+    expect(results.filter((x) => x.ok)).toHaveLength(1)
+    expect(results.filter((x) => !x.ok).map((x) => (x.ok ? null : x.error))).toEqual(Array(5).fill('already_answered'))
+  })
+
+  it('past the deadline the answer is refused as closed and the row is untouched', async () => {
+    const r = await openRequest(NOW)
+    expect(await answerConfirmation(memberId, ours(r), { answer: 'YES', note: null }, NOW)).toMatchObject({
+      ok: false,
+      error: 'closed',
+    })
+    expect((await prisma.joinConfirmation.findUniqueOrThrow({ where: { id: ours(r) } })).answer).toBeNull()
+  })
+
+  it("another member's id is not_found", async () => {
+    const r = await openRequest()
+    expect(await answerConfirmation(`${RUN}-someone-else`, ours(r), { answer: 'YES', note: null }, NOW)).toMatchObject({
+      ok: false,
+      error: 'not_found',
+    })
   })
 })

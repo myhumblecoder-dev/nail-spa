@@ -77,6 +77,10 @@ xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDI
 
 **One database per agent:** engineers and reviewers run in parallel against the same Docker Postgres, and a re-seed of the shared `nail_spa` database wrecks whatever another agent is testing. In your worktree's `.env.local`, point `DATABASE_URL` at your own database (`…/nail_spa_<story>`), create it with `docker exec nail-spa-db-1 createdb -U postgres nail_spa_<story>`, run `pnpm db:push && pnpm db:seed`, and `dropdb` it when you finish. The shared `nail_spa` database is the owner's.
 
+**One simulator per agent:** parallel iOS agents installing the same bundle on one simulator kill each other's runs. Create your own from any available iPhone device type, not a fixed name (`xcrun simctl create nailspa-<story> "$(xcrun simctl list devicetypes | grep -m1 iPhone | sed -E 's/ \(.*//')"`), pass its UDID as `NAILSPA_SIM_UDID` to `scripts/ios-test.sh`, and `xcrun simctl delete` it when you finish.
+
+**Name scratch files uniquely:** the session scratchpad is shared by every agent. Prefix files with your story or PR (`s61-pr-body.md`), never generic names like `pr.md`, and re-read a file you wrote before trusting it.
+
 **Bugs:** reproduce a bug locally before shipping a fix. Don't infer a cause from a thin production log; if the log is too thin, make it say more. In the PR, say which parts of the fix are proven and which are a hypothesis.
 
 ## Rules that are easy to break
@@ -88,6 +92,7 @@ xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDI
 - **External services only through `src/lib/providers/`.** Never import Twilio, APNs or the Anthropic SDK elsewhere; that is what keeps every flow testable with fakes.
 - **Dev tools stay dev.** `/api/dev/*` and `/dev/*` must go through `devToolsEnabled()`; iOS dev code must be inside `#if DEBUG`. Never weaken either guard.
 - **Every send has an idempotency key** in `Notice`. Every push carries a `route`.
+- **User text in messages is sanitised.** Any name or other text a user typed that goes into an SMS, push or email passes through `src/lib/personName.ts` (or an equally strict rule) first: no digits, URLs, newlines, bidi or invisible characters. A requester's name in a member's text is a phishing vector otherwise.
 - **Prompt discipline:** facts and numbers are computed in code and handed to the model, which only narrates them. The model never decides admission, removal or bookings, and never sees Yoyo's private notes, phones, emails or the address. Adding a model means adding it to `RATES` in the same change. Never mark `LLM_MODEL` Sensitive in Vercel.
 
 ## Conventions
@@ -104,6 +109,7 @@ Every design and architecture decision has an ADR in [docs/adrs/](docs/adrs/READ
 - **A change that makes or reverses a decision adds an ADR in the same PR**: a new one from `docs/adrs/template.md`, or one that supersedes an existing ADR. Add it to the index in `docs/adrs/README.md`.
 - **ADRs are immutable.** Don't edit an Accepted ADR's text; supersede it and change only the old one's `Status` line. If an ADR and `docs/architecture.md` disagree, the newer ADR wins and the doc is fixed in the same PR.
 - **The reviewer checks for it.** A PR that changes a decision without an ADR, or contradicts an Accepted ADR without superseding it, does not pass.
+- **ADR numbers are assigned by the orchestrator** in your brief. Don't pick the next free number yourself; parallel PRs collide.
 
 ## Where things are
 
