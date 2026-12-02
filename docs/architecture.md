@@ -21,12 +21,11 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
   Yoyo (owner)  ─────▶ │  ios/  XcodeGen          │  chosen by `role` from /me
                        └────────────┬─────────────┘
                                     │ HTTPS, Authorization: Bearer <session>
-  Android / any        ┌────────────▼─────────────────────────────────────────┐
-  browser ───────────▶ │ Next.js on Vercel (one project, one deployment)       │
-     cookie session    │  ├─ website: /, /i/<code>, /join, /book, /account,    │
-                       │  │   /messages, /privacy, /terms, /support            │
-                       │  ├─ /api/v1/*   JSON API used by BOTH app and website  │
-                       │  ├─ /api/auth/* web sign-in callbacks (Apple, Google) │
+  any browser          ┌────────────▼─────────────────────────────────────────┐
+  (no sign-in) ──────▶ │ Next.js on Vercel (one project, one deployment)       │
+                       │  ├─ website: landing page /, /i/<code>, /m/<id>,      │
+                       │  │   /privacy, /terms, /support (ADR 0091)            │
+                       │  ├─ /api/v1/*   JSON API used by the iOS app          │
                        │  ├─ /api/cron/tick   hourly, Vercel Cron              │
                        │  └─ src/lib/*   all rules live here (pure + tested)   │
                        └──┬──────────┬───────────┬───────────┬────────────┬───┘
@@ -44,7 +43,7 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
 | Piece | Decision | Why | Rejected |
 |---|---|---|---|
 | iOS | One SwiftUI app; mode decided by the server's `role` | One binary to review and ship; Yoyo can't "switch into" being a client by accident | Separate owner app (two App Store records, two reviews) |
-| Web | Next.js App Router in the **same** project as the API; Tailwind 4 + our own components | One deploy, one domain, cookies are first-party | A separate SPA (CORS, second deploy); shadcn/ui (see Website UI) |
+| Web | A landing page ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)) in the **same** Next.js App Router project as the API; Tailwind 4 + our own components | One deploy, one domain | A separate SPA (CORS, second deploy); shadcn/ui (see Website UI) |
 | API | `/api/v1/*` route handlers, shared by web and iOS. **All mutations go through these routes**; no Server Actions | One authorization surface and one CSRF story. Server Components may *read* through the same `src/lib` query functions | Server Actions for the web + routes for iOS (two write paths to keep in agreement) |
 | DB | Postgres on Neon via the Vercel Marketplace, Prisma 6 | Roughly's stack; Neon branches give previews their own database cheaply | Supabase/Firebase (a second platform to learn) |
 | Text | Twilio **Verify** for codes; Twilio **Messaging Service** for everything else | Verify handles code generation, expiry, retries and fraud guard; we never store a code | Rolling our own codes in a table |
@@ -75,6 +74,30 @@ plain components. No shadcn/ui in v1.**
   (an accessible combobox, say), add that one component then, mapped onto our
   tokens, rather than adopting the kit.
 
+**The website is a landing page (S5.2, [ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)).**
+All client and owner use is in the iOS app; there is no web sign-in,
+onboarding, booking, messages or account. Public pages:
+
+- `/`: studio name and mark, "Book with {owner} — by invitation.", how it
+  works in three steps, and the "Download on the App Store" badge
+  (`AppStoreBadge`). It links to `APP_STORE_URL` once that is an
+  `https://apps.apple.com/…` link (`src/lib/appStore.ts`); until then it is
+  shown disabled with "Coming soon to the App Store".
+- `/i/[code]` and `/m/[id]`: the universal-link URLs, opened without the app.
+  The landing layout with one message, the badge, and "After installing, tap
+  your link again." `/i` reads `previewInvite` (`src/lib/invites.ts`) through
+  the thin wrapper `src/lib/invitePreview.ts` and names the inviter's first
+  name only when the link is usable and the name passes the person-name rule
+  (else "You're invited…"). Unusable links, too many tries and database
+  errors all get one neutral message (ADR 0037). `/m` never looks its id up.
+  Both set `no-referrer`.
+- `/privacy`, `/terms`, `/support`: placeholder text pages (`LegalPage`)
+  until the owner's final wording; `/terms` shows the live studio terms.
+- Components: `SiteFrame` / `Landing` / `HowItWorks` (`src/components/Landing.tsx`),
+  `StudioMark`, `AppStoreBadge`, `LegalPage`. Names come from Settings through
+  `src/lib/studioNames.ts`, which falls back to the schema defaults if
+  Settings can't be read. Every value is read per request (`connection()`).
+
 What exists (S5.1):
 
 - **Tokens** (`src/app/globals.css`): the 13 colours under the ux names in
@@ -86,8 +109,9 @@ What exists (S5.1):
   `min-h-button` (50), `px-gutter` (16), `max-w-content` (480). Tailwind's 4px
   spacing step gives the 4/8/12/16/24/32 scale; `tabular-nums` for times and
   prices. `globals.test.ts` checks every value and contrast pair.
-- **Layout** (`src/app/layout.tsx`): one centred 480px column with a 16px
-  gutter. The title comes from `Settings.studioName`, read per request
+- **Layout** (`src/app/layout.tsx`): no width of its own since S5.2;
+  `Screen` is the centred 480px column with a 16px gutter, and the landing
+  frame is up to 64rem wide. The title comes from `Settings.studioName`, read per request
   (`connection()`, `getSettingsCached`, so pages reuse the same read), so every
   page renders dynamically and the build needs no database. If Settings can't
   be read, the title falls back to "Nail Spa" rather than failing the page.
@@ -376,7 +400,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `PATCH /api/v1/me` | S | Change name |
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
 | `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
-| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name trimmed, 1–60) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes`, `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
+| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes`, `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
 | `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
@@ -384,11 +408,11 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 
 | Method & path | Caller | Purpose |
 |---|---|---|
-| `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked and unknown codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs |
-| `POST /api/v1/invites/redeem` | S | `{code}` → admit at inviter depth + 1. Needs a **PENDING** redeemer, phone = `toPhone`, terms accepted. An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change (otherwise an invite sent to an existing client's number could rewrite their place in the tree). Any failure (expired, used, revoked, unknown, or sent to a different number) is one `403 {error: "invite_not_valid"}`, shown as the same generic copy |
-| `GET /api/v1/invites` | C | My invites and their state (sent / joined / expired) |
-| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → texts the link; returns the link once for the share sheet. If the number already belongs to a client, the answer is the same "Invite sent" and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md)) |
-| `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite |
+| `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked, unknown and removed-inviter codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs. `400 invalid_body` without a string code; `429 too_many_requests` over `invite-preview:ip` (30/h) |
+| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, phone = `toPhone`, terms accepted (else `409 needs_phone` / `409 needs_terms`), and an `ACTIVE` inviter. An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change (otherwise an invite sent to an existing client's number could rewrite their place in the tree). Any failure (expired, used, revoked, unknown, sent to a different number, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `GET /api/v1/invites` | C | `{invites: [{id, name, state, expiresAt}]}` (`inviteDto`), newest first; state `sent` / `joined` / `expired` / `revoked`. Never the friend's number |
+| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → `201 {invite, link}`: texts the link; returns the link once for the share sheet. `403 cannot_invite` (level 2), `400 phone_required` / `bad_phone` / `bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). If the number already belongs to a client (or a removed member, or is blocked), the answer is the same and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md), [0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite → `200 {invite}`; anyone else's, used or unknown → one `404 not_found` |
 | `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}` |
 | `GET /api/v1/confirmations` | C | Vouch questions waiting for me |
 | `POST /api/v1/confirmations/[id]` | C | `{answer: YES/NO, note?}`; only the matched member may answer |
@@ -419,7 +443,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
-| `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false |
+| `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false, and records `pauseClearedAt` ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)) |
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
 | `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
 | `POST owner/requests/[id]/decision` | `{decision: approve\|decline}`; only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)), else 409 |
@@ -529,6 +553,10 @@ The invariants that matter:
   count drops by one (not below 0), the pause lifts once below the limit, and
   the visit is `COMPLETED` without re-holding its day (the one `COMPLETED`
   visit with `dayHold = null`, [ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
+  Clear-pause records `User.pauseClearedAt` and a no-show records
+  `Booking.noShowAt`; undoing a miss marked before the last clear leaves the
+  count alone, since the clear already forgave it
+  ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)).
 
 ### 5.3 Invites
 
@@ -543,9 +571,23 @@ The invariants that matter:
   ([ADR 0009](adrs/0009-invites-bound-to-mobile-number-no-email.md)).
 - Delivery: Twilio text to `toPhone`, and the link is also returned once to the
   inviter for their share sheet (iMessage from a friend is the likelier tap).
-- Redemption is one conditional update: `updateMany({ where: { id, usedAt: null,
-  revokedAt: null, expiresAt: { gt: now } }, data: { usedAt, usedById } })`;
-  count 0 = already used/expired. `usedById @unique` forbids reuse.
+- Redemption is one interactive transaction ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)):
+  lock the inviter `FOR SHARE` while `ACTIVE`; claim the invite with the
+  conditional update `updateMany({ where: { id, usedAt: null, revokedAt: null,
+  expiresAt: { gt: now } }, data: { usedAt, usedById } })` (count 0 = already
+  used/revoked/expired); admit the user `WHERE status = 'PENDING' AND phone =
+  toPhone`; then delete the person's `JoinRequest` (any status; its
+  confirmations cascade), since the invite is a separate door and a declined
+  requester may still be invited. Any step that finds nothing rolls the whole
+  transaction back. `usedById @unique` forbids reuse.
+- An invite works only while its inviter is `ACTIVE`; a removed inviter's
+  invites preview as `{valid:false}` and redeem as `invite_not_valid`.
+- No text goes to a number that belongs to a member, a removed member, or a
+  blocked identity; the response is the same `201` either way. The lookup and
+  the send both run in `after()`, so the response takes the same work for
+  every number.
+- The invitee name follows `src/lib/personName.ts` (text-safe); the text names
+  the inviter by first name.
 
 ### 5.4 Join requests
 
@@ -565,7 +607,18 @@ The invariants that matter:
   the max of the Levenshtein ratio and an order-insensitive token ratio
   ("Smith, Sarah" = "Sarah Smith"). The best score ≥ **0.75** wins. A **tie for
   best is no match**: asking the wrong member would show them the requester's
-  name. No model is involved in matching.
+  name. No model is involved in matching. `src/lib/nameMatch.ts` adds three
+  rules on top ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)):
+  a nickname table (`src/lib/nicknames.ts`: "Katie" = Katherine), first name +
+  last initial ("Kara L.", 0.9) and a first name alone (exactly 0.75, so two
+  members with that first name tie). Candidates are `ACTIVE` clients only:
+  never the owner or the App Review account.
+- **Same work on every path.** `submitJoinRequest` (`src/lib/joinRequests.ts`)
+  makes the same queries in the same order whatever the outcome; a `FILTERED`
+  request (wrong phrase, blocked identity, or over `join-request:ip`) stores its
+  confirmations with `memberId = null`, so no member query can surface it.
+  Member asks (`notify` key `vouch-ask:<confirmationId>`) are sent with
+  `after()`, once the `202` has gone, so a send's latency says nothing.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
@@ -578,10 +631,15 @@ The invariants that matter:
 
 ### 5.5 Removal and the block list
 
-Removal (owner) in one transaction: `status = REMOVED`, `removedAt`, cancel
-upcoming bookings (`cancelledBy SYSTEM`), delete sessions and device tokens,
-write `BlockedIdentity` rows for the phone, every account email, and every
-`apple:`/`google:` `sub`. Then a neutral text.
+Removal (owner, `src/lib/removal.ts`) in one transaction under the client's
+row lock: `status = REMOVED`, `removedAt`, cancel every `BOOKED` visit not yet
+started (`cancelledBy SYSTEM`, through `bookingService.cancelForRemoval`),
+delete sessions and device tokens, write `BlockedIdentity` rows for the phone,
+the profile email, every account email, and every `apple:`/`google:` `sub`.
+Then one neutral text (`removed:<userId>`) that covers the cancellations. The
+inviter and the member's invitees are untouched. Only an `ACTIVE` client can
+be removed; the owner gets `400 cannot_remove_owner`, and removing someone
+already removed changes nothing ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)).
 
 `BlockedIdentity` stores `HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value)`,
 not the value: we can recognise a returning identity without keeping one. Name
@@ -751,8 +809,8 @@ future, only later.
 | `phone-start:ip:<ip>` | 20 / day | same |
 | `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `phone-check:ip:<ip>` | 50 / day | same |
-| `join-request:ip:<ip>` | 5 / day | still `202` — counted, filtered, never revealed |
-| `invite-preview:ip:<ip>` | 30 / hour | 429 |
+| `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
+| `invite-preview:ip:<ip>` | 30 / hour (`INVITE_PREVIEW_LIMIT`, one constant for the API and the page) | 429 (the `/i/[code]` page counts in the same bucket and shows its one neutral message instead, ADR 0091) |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
 
@@ -905,8 +963,24 @@ first. Session token in the Keychain,
   Next route with `Content-Type: application/json`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
   signed-out holds the code through sign-in, phone and terms, then redeems.
-- If the app is not installed, the same URL is a working web page. The website
-  can do everything a client needs, so no "install the app" wall.
+- `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
+  `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
+  picks the tab and stack per role. A route that arrives before stage
+  `active` (signed out, onboarding, a cold-launch tap) is held and applied
+  once it is; routes for the other role open the landing tab like unknown
+  ones. `https` URLs count only on the API base URL's host; `nailspa://` is
+  handed to the Router only in Debug. `NotificationDelegate` is set in
+  `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
+  app is not lost, and shows banners in the foreground. A detail screen's 404
+  calls `Router.detailFetchFailed`, which pops to the tab root with the
+  ux-design §4.10 banner. Ids in routes must match `[A-Za-z0-9_-]{1,64}`
+  and dates must be real calendar dates, or the route is unknown.
+- **Rule:** a detail story that builds an API path from a routed id
+  percent-encodes it, even though the Router already restricts ids.
+- If the app is not installed, the same URL is a landing page that says what
+  the link is (inviter's first name, or the generic message) and offers the
+  App Store download, then "After installing, tap your link again"
+  ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)).
 
 ### 10.5 Account deletion, privacy
 
@@ -1022,13 +1096,11 @@ nail-spa/
 ├── docker-compose.yml              local Postgres :5433
 ├── src/
 │   ├── app/
-│   │   ├── (site)/                 website pages (ux-design §3.2): /, /i/[code],
-│   │   │                           /welcome/phone, /welcome/terms, /join,
-│   │   │                           /join/sent, /book, /messages, /invite
-│   │   │                           (level-1 only; 404 otherwise), /account,
-│   │   │                           /m/[id] (vouch answer; id, not a credential).
-│   │   │                           No owner pages: the owner is iOS only
-│   │   ├── privacy/ terms/ support/
+│   │   ├── page.tsx                landing page with the App Store badge (ADR 0091)
+│   │   ├── i/[code]/  m/[id]/      universal-link URLs opened without the app:
+│   │   │                           landing layout + download (ux-design §3.2).
+│   │   │                           No web sign-in or client screens in v1
+│   │   ├── privacy/ terms/ support/  public placeholder pages Apple requires
 │   │   ├── dev/                    outbox + persona sign-in pages (dev only, §14)
 │   │   ├── .well-known/apple-app-site-association/route.ts
 │   │   └── api/
@@ -1060,8 +1132,9 @@ nail-spa/
 └── .claude/ agents/  hooks/guard-bash.mjs  settings.json
 ```
 
-The owner has **no web UI** in v1 (PRD §11: Yoyo runs everything from iOS).
-The owner API is still plain HTTP, so a web owner view could be added later
+Nobody has a **web UI** in v1: clients and the owner use the iOS app
+([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)). The API
+is still plain HTTP with cookie sessions, so a web client could be added later
 without server changes.
 
 ---
@@ -1338,9 +1411,19 @@ push with `simctl` from the script before launching).
    db:reset` with `--reset`, which Prisma lets only a person run; starts
    `next dev` with `DEV_AUTH=1` and fakes on `NAILSPA_UI_PORT` (default 3000),
    refusing up front if that port is taken; waits for
-   `GET /api/health`; runs `xcodebuild test -only-testing:NailSpaUITests` with
-   that URL (the tests pass it as `-APIBaseURL`); then stops the server it
-   started, and only that.
+   `GET /api/health`; builds once and runs `-only-testing:NailSpaUITests`
+   with that URL (the tests pass it as `-APIBaseURL`) in two passes:
+   everything but the push tap, then `scripts/sim-push.sh` sends a push to
+   the same simulator every 4 s while
+   `PushRouteUITests/testTappingAPushOpensItsRoute` opens the app as the
+   owner and taps the banner of one that arrives while the app is open (a
+   failed send fails the run). Taps from the lock screen or Notification
+   Center and a cold launch from a tap are not automated
+   ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)); then
+   stops the server it started, and only that. `NAILSPA_SIM_UDID` pins the
+   simulator when other checkouts share the first iPhone. A UI test that
+   does not sign in as a persona launches with `-UITestResetSession`, so it
+   never inherits the previous test's Keychain session.
 
 CI (`ios.yml`) runs `unit` only: GitHub's macOS runners have no Docker for the
 local Postgres. The UI smoke run is part of the Definition of Done for any

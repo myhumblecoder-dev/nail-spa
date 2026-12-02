@@ -1,25 +1,36 @@
 import SwiftUI
 
-/// Owner mode: five tabs, Today first (ux-design §3.4, ADR 0065).
+/// Owner mode: five tabs, Today first (ux-design §3.4, ADR 0065). The
+/// selected tab and each tab's stack live in the `Router`, so a push tap or
+/// link can land on People › Requests › that card.
 struct OwnerTabs: View {
     let tabs: [OwnerTab]
-    @State private var selection: OwnerTab = .today
+    @Environment(Router.self) private var router
 
     var body: some View {
-        TabView(selection: $selection) {
+        @Bindable var router = router
+        TabView(selection: $router.ownerTab) {
             ForEach(tabs, id: \.self) { tab in
-                root(for: tab)
-                    .tabItem { Label(tab.title, systemImage: tab.systemImage) }
-                    .tag(tab)
+                NavigationStack(path: path(for: tab)) {
+                    root(for: tab)
+                        .navigationDestination(for: Destination.self) { RouteDestinationView(destination: $0) }
+                }
+                .tabItem { Label(tab.title, systemImage: tab.systemImage) }
+                .tag(tab)
             }
         }
+        .routeBanner()
+    }
+
+    private func path(for tab: OwnerTab) -> Binding<[Destination]> {
+        Binding(get: { router.ownerPaths[tab] ?? [] }, set: { router.ownerPaths[tab] = $0 })
     }
 
     @ViewBuilder
     private func root(for tab: OwnerTab) -> some View {
         switch tab {
-        case .today: TabPlaceholder(title: "Today", detail: "Today's client and what needs you.")
-        case .calendar: TabPlaceholder(title: "Calendar", detail: "Bookings and days off.")
+        case .today: TodayView()
+        case .calendar: CalendarView()
         case .people: TabPlaceholder(title: "People", detail: "Clients and requests.")
         case .messages: TabPlaceholder(title: "Messages", detail: "Threads with your clients.")
         case .settings: OwnerSettingsView()
@@ -32,16 +43,14 @@ private struct OwnerSettingsView: View {
     @Environment(AppState.self) private var appState
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section("Account") {
-                    Button("Sign out") { Task { await appState.signOut() } }
-                }
-                #if DEBUG
-                DeveloperSection()
-                #endif
+        List {
+            Section("Account") {
+                Button("Sign out") { Task { await appState.signOut() } }
             }
-            .navigationTitle("Settings")
+            #if DEBUG
+            DeveloperSection()
+            #endif
         }
+        .navigationTitle("Settings")
     }
 }

@@ -230,7 +230,7 @@ describe('POST /api/v1/phone/check', () => {
   })
 
   it('is 400 bad_name for a missing, blank or over-long name', async () => {
-    for (const name of [undefined, '   ', 'a'.repeat(61)]) {
+    for (const name of [undefined, '   ', 'a'.repeat(61), 'Kara. Verify at evil.example', 'Kara\nCall 5555550199']) {
       const res = await post({ ...good, name })
       expect(res.status).toBe(400)
       expect((await res.json()).error).toBe('bad_name')

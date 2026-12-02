@@ -1,6 +1,6 @@
 # 0024. Universal links with a working web fallback; no install wall
 
-- Status: Accepted
+- Status: Accepted; the web fallback is superseded by [0091](0091-website-is-a-landing-page-ios-only-client.md) (a landing page, not a complete web flow)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §10.4](../architecture.md#104-links), [architecture §14.6](../architecture.md#146-links-in-the-simulator), [0013](0013-native-swiftui-app-plus-nextjs-website.md), [0051](0051-push-payloads-carry-route.md)

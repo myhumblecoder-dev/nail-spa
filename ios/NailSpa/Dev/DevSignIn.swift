@@ -28,6 +28,13 @@ enum DevLaunch {
               !arguments[flag + 1].isEmpty else { return nil }
         return arguments[flag + 1]
     }
+
+    /// `-UITestResetSession`: start signed out. Every UI test that does not
+    /// pass `-UITestPersona` passes this, so it cannot inherit the previous
+    /// test's session from the Keychain and pass or fail by test order.
+    static func resetSession(in arguments: [String]) -> Bool {
+        arguments.contains("-UITestResetSession")
+    }
 }
 
 extension APIClient {
@@ -45,8 +52,11 @@ extension APIClient {
 }
 
 extension AppState {
-    /// Signs in as a persona; on failure (server down, not seeded) the app
-    /// shows sign-in, where the picker says what went wrong.
+    /// Signs in as a persona. On failure (server down, not seeded, a typo in
+    /// the id) the caller shows the error and whatever session was there is
+    /// kept: no new session was minted, so there is nothing to undo, and
+    /// signing out would cost the developer a working session (and revoke it
+    /// on the server) because of a mistyped launch argument.
     @discardableResult
     func signIn(asPersona persona: String) async -> Bool {
         do {
@@ -56,9 +66,13 @@ extension AppState {
         } catch {
             Logger(subsystem: "dev.myhumblecoder.nailspa", category: "dev")
                 .error("Persona sign-in failed for \(persona, privacy: .public): \(String(describing: error), privacy: .public)")
-            await signOut()
             return false
         }
+    }
+
+    /// `-UITestResetSession` at launch: forget the stored session, offline-safe.
+    func resetSessionForUITest() async {
+        await signOut()
     }
 }
 #endif

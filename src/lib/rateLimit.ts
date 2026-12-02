@@ -10,6 +10,22 @@ const HOUR = 60 * 60 * 1000
 /** `signin:ip:<ip>`, 30 an hour: every native sign-in attempt, good token or not. */
 export const SIGNIN_LIMIT = { limit: 30, windowMs: HOUR, key: (ip: string) => `signin:ip:${ip}` }
 
+/**
+ * `join-request:ip:<ip>`, 20 a day. Never refused out loud (ADR 0037): an
+ * attempt over the limit still gets the same 202 and is stored FILTERED.
+ * 20, not 5, so a shared home or office IP does not filter honest requesters
+ * for good (one request per account); guessing still costs a verified phone
+ * per attempt (ADR 0087).
+ */
+export const JOIN_REQUEST_LIMIT = { limit: 20, windowMs: 24 * HOUR, key: (ip: string) => `join-request:ip:${ip}` }
+
+/**
+ * `invite-preview:ip:<ip>`, 30 an hour, shared by `POST /api/v1/invites/preview`
+ * and the `/i/[code]` page. A code is 128 random bits, so this is not what
+ * keeps codes secret; it only caps load.
+ */
+export const INVITE_PREVIEW_LIMIT = { limit: 30, windowMs: HOUR, key: (ip: string) => `invite-preview:ip:${ip}` }
+
 export function windowStart(now: Date, windowMs: number): Date {
   return new Date(Math.floor(now.getTime() / windowMs) * windowMs)
 }

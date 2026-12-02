@@ -90,7 +90,7 @@ Signed out ─► Sign in (Apple / Google)
    └─► phone not verified ─► Verify phone
         └─► terms not accepted (or new version) ─► Terms
              └─► role from server:
-                  owner      ─► Owner app (iOS only; web shows "Open the app on your iPhone")
+                  owner      ─► Owner app (iOS only)
                   client     ─► Client app
                   requester  ─► Join screen (accept invite if a code is held, else Request to join / Request status)
                   blocked    ─► Neutral "not able to take new clients" screen (+ Sign out)
@@ -98,24 +98,18 @@ Signed out ─► Sign in (Apple / Google)
 
 An invite code from a link is held through sign-in/verify/terms and consumed at the end. Blocked users see the same copy as declined requesters (no hint that they were blocked).
 
-### 3.2 Client website (Next.js, mobile-first)
+### 3.2 Website (landing page)
+
+The website is a landing page for the iOS app; every client and owner screen lives in the app ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)). No web sign-in in v1. Each page: studio mark and name at the top, one message, the **Download on the App Store** badge, "How it works" (1. A friend invites you · 2. Get the app · 3. Book your visit), and Terms · Privacy · Support in the footer. Mobile-first single column; from 768px the message and "How it works" sit side by side.
 
 | Route | Screen | Notes |
 |---|---|---|
-| `/` | Sign in | Logo, one line ("Book with Yoyo — by invitation."), Apple + Google buttons, links to terms/privacy |
-| `/i/{code}` | Invite landing | "{Inviter first name} invited you to book with Yoyo." → Sign in. Any link that can't be used (expired, used, revoked, unknown) → the one generic message "This invite link isn't working. Ask your friend to send you a new one." |
-| `/welcome/phone` | Verify phone | Number → 6-digit code |
-| `/welcome/terms` | Terms | Scrollable summary + full-text links, single "I agree" |
-| `/join` | Request to join | Phrase, your name, two people who know you |
-| `/join/sent` | Request sent | Same screen whatever matched |
-| `/` (client) | **My appointment** (home) | Upcoming visit card, or "Book a visit" |
-| `/book` | Book | Day → time → service → confirm (one page, progressive) |
-| `/messages` | Messages | Single thread with Yoyo |
-| `/invite` | Invite a friend | Level-1 only; route 404s for others |
-| `/account` | Account | Name, phone, terms, sign out, delete |
-| `/m/{confirmationId}` | Member confirmation | "Does {name} know you?" — works from SMS link. The id is not a credential: answering requires being signed in as the matched member |
+| `/` | Landing | "Book with Yoyo — by invitation." + a short warm line, the badge, "Have the secret phrase from a friend? You can ask to join in the app." |
+| `/i/{code}` | Invite link without the app | "{Inviter first name} invited you to book with Yoyo." + badge + "After installing, tap your link again." If the inviter's name can't be quoted safely: "You're invited to book with Yoyo." Any link that can't be used (expired, used, revoked, unknown), and also too many tries or a server problem → one neutral message "We couldn't check this invite right now. Try again in a little while, or ask your friend to send it again." (+ "Have the secret phrase? Get the app and ask to join there."). In the app, a failed redeem still shows "This invite link isn't working…" (§4.1). |
+| `/m/{confirmationId}` | Confirmation link without the app | "Open this in the Yoyo's app" + badge + "After installing, tap your link again." Says nothing about who asked; the id is not looked up |
+| `/privacy`, `/terms`, `/support` | Text pages | Marked as placeholders until Yoyo's final text; `/terms` shows the current studio terms |
 
-Web nav: bottom bar on mobile (same items as iOS tabs), top bar ≥ 768px.
+The badge is Apple's style (black in light mode, white in dark mode). Until the app is listed (`APP_STORE_URL` unset) it is dimmed and reads "Coming soon to the App Store".
 
 ### 3.3 Client mode — iOS (TabView)
 
@@ -148,7 +142,7 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 
 ## 4. Key flows
 
-### 4.1 Invite accept (web or iOS)
+### 4.1 Invite accept (iOS; without the app the link shows the landing page, §3.2)
 
 1. Friend taps SMS link → `/i/{code}` (iOS universal link opens the app if installed).
 2. Landing: "Kara invited you to book with Yoyo." → **Continue with Apple / Google**.

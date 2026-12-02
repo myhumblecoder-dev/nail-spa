@@ -26,7 +26,7 @@ link to it.
 | [0010](0010-private-notes-never-sent-to-model.md) | The owner's private notes are never sent to the model | Accepted | Product |
 | [0011](0011-owner-has-no-web-ui-in-v1.md) | The owner has no web UI in v1 | Accepted | Product |
 | [0012](0012-one-message-thread-per-client-polling.md) | One message thread per client with the owner, refreshed by polling | Accepted | Product |
-| [0013](0013-native-swiftui-app-plus-nextjs-website.md) | Native SwiftUI iOS app plus a Next.js website for Android and web | Accepted | Platform |
+| [0013](0013-native-swiftui-app-plus-nextjs-website.md) | Native SwiftUI iOS app plus a Next.js website for Android and web | Accepted; website and Android parts superseded by [0091](0091-website-is-a-landing-page-ios-only-client.md) | Platform |
 | [0014](0014-one-ios-app-two-modes.md) | One iOS app with owner and client modes, chosen by the server's role | Accepted | Platform |
 | [0015](0015-nextjs-api-routes-on-vercel-pro.md) | Backend: Next.js route handlers on Vercel Pro, one project with the website | Accepted | Platform |
 | [0016](0016-postgres-on-neon-with-prisma.md) | Postgres on Neon via the Vercel Marketplace, with Prisma | Accepted | Platform |
@@ -37,7 +37,7 @@ link to it.
 | [0021](0021-provisional-bundle-id.md) | Bundle ID `dev.myhumblecoder.nailspa` (provisional) | Accepted | Platform |
 | [0022](0022-testflight-first-unlisted-distribution.md) | TestFlight first, then Unlisted App Store distribution | Accepted | Platform |
 | [0023](0023-app-review-demo-account.md) | App Review demo account whose bookings never hold a day | Accepted | Platform |
-| [0024](0024-universal-links-with-web-fallback.md) | Universal links with a working web fallback; no install wall | Accepted | Platform |
+| [0024](0024-universal-links-with-web-fallback.md) | Universal links with a working web fallback; no install wall | Accepted; web fallback superseded by [0091](0091-website-is-a-landing-page-ios-only-client.md) | Platform |
 | [0025](0025-tailwind-4-own-components-no-shadcn.md) | Website UI: Tailwind CSS 4, shared design tokens, our own components, no shadcn/ui | Accepted | Web UI |
 | [0026](0026-own-thin-auth-layer-not-authjs.md) | Own thin auth layer (Apple and Google ID tokens via `jose`), not Auth.js | Accepted | Auth & security |
 | [0027](0027-one-session-table-bearer-and-cookie.md) | One Session table for iOS bearer tokens and web httpOnly cookies | Accepted; cookie name amended by 0073 | Auth & security |
@@ -93,6 +93,11 @@ link to it.
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md) | Data & time |
 | [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
 | [0080](0080-dev-jwks-override-with-committed-test-key.md) | Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE` | Accepted | Auth & security |
-| [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted | Data & time |
+| [0082](0082-router-held-routes-and-push-tap-ui-test.md) | The Router holds routes until stage active, sends other-role routes to the landing tab, and the push tap is UI-tested in a second pass | Accepted | Integrations |
+| [0083](0083-owner-booking-actions-and-closing-days.md) | Owner booking actions: one transition table, repeats are no-ops, closing a day shares a per-day lock with booking | Accepted; partly superseded by [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md) | Data & time |
 | [0085](0085-owner-settings-edits-never-move-bookings.md) | Owner settings and menu edits are validated up front and never move or cancel a booking | Accepted | Data & time |
 | [0086](0086-phone-step-outcomes-and-attempt-limits.md) | The phone step: a blocked number removes a newcomer, links merge under one lock and are announced, limits never lock a number out for long | Accepted | Auth & security |
+| [0087](0087-join-request-name-rules-and-deferred-asks.md) | Join requests: initial, nickname and first-name match rules; 20/day IP limit; filtered rows attach no member; member asks go out after the response | Accepted | Auth & security |
+| [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md) | Clear-pause is timestamped so undoing an older no-show can't erase a newer one; removal and the client list's scope | Accepted | Data & time |
+| [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md) | Invites: redeem in one locked transaction, only while the inviter is a member; no text to removed or blocked numbers | Accepted | Data & time |
+| [0091](0091-website-is-a-landing-page-ios-only-client.md) | The website is a landing page with an App Store download; the iOS app is the only client | Accepted | Platform |
