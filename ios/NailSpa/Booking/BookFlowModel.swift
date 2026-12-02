@@ -15,9 +15,15 @@ final class VisitStore {
 
     private(set) var load: Load = .loading
     private(set) var studio: Studio?
-    /// The server has no "paused" field a client can read, so the app learns
-    /// it from a `booking_paused` refusal and remembers it for the session.
+    /// The no-show pause notice. From `/me`'s `bookingPaused`; a server
+    /// without that field leaves it to a `booking_paused` refusal, which the
+    /// Book sheet records here for the session.
     var paused: String?
+    /// One line after an action on the card: "Your visit is cancelled…".
+    private(set) var notice: String?
+    /// The server's refusal of that action, in its own words.
+    private(set) var error: String?
+    private(set) var isCancelling = false
 
     @ObservationIgnored let api: APIClient
     @ObservationIgnored private static let log = Logger(subsystem: "dev.myhumblecoder.nailspa", category: "booking")
@@ -34,11 +40,18 @@ final class VisitStore {
         return nil
     }
 
+    var pausedMessage: String { "Booking is paused on your account. Message \(ownerName) and she'll sort it out." }
+
     func refresh() async {
         do {
             async let bookings = api.bookings()
+            async let me = api.me()
             if studio == nil { studio = try? await api.studio() }
             load = .loaded(try await bookings)
+            // nil from a server that doesn't send it: keep what a refusal taught us.
+            if let isPaused = (try? await me)?.bookingPaused {
+                paused = isPaused ? pausedMessage : nil
+            }
         } catch {
             Self.log.error("GET /api/v1/bookings failed: \(String(describing: error), privacy: .public)")
             // Keep what is on screen if a refresh fails; only a first load shows the error.
@@ -46,6 +59,34 @@ final class VisitStore {
             load = .failed
         }
     }
+
+    /// Cancel visit, after the confirmation (ux-design §4.5): DELETE, then
+    /// the card reloads from the server either way.
+    func cancel(_ booking: Booking) async {
+        guard !isCancelling else { return }
+        isCancelling = true
+        defer { isCancelling = false }
+        notice = nil
+        error = nil
+        do {
+            _ = try await api.cancel(booking.id)
+            notice = "Your visit is cancelled. Book again anytime."
+        } catch APIError.server(_, _, let message) {
+            error = message ?? Self.genericError
+        } catch {
+            Self.log.error("DELETE bookings failed: \(String(describing: error), privacy: .public)")
+            self.error = Self.genericError
+        }
+        await refresh()
+    }
+
+    /// A visit was booked or moved: what the card said about the last one goes.
+    func visitChanged() {
+        notice = nil
+        error = nil
+    }
+
+    static let genericError = "Something went wrong on our side. Please try again."
 }
 
 /// The Book sheet (ux-design §4.4): loads the window, then the chosen day's
@@ -83,10 +124,40 @@ final class BookFlowModel {
     @ObservationIgnored private let store: VisitStore
     @ObservationIgnored private static let log = Logger(subsystem: "dev.myhumblecoder.nailspa", category: "booking")
 
-    init(store: VisitStore) {
+    /// The visit being moved (Change, ux-design §4.5), or nil to book a new one.
+    @ObservationIgnored let changing: Booking?
+    /// The menu item matching the visit's service, picked for it on open.
+    /// Matched by name: the booking carries the service as it was booked
+    /// (ADR 0046), not its id. Nil if it has been renamed or retired.
+    @ObservationIgnored private var currentServiceId: String?
+
+    init(store: VisitStore, changing: Booking? = nil) {
         self.store = store
         self.api = store.api
         self.studio = store.studio
+        self.changing = changing
+        self.followsSteps = changing == nil
+    }
+
+    /// Whether the sheet scrolls each newly revealed step into view. Not
+    /// while Change has only prefilled the visit: the day grid must stay in
+    /// view for the user's first pick.
+    private(set) var followsSteps: Bool
+
+    var submitTitle: String { changing == nil ? "Book" : "Move my visit" }
+
+    /// Moving to exactly where it is would be a no-op, so it waits for a change.
+    var canSubmit: Bool {
+        guard draft.isComplete, !isBooking else { return false }
+        guard let changing else { return true }
+        return draft.date != changing.date || draft.startMinute != changing.startMinute
+            || draft.serviceId != currentServiceId
+    }
+
+    func doneTitle(for booking: Booking) -> String {
+        changing == nil
+            ? SlotFormatter.bookedMessage(date: booking.date, startMinute: booking.startMinute, in: calendar)
+            : SlotFormatter.movedMessage(date: booking.date, startMinute: booking.startMinute, in: calendar)
     }
 
     var calendar: StudioCalendar { StudioCalendar(timeZone: studio?.timezone ?? StudioCalendar.defaultZone) }
@@ -102,6 +173,18 @@ final class BookFlowModel {
         }
         screen = .loading
         do {
+            if let changing {
+                async let studio = api.studio()
+                async let services = api.services()
+                async let days = api.availability(excluding: changing.id)
+                let (s, m, d) = try await (studio, services, days)
+                self.studio = s
+                self.services = m
+                self.days = d
+                screen = .choosing
+                await prefill(from: changing)
+                return
+            }
             async let studio = api.studio()
             async let services = api.services()
             async let days = api.availability()
@@ -121,12 +204,24 @@ final class BookFlowModel {
         }
     }
 
+    /// The current slot shows as selected (ux-design §4.5), as far as the
+    /// server still offers it.
+    private func prefill(from booking: Booking) async {
+        currentServiceId = services.first { $0.name == booking.serviceName }?.id
+        guard days.contains(where: { $0.date == booking.date && $0.state == .bookable }) else { return }
+        draft.selectDate(booking.date)
+        await loadStarts(for: booking.date)
+        draft.selectTime(booking.startMinute)
+        if let currentServiceId { draft.selectService(currentServiceId) }
+    }
+
     func tap(_ cell: DayCell) {
         Task { await pick(cell) }
     }
 
     func pick(_ cell: DayCell) async {
         message = nil
+        followsSteps = true
         switch cell.kind {
         case .bookable:
             dayNote = nil
@@ -142,11 +237,16 @@ final class BookFlowModel {
 
     func selectTime(_ minute: Int) {
         message = nil
+        followsSteps = true
         draft.selectTime(minute)
+        // A new day starts the draft afresh; when moving, the visit's own
+        // service comes back as soon as the new start fits it.
+        if draft.serviceId == nil, let currentServiceId { draft.selectService(currentServiceId) }
     }
 
     func selectService(_ id: String) {
         message = nil
+        followsSteps = true
         draft.selectService(id)
     }
 
@@ -155,7 +255,7 @@ final class BookFlowModel {
         startsFailed = false
         defer { startsLoad.finish(date) }
         do {
-            let starts = try await api.starts(on: date)
+            let starts = try await fetchStarts(on: date)
             draft.setStarts(starts, for: date)
         } catch APIError.server(_, "not_bookable", _) {
             // The day changed between the grid and the tap: redraw the grid.
@@ -170,20 +270,42 @@ final class BookFlowModel {
 
     func refreshDays() async {
         do {
-            days = try await api.availability()
+            days = try await fetchDays()
         } catch {
             Self.log.error("GET availability failed: \(String(describing: error), privacy: .public)")
         }
     }
 
+    private func fetchDays() async throws -> [DayAvailability] {
+        if let changing { return try await api.availability(excluding: changing.id) }
+        return try await api.availability()
+    }
+
+    private func fetchStarts(on date: String) async throws -> [StartTime] {
+        if let changing { return try await api.starts(on: date, excluding: changing.id) }
+        return try await api.starts(on: date)
+    }
+
+    /// Book, or Move my visit when changing (`PATCH`; the old slot is released
+    /// only when the new one is won).
     func book() async {
-        guard let request = draft.request, !isBooking else { return }
+        guard let request = draft.request, canSubmit else { return }
         isBooking = true
         defer { isBooking = false }
         message = nil
         do {
-            let booking = try await api.book(request)
+            let booking: Booking
+            if let changing {
+                // An unchanged service is left out, so the visit keeps its price.
+                let serviceId = request.serviceId == currentServiceId ? nil : request.serviceId
+                booking = try await api.change(
+                    changing.id, ChangeBooking(serviceId: serviceId, date: request.date, startMinute: request.startMinute)
+                )
+            } else {
+                booking = try await api.book(request)
+            }
             screen = .booked(booking)
+            store.visitChanged()
             await store.refresh()
         } catch APIError.server(_, let code, let text) {
             message = text ?? "Something went wrong on our side. Please try again."
@@ -207,7 +329,7 @@ final class BookFlowModel {
                 break
             }
         } catch {
-            Self.log.error("POST bookings failed: \(String(describing: error), privacy: .public)")
+            Self.log.error("Book or move failed: \(String(describing: error), privacy: .public)")
             message = "Something went wrong on our side. Please try again."
         }
     }

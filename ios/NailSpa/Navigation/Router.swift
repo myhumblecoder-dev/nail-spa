@@ -17,6 +17,10 @@ final class Router {
     var clientPaths: [ClientTab: [Destination]] = [:]
     /// One line over the tabs when a routed-to target no longer exists.
     var banner: String?
+    /// Bumped each time a booking route lands on the client's Visit tab. Visit
+    /// may already be showing when Yoyo moves or cancels the visit, so
+    /// selecting the tab is not enough: Visit reloads when this changes (#108).
+    private(set) var visitReloads = 0
     /// Routes that arrived before stage `active` (signed out, onboarding, or
     /// a cold-launch tap before `/me` answered), applied in order once it is.
     private(set) var pending: [AppRoute] = []
@@ -181,6 +185,7 @@ final class Router {
             return
         }
         apply(target)
+        if case .booking = route, case .client = target { visitReloads += 1 }
     }
 
     func open(path: String) {

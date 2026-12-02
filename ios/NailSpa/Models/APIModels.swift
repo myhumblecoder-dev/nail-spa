@@ -46,6 +46,9 @@ struct Me: Decodable, Equatable {
     let termsVersionRequired: Int
     let phoneMasked: String?
     let isDemo: Bool
+    /// The caller's own no-show pause. Optional: a server from before S9.7
+    /// doesn't send it, and then the app learns it from a refused booking.
+    var bookingPaused: Bool? = nil
 }
 
 /// `GET /api/health`.
@@ -180,6 +183,24 @@ struct BookingList: Decodable, Equatable {
 
 struct BookingReply: Decodable {
     let booking: Booking
+}
+
+/// `PATCH /api/v1/bookings/<id>`. `serviceId` is nil when the service is
+/// unchanged, so a move keeps the price it was booked at (ADR 0046).
+struct ChangeBooking: Encodable, Equatable {
+    let serviceId: String?
+    let date: String
+    let startMinute: Int
+
+    // A nil service is left out of the body, not sent as null.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(serviceId, forKey: .serviceId)
+        try c.encode(date, forKey: .date)
+        try c.encode(startMinute, forKey: .startMinute)
+    }
+
+    private enum CodingKeys: String, CodingKey { case serviceId, date, startMinute }
 }
 
 /// `POST /api/v1/bookings`.

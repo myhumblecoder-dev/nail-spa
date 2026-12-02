@@ -288,7 +288,7 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 
 - **Change** opens the Booking screen pre-filled; the current slot shows as selected and counts as open. Button reads **Move my visit**. On success: "All set — see you {new date} at {time}." The old slot is released only when the new one succeeds.
 - **Cancel** → confirmation dialog: "Cancel your visit on Thu 4 Dec at 10:30am?" [Cancel visit] [Keep it]. Then: "Your visit is cancelled. Book again anytime." with **Book a visit**.
-- On the day of the visit: buttons stay, but tapping shows "Your visit is today, so please message Yoyo to change it." → **Message Yoyo**. (A longer cancellation cut-off, e.g. 24h, is a possible later setting, not v1.)
+- On the day of the visit: Change and Cancel are replaced by "It's your visit day, so please message Yoyo to change it." and **Message Yoyo** ([ADR 0092](adrs/0092-ios-change-cancel-and-pay-on-my-appointment.md); the app follows the server's `canChange`). (A longer cancellation cut-off, e.g. 24h, is a possible later setting, not v1.)
 
 ### 4.6 Owner request card
 
