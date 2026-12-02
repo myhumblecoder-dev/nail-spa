@@ -69,5 +69,6 @@ describe('webPath', () => {
     expect(webPath.memberConfirmation('conf_1')).toBe('/m/conf_1')
     expect(webPath.book).toBe('/book')
     expect(webPath.booking('bk_1')).toBe('/bookings/bk_1')
+    expect(webPath.messages).toBe('/messages')
   })
 })

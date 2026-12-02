@@ -28,7 +28,8 @@ function firstName(name: string): string {
   return name.trim().split(/\s+/)[0] ?? name
 }
 
-function preview(text: string): string {
+/** The first 100 characters of a message (ux-design §6.2), also the inbox's last-message line. */
+export function preview(text: string): string {
   const flat = text.trim()
   return flat.length <= PREVIEW_CHARS ? flat : `${flat.slice(0, PREVIEW_CHARS - 1)}…`
 }
@@ -116,6 +117,15 @@ export function bookingPausedText(studio: StudioNames): string {
 /** After a verified phone links a new Apple or Google sign-in to a member (ADR 0031, 0086). */
 export function signInAddedText(studio: StudioNames): string {
   return say(studio, `a new sign-in was added to your ${studio.studioName} account. If this wasn't you, message ${studio.ownerName}.`)
+}
+
+/**
+ * Yoyo replied and the client has no device to push to (ADR 0093). Not the
+ * reply itself: a text is a nudge to open the thread, and it keeps message
+ * bodies out of SMS (and out of the A2P campaign's sample set).
+ */
+export function messageReplyText(studio: StudioNames, v: { link: string }): string {
+  return say(studio, `${studio.ownerName} replied to your message. ${v.link}`)
 }
 
 export function ownerFallbackText(studio: StudioNames, push: PushCopy): string {

@@ -35,6 +35,8 @@ export const noticeKey = {
   /** `linkId` is the id of the empty user merged away: each link happens once. */
   signInAdded: (linkId: string) => `sign-in-added:${linkId}`,
   ownerSignInAdded: (linkId: string) => `owner-sign-in-added:${linkId}`,
+  /** One per message, whichever side wrote it: ids are unique across the table (ADR 0093). */
+  message: (messageId: string) => `message:${messageId}`,
 } as const
 
 function isUniqueViolation(error: unknown): boolean {

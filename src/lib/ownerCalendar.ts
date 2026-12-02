@@ -11,6 +11,7 @@ import { getSettings } from '@/lib/settings'
 import { studioDateAndMinute } from '@/lib/studioTime'
 import { addDays } from '@/lib/booking'
 import { lockDay, type Refused } from '@/lib/bookingService'
+import { countUnreadThreads } from '@/lib/messages'
 import { OWNER_BOOKING_SELECT, ownerBookingDto, owesPayment, type OwnerBookingDto, type OwnerBookingRow } from '@/lib/dto'
 
 /** The longest range one calendar read returns: about three months. */
@@ -83,7 +84,7 @@ export type TodayDto = CalendarDay & {
 
 export async function ownerToday(): Promise<TodayDto> {
   const { today, minute } = await studioToday()
-  const [closed, todays, owed, requests] = await Promise.all([
+  const [closed, todays, owed, requests, unreadThreads] = await Promise.all([
     prisma.closedDay.findUnique({ where: { date: today } }),
     prisma.booking.findMany({
       where: { date: today, status: { not: 'CANCELLED' }, ...realClient },
@@ -99,6 +100,7 @@ export async function ownerToday(): Promise<TodayDto> {
       take: UNPAID_LIMIT,
     }),
     prisma.joinRequest.count({ where: { status: 'WITH_OWNER' } }),
+    countUnreadThreads(),
   ])
 
   const day = dayEntry(today, closed ?? undefined, todays)
@@ -113,8 +115,7 @@ export async function ownerToday(): Promise<TodayDto> {
   return {
     ...day,
     notesCount,
-    // unreadThreads stays 0 until messages exist (S10.1).
-    needsYou: { requests, unpaid, unreadThreads: 0 },
+    needsYou: { requests, unpaid, unreadThreads },
   }
 }
 

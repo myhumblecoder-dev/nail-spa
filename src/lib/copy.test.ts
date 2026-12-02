@@ -35,6 +35,7 @@ const sms: Record<string, string> = {
   removed: copy.removedText(studio),
   bookingPaused: copy.bookingPausedText(studio),
   signInAdded: copy.signInAddedText(studio),
+  messageReply: copy.messageReplyText(studio, { link: 'nailspa://messages' }),
 }
 
 const push: Record<string, copy.PushCopy> = {
@@ -99,6 +100,7 @@ describe('SMS copy (ux-design §6.1)', () => {
       title: 'New sign-in',
       body: "A new sign-in was added to your Yoyo's account.",
     })
+    expect(sms.messageReply).toBe("Yoyo's: Yoyo replied to your message. nailspa://messages")
     expect(sms.bookingPaused).toBe(
       "Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out."
     )

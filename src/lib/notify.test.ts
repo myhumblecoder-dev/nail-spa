@@ -433,6 +433,60 @@ describe('notify: owner alerts', () => {
   })
 })
 
+describe('notify: messages (ADR 0093)', () => {
+  it("Kara's message pushes Yoyo with her name and the thread route", async () => {
+    db.user.findFirst.mockResolvedValue({ id: 'persona_owner' } as never)
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [device] }) as never)
+
+    const result = await notifyOwner('owner_new_message', {
+      key: 'message:msg_1',
+      data: { clientId: 'persona_l1', clientName: 'Kara Lee', text: 'Can I do almond shape?' },
+    })
+
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
+    expect(list({ to: 'tok-kara' })[0]).toMatchObject({
+      kind: 'push',
+      body: 'Kara Lee: Can I do almond shape?',
+      route: '/owner/threads/persona_l1',
+    })
+    expect(sendText).not.toHaveBeenCalled()
+  })
+
+  it("Yoyo's reply pushes the client \"Yoyo\" with route /messages, and no text when there is a device", async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    const result = await notify('persona_l1', 'message_from_owner', { key: 'message:msg_2', data: { text: 'Of course!' } })
+
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
+    expect(list({ to: 'tok-kara' })[0]).toMatchObject({ body: 'Yoyo: Of course!', route: '/messages' })
+    expect(sendText).not.toHaveBeenCalled()
+    expect(claim).toHaveBeenCalledWith('message:msg_2', 'push')
+  })
+
+  it('a client with no device gets the reply text instead, without the message in it', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [] } as never)
+
+    const result = await notify('persona_l1', 'message_from_owner', {
+      key: 'message:msg_2',
+      data: { text: 'Of course! Bring a photo.' },
+    })
+
+    expect(result).toEqual({ status: 'sent', channels: ['sms'] })
+    expect(list({ to: '+15555550101' })[0].body).toBe('Nail Spa: Yoyo replied to your message. nailspa://messages')
+    expect(sendPush).not.toHaveBeenCalled()
+  })
+
+  it('an opted-out client with no device gets nothing, and the key is not claimed', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [] } as never)
+
+    await expect(
+      notify('persona_l1', 'message_from_owner', { key: 'message:msg_2', data: { text: 'Of course!' } })
+    ).resolves.toEqual({ status: 'skipped', reason: 'no_channel' })
+    expect(claim).not.toHaveBeenCalled()
+  })
+})
+
 // One sample per event, so the route check below covers the whole table.
 const samples: { [E in NotifyEvent]: EventData[E] } = {
   invite: { inviterName: 'Kara Lee', expiresOn: '2026-12-09', code: 'ABC' },

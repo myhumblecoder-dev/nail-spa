@@ -111,6 +111,10 @@ describe('noticeKey', () => {
     expect(noticeKey.requestDeclined('r1')).toBe('request-declined:r1')
   })
 
+  it('a message is sent once, whichever side wrote it (ADR 0093)', () => {
+    expect(noticeKey.message('msg_1')).toBe('message:msg_1')
+  })
+
   it('the reminder key includes the visit date (ADR 0071)', () => {
     expect(noticeKey.reminder('b1', '2026-12-04')).toBe('reminder:b1:2026-12-04')
     expect(noticeKey.reminder('b1', '2026-12-05')).not.toBe(noticeKey.reminder('b1', '2026-12-04'))
