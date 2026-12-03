@@ -12,6 +12,7 @@ import {
   normalizeEmail,
   isBlocked,
   nameSimilarity,
+  nameDistance,
   matchMember,
   bestMember,
   admissionStage,
@@ -349,5 +350,15 @@ describe('admissionStage', () => {
     expect(stage({ status: 'REMOVED' })).toBe('removed')
     expect(stage({ status: 'REMOVED', phoneVerifiedAt: null, termsVersion: null })).toBe('removed')
     expect(stage({ status: 'DELETED' })).toBe('removed')
+  })
+})
+
+describe('nameDistance', () => {
+  it('counts edits between normalised names, in either word order', () => {
+    expect(nameDistance('Priya Shah', 'priya shah')).toBe(0)
+    expect(nameDistance('Priya Shah', 'Shah, Priya')).toBe(0)
+    expect(nameDistance('Priya Shah', 'Priya Shaw')).toBe(1)
+    expect(nameDistance('Jamie Ortiz', 'Jamie Ortez')).toBe(1)
+    expect(nameDistance('Priya Shah', 'Priyanka Sharma')).toBeGreaterThan(2)
   })
 })

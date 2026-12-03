@@ -4,6 +4,7 @@ import { fakeVerify } from './fake/verify'
 import { fakeSms } from './fake/sms'
 import { fakePush } from './fake/push'
 import { fakeLlm } from './fake/llm'
+import { anthropicLlm } from './anthropic'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -55,7 +56,7 @@ describe('selectProviders', () => {
     expect(() => selectProviders({ ...prod, PUSH_PROVIDER: 'fcm' })).toThrow(/PUSH_PROVIDER/)
   })
 
-  it('real providers are stubs that throw "not configured" when used', async () => {
+  it('the real Twilio and APNs providers are stubs that throw "not configured" when used', async () => {
     const p = selectProviders(prod)
     await expect(p.verify.startVerification('+15555550104')).rejects.toThrow(/not configured/)
     await expect(p.verify.checkVerification('+15555550104', '000000')).rejects.toThrow(/not configured/)
@@ -63,7 +64,11 @@ describe('selectProviders', () => {
     await expect(
       p.push.sendPush({ token: 't', apnsEnv: 'production' }, { title: 't', body: 'b', route: '/messages' })
     ).rejects.toThrow(/not configured/)
-    await expect(p.llm.complete('briefing', { system: 's', prompt: 'p' })).rejects.toThrow(/not configured/)
+  })
+
+  it('the real LLM is the Anthropic provider (S7.3)', () => {
+    expect(selectProviders(prod).llm).toBe(anthropicLlm)
+    expect(selectProviders({ ...dev, LLM_PROVIDER: 'anthropic' }).llm).toBe(anthropicLlm)
   })
 })
 

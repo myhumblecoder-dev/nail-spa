@@ -7,8 +7,8 @@ const tokens = (text: string) => Math.max(1, Math.ceil(text.length / 4))
  * When the prompt is JSON with a `facts` list of strings (the facts-in-code
  * shape, ADR 0053), the fake "narrates" them by joining them; otherwise it
  * echoes the prompt. Either way the same input gives the same text and no
- * network is touched. `AiUsage` is written by the caller (S7.3), with model
- * `fake`.
+ * network is touched. It answers as model `fake`, but ai.ts records and
+ * prices usage as the model it sent (LLM_MODEL), as with the real API.
  */
 function narrate(prompt: string): string {
   try {
@@ -23,7 +23,10 @@ function narrate(prompt: string): string {
 
 export const fakeLlm: LlmProvider = {
   async complete(_purpose, input) {
-    const text = narrate(input.prompt)
+    // A structured request gets the one shape ai.ts asks for, `{summary}`, so
+    // the local card shows this narration rather than the template.
+    const narration = narrate(input.prompt)
+    const text = input.schema ? JSON.stringify({ summary: narration }) : narration
     return {
       text,
       model: 'fake',

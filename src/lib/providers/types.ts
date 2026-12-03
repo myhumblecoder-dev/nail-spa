@@ -47,10 +47,11 @@ export interface PushProvider {
 }
 
 /**
- * The model only narrates facts computed in code (ADR 0053). `schema` is the
- * JSON schema of a structured answer, when one is wanted.
+ * The model only narrates facts computed in code (ADR 0053). `model` is
+ * `LLM_MODEL`, chosen by ai.ts so the same value is sent and priced (ADR
+ * 0052). `schema` is the JSON schema of a structured answer, when one is wanted.
  */
-export type LlmInput = { system: string; prompt: string; schema?: Record<string, unknown> }
+export type LlmInput = { model: string; system: string; prompt: string; schema?: Record<string, unknown> }
 
 /** Tokens and model come back so the caller can write `AiUsage` (ADR 0052). */
 export type LlmResult = { text: string; model: string; inputTokens: number; outputTokens: number }
