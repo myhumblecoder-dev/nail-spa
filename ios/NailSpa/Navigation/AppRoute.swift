@@ -38,6 +38,9 @@ enum Destination: Hashable {
     case thread(clientId: String)
     case briefing(date: String)
     case confirmation(id: String)
+    /// A client, from a thread's "View client" (S10.3). Shows a placeholder
+    /// until Client detail (S8.2) replaces it.
+    case client(id: String)
 
     /// The one-line banner when the target no longer exists (ux-design §4.10).
     var goneMessage: String {
@@ -45,6 +48,7 @@ enum Destination: Hashable {
         case .request: "That request has already been decided."
         case .confirmation: "That question has already been answered."
         case .thread: "That conversation is no longer available."
+        case .client: "That client is no longer available."
         case .day, .briefing: "That day is no longer available."
         }
     }

@@ -40,7 +40,7 @@ struct RootView: View {
             StepPlaceholderView(title: "Request to join", detail: "Yoyo's is invite-only. If a friend gave you the secret phrase, ask here.")
         case .requestSent: RequestSentView(name: appState.me?.name)
         case .closed: ClosedView()
-        case .owner(let tabs): OwnerTabs(tabs: tabs)
+        case .owner(let tabs): OwnerTabs(tabs: tabs, api: appState.api)
         case .client(let tabs): ClientTabs(tabs: tabs)
         }
     }

@@ -204,6 +204,142 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.visitReloads, 0)
     }
 
+    // MARK: - Refreshing messages on push (S10.3, ADR 0012)
+
+    /// A message push that arrives while the app is open refreshes the open
+    /// thread and the inbox, without taking the user anywhere.
+    func testAMessagePushWhileOpenPingsWithoutNavigating() {
+        let r = router()
+        r.update(screen: owner)
+        XCTAssertEqual(r.messagePings, 0)
+
+        r.received(path: "/owner/threads/persona_l1")
+
+        XCTAssertEqual(r.messagePings, 1)
+        XCTAssertEqual(r.lastMessageRoute, .ownerThread(clientId: "persona_l1"))
+        XCTAssertEqual(r.ownerTab, .today, "a banner arriving is not a tap")
+        XCTAssertEqual(r.ownerPaths, [:])
+
+        r.received(path: "/owner/threads/persona_l1")
+        XCTAssertEqual(r.messagePings, 2, "every push refreshes, even for the same thread")
+    }
+
+    func testTheClientsMessagePushPingsToo() {
+        let r = router()
+        r.update(screen: kara)
+        r.received(path: "/messages")
+        XCTAssertEqual(r.messagePings, 1)
+        XCTAssertEqual(r.lastMessageRoute, .messages)
+        XCTAssertEqual(r.clientTab, .visit)
+    }
+
+    func testOtherPushesDoNotPingMessages() {
+        let r = router()
+        r.update(screen: owner)
+        r.received(path: "/owner/requests/req_priya")
+        r.received(path: "/bookings/b1")
+        r.received(path: "")
+        XCTAssertEqual(r.messagePings, 0)
+        XCTAssertNil(r.lastMessageRoute)
+    }
+
+    /// Tapping a push for the thread already on screen sets the same path, so
+    /// SwiftUI shows nothing new: the ping is what refreshes it.
+    func testTappingAMessageRouteAlsoPings() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/threads/persona_l1")
+        XCTAssertEqual(r.ownerPaths[.messages], [.thread(clientId: "persona_l1")])
+        XCTAssertEqual(r.messagePings, 1)
+        r.open(path: "/owner/today")
+        XCTAssertEqual(r.messagePings, 1)
+    }
+
+    func testAMessagePushBeforeStageActiveIsNotHeld() {
+        let r = router()
+        r.received(path: "/messages")
+        XCTAssertEqual(r.messagePings, 0)
+        XCTAssertEqual(r.pending, [], "only a tap is held for after sign-in")
+    }
+
+    // MARK: - Only a thread on screen reloads (PR #115 review)
+
+    /// Repro: Yoyo opens Kara's thread, switches to Today, and Kara writes.
+    /// A reload GETs the thread, which marks the message read on the server
+    /// (ADR 0093) though Yoyo never saw it. The hidden thread must not reload.
+    func testAThreadLeftOpenInAnotherTabDoesNotReloadOnAPing() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/threads/persona_l1")
+        r.ownerTab = .today
+
+        r.received(path: "/owner/threads/persona_l1")
+
+        XCTAssertEqual(r.messagePings, 2)
+        XCTAssertFalse(r.reloadsOnPing(.client(id: "persona_l1")), "not on screen: reading it would mark it read")
+    }
+
+    func testTheOwnersThreadOnScreenReloadsOnItsPing() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/threads/persona_l1")
+        r.received(path: "/owner/threads/persona_l1")
+        XCTAssertTrue(r.reloadsOnPing(.client(id: "persona_l1")))
+
+        r.received(path: "/owner/threads/persona_l2")
+        XCTAssertFalse(r.reloadsOnPing(.client(id: "persona_l1")), "another client's message")
+    }
+
+    /// View client pushed on top of the thread hides it too.
+    func testTheOwnersThreadUnderViewClientDoesNotReload() {
+        let r = router()
+        r.update(screen: owner)
+        r.ownerTab = .messages
+        r.ownerPaths[.messages] = [.thread(clientId: "persona_l1"), .client(id: "persona_l1")]
+        r.received(path: "/owner/threads/persona_l1")
+        XCTAssertFalse(r.reloadsOnPing(.client(id: "persona_l1")))
+    }
+
+    /// The same for a client: the Messages thread stays mounted while Kara
+    /// is on Visit.
+    func testTheClientsThreadReloadsOnlyWhileMessagesIsShowing() {
+        let r = router()
+        r.update(screen: kara)
+        r.clientTab = .messages
+        r.received(path: "/messages")
+        XCTAssertTrue(r.reloadsOnPing(.mine))
+
+        r.clientTab = .visit
+        r.received(path: "/messages")
+        XCTAssertFalse(r.reloadsOnPing(.mine), "Kara is on Visit")
+    }
+
+    func testAnOwnerThreadPushForAClientChangesNoClientState() {
+        let r = router()
+        r.update(screen: kara)
+        r.clientTab = .messages
+
+        r.received(path: "/owner/threads/x")
+
+        XCTAssertEqual(r.clientTab, .messages)
+        XCTAssertEqual(r.clientPaths, [:])
+        XCTAssertNil(r.banner)
+        XCTAssertEqual(r.pending, [])
+        XCTAssertEqual(r.visitReloads, 0)
+        XCTAssertEqual(r.messagePings, 0, "not a route a client has a thread for")
+        XCTAssertNil(r.lastMessageRoute)
+        XCTAssertFalse(r.reloadsOnPing(.mine))
+    }
+
+    func testAThreadsClientLinkIsGoneWithItsOwnBanner() {
+        let r = router()
+        r.update(screen: owner)
+        r.ownerPaths[.messages] = [.thread(clientId: "c1"), .client(id: "c1")]
+        r.targetMissing(.client(id: "c1"))
+        XCTAssertEqual(r.ownerPaths[.messages], [])
+        XCTAssertEqual(r.banner, "That client is no longer available.")
+    }
+
     // MARK: - Opening routes
 
     func testOpeningARouteSelectsTheTabAndSetsItsPath() {

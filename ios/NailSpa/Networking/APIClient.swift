@@ -112,7 +112,7 @@ final class APIClient {
 
     /// Ids are the server's, but they still go into a path or query: encode
     /// anything outside the unreserved set (ADR 0082).
-    private static func encoded(_ id: String) -> String {
+    static func encoded(_ id: String) -> String {
         id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_"))) ?? id
     }
 
