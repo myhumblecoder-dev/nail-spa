@@ -447,8 +447,9 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
 | `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false, and records `pauseClearedAt` ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)) |
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
-| `GET owner/requests`, `GET owner/requests/[id]` | Cards; `facts` + `summary` |
-| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}`; only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)), else 409 |
+| `GET owner/requests?status=with_owner\|confirming\|decided` | `{requests: [{id, name, phoneMasked, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount}]}` (`ownerRequestCardDto`). Default `with_owner`, oldest first; `confirming` (read-only cards, counts from the rows as they stand); `decided` = Yoyo's decisions in the last 30 days, latest first. `warningsCount` = warnings + similar names. `FILTERED` requests are in none of them, nor is one the cron declined (`decidedAt` null). Other `status` → `400 invalid_status` ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
+| `GET owner/requests/[id]` | `{request: {…card, phone, facts, summary, summaryIsAi}}` (`ownerRequestDto`): full E.164 phone; `facts` as stored with the card (computed live while `CONFIRMING`), without `summarySource`; `summaryIsAi` = a summary exists and `facts.summarySource === 'ai'` ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)). Missing or filtered → `404 not_found` |
+| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` (strict: no other keys, no `block`) → `200 {request}`. Only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)): `409 not_ready` while `CONFIRMING`, `409 already_decided`, `409 requester_unavailable` (requester no longer `PENDING`), `404 not_found`, `400 invalid_body`. Approve admits at depth 2 via `REQUEST` under the earliest YES and texts "welcome!" (`request-approved:<id>`); decline texts the neutral line (`request-declined:<id>`) to a still-`PENDING` requester ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu, inactive items included; no delete (`active: false`). Duration a positive multiple of 15 and, while active, no longer than the working day; edits never touch bookings' snapshots ([ADR 0046](adrs/0046-booking-snapshots-price-and-service.md), [0085](adrs/0085-owner-settings-edits-never-move-bookings.md)). `400 invalid_service`, `404 not_found` |
 | `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address. PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
 | `GET owner/payments?from&to` | Payments log: completed visits (demo account excluded) from `from` to `to` inclusive (at most 366 days counting both ends) with `paid`/`paidAt` and snapshot prices, plus totals (`count`, `totalCents`, `paidCount`, `paidCents`, `unpaidCount`, `unpaidCents`); `400 invalid_range` |
@@ -651,6 +652,16 @@ The invariants that matter:
   edits). `buildMissingCards(now)` finishes any `WITH_OWNER` request with
   `ownerNotifiedAt` null (a build that threw, a failed push, or a hand-over
   before S7.3); the hourly cron calls it.
+- **Yoyo decides** (`decideRequest`, [ADR 0097](adrs/0097-owner-request-decisions.md)),
+  only from `WITH_OWNER`. Approve is one transaction: admit the requester
+  `WHERE status = 'PENDING'` (depth 2, `joinedVia REQUEST`, `invitedById` =
+  the earliest YES from the confirmation rows, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)),
+  then `WITH_OWNER → APPROVED`; either finding no row rolls both back. The user
+  row goes first, as in an invite redeem, so the two serialise instead of
+  deadlocking, and a requester an invite already admitted is never moved.
+  Decline is one conditional update. **`decidedAt` is set only by her
+  decision**: the cron's `FILTERED → DECLINED` leaves it null, which is how the
+  Decided list and the detail keep filtered requests out.
 
 ### 5.5 Removal and the block list
 
@@ -735,7 +746,7 @@ that is **due and not yet done**:
 | Day-before reminder to each client with a `BOOKED` booking tomorrow (text with address + push) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date) |
 | Owner evening briefing (push, `Briefing` row) | hour ≥ 19 | `briefing:<tomorrow>` |
 | End-of-day unpaid nudge to the owner, push only (today's `COMPLETED` & unpaid, or still `BOOKED`) | hour ≥ 18 | `unpaid:<today>` |
-| Request deadline: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` + owner push; `FILTERED` past → `DECLINED` + neutral text | any tick | `request-card:<id>`, `request-declined:<id>` |
+| Request deadline: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` + owner push; `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral text | any tick | `request-card:<id>`, `request-declined:<id>` |
 | Expire old `RateLimit` windows | any tick | — |
 
 "Hour ≥ X and not yet done" (rather than "hour == X") means a missed or late

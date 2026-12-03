@@ -2,14 +2,26 @@ import { Prisma, type User } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '@/lib/db'
 import { getSettings } from '@/lib/settings'
-import { admissionStage, isBlocked, nameTokens, phraseMatches, type Stage } from '@/lib/membership'
+import { admissionStage, isBlocked, nameTokens, phraseMatches, REQUEST_DEPTH, type Stage } from '@/lib/membership'
 import { candidatesFor, findBlocked } from '@/lib/blocklist'
 import { hit, JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
 import { matchName } from '@/lib/nameMatch'
 import { notify } from '@/lib/notify'
 import { personName } from '@/lib/personName'
-import { CONFIRMATION_SELECT, confirmationDto, confirmationState, type ConfirmationDto } from '@/lib/dto'
-import { buildRequestCard } from '@/lib/requestCard'
+import {
+  CONFIRMATION_SELECT,
+  confirmationDto,
+  confirmationState,
+  OWNER_REQUEST_SELECT,
+  ownerRequestCardDto,
+  ownerRequestDto,
+  type ConfirmationDto,
+  type OwnerRequestCardDto,
+  type OwnerRequestDto,
+  type OwnerRequestRow,
+} from '@/lib/dto'
+import { buildRequestCard, computeFacts, isCardFacts, type CardFacts } from '@/lib/requestCard'
+import { noticeKey } from '@/lib/notices'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
 // architecture §5.4, ADRs 0003, 0037, 0048, 0087).
@@ -279,4 +291,266 @@ export async function maybeHandToOwner(
   if (count === 0) return false
   await buildCard(requestId, now)
   return true
+}
+
+// ---- Yoyo's requests and decisions (S7.4, ux §4.6, ADRs 0003, 0070, 0097) ------------
+//
+// Only Yoyo decides, and only a request that is WITH_OWNER. FILTERED requests
+// never reach her (ADR 0003): not in a list, a count or a detail, and the
+// cron's FILTERED → DECLINED leaves decidedAt null, which is what keeps those
+// out of her Decided list too. decidedAt is set by her decision and nothing else.
+
+const DAY = 24 * HOUR
+/** The Decided list looks back this far (ux §4.6). */
+export const DECIDED_DAYS = 30
+
+/** Every request Yoyo may see. */
+export const OWNER_VISIBLE = {
+  OR: [
+    { status: { in: ['CONFIRMING', 'WITH_OWNER'] } },
+    { status: { in: ['APPROVED', 'DECLINED'] }, decidedAt: { not: null } },
+  ],
+} satisfies Prisma.JoinRequestWhereInput
+
+export type OwnerListStatus = 'with_owner' | 'decided' | 'confirming'
+
+/** `?status=`; absent means the queue waiting on Yoyo. Anything else is null (400). */
+export function parseListStatus(raw: string | null): OwnerListStatus | null {
+  if (raw === null) return 'with_owner'
+  return raw === 'with_owner' || raw === 'decided' || raw === 'confirming' ? raw : null
+}
+
+type ListQuery = { where: Prisma.JoinRequestWhereInput; orderBy: Prisma.JoinRequestOrderByWithRelationInput[] }
+
+function listQuery(status: OwnerListStatus, now: Date): ListQuery {
+  switch (status) {
+    case 'with_owner':
+      return { where: { status: 'WITH_OWNER' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }
+    case 'confirming':
+      return { where: { status: 'CONFIRMING' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }
+    case 'decided':
+      return {
+        where: {
+          status: { in: ['APPROVED', 'DECLINED'] },
+          // gte also excludes null: a FILTERED request declined by the cron.
+          decidedAt: { gte: new Date(now.getTime() - DECIDED_DAYS * DAY) },
+        },
+        orderBy: [{ decidedAt: 'desc' }, { id: 'asc' }],
+      }
+  }
+}
+
+/**
+ * The card's facts: as stored when it was built (what Yoyo was sent), or, for
+ * a request still CONFIRMING (or a card whose build has not finished), from
+ * its rows as they stand, by the same code.
+ */
+async function factsFor(rows: OwnerRequestRow[], now: Date): Promise<Map<string, CardFacts>> {
+  const facts = new Map<string, CardFacts>()
+  const live = rows.filter((r) => !isCardFacts(r.facts))
+  let names: { removed: (string | null)[]; blocked: (string | null)[] } = { removed: [], blocked: [] }
+  if (live.length) {
+    const [removed, blocked] = await Promise.all([
+      prisma.user.findMany({ where: { status: 'REMOVED' }, select: { name: true } }),
+      prisma.blockedIdentity.findMany({ where: { name: { not: null } }, select: { name: true } }),
+    ])
+    names = { removed: removed.map((u) => u.name), blocked: blocked.map((b) => b.name) }
+  }
+  for (const row of rows) {
+    facts.set(
+      row.id,
+      isCardFacts(row.facts)
+        ? row.facts
+        : computeFacts(
+            {
+              nameGiven: row.nameGiven,
+              deadlineAt: row.deadlineAt,
+              confirmations: row.confirmations,
+              removedNames: names.removed,
+              blockedNames: names.blocked,
+            },
+            now,
+          ),
+    )
+  }
+  return facts
+}
+
+export async function listOwnerRequests(status: OwnerListStatus, now: Date): Promise<OwnerRequestCardDto[]> {
+  const rows = await prisma.joinRequest.findMany({ ...listQuery(status, now), select: OWNER_REQUEST_SELECT })
+  const facts = await factsFor(rows, now)
+  return rows.map((row) => ownerRequestCardDto(row, facts.get(row.id)!))
+}
+
+/** One card, or null when it does not exist or Yoyo may not see it (FILTERED). */
+export async function getOwnerRequest(id: string, now: Date): Promise<OwnerRequestDto | null> {
+  const row = await prisma.joinRequest.findFirst({ where: { id, ...OWNER_VISIBLE }, select: OWNER_REQUEST_SELECT })
+  if (!row) return null
+  const facts = await factsFor([row], now)
+  return ownerRequestDto(row, facts.get(row.id)!)
+}
+
+export type Decision = 'approve' | 'decline'
+
+// Strict: decline takes no `block` option (ux §4.6), and nor does anything else.
+const DecisionBody = z.object({ decision: z.enum(['approve', 'decline']) }).strict()
+
+export function parseDecision(raw: unknown): { ok: true; decision: Decision } | { ok: false } {
+  const parsed = DecisionBody.safeParse(raw)
+  return parsed.success ? { ok: true, decision: parsed.data.decision } : { ok: false }
+}
+
+type Answered = { memberId: string | null; answer: 'YES' | 'NO' | null; respondedAt: Date | null }
+
+/**
+ * Who an approved requester hangs under in the tree (ADR 0070): the member
+ * whose YES came first, or null with no YES. A member whose account is gone
+ * (memberId set null) cannot be anyone's inviter.
+ */
+export function firstYes(confirmations: Answered[]): string | null {
+  let first: Answered | null = null
+  for (const c of confirmations) {
+    if (c.answer !== 'YES' || c.memberId === null) continue
+    const at = c.respondedAt?.getTime() ?? Infinity
+    if (!first || at < (first.respondedAt?.getTime() ?? Infinity)) first = c
+  }
+  return first?.memberId ?? null
+}
+
+export type DecisionRefusal =
+  | { ok: false; status: 404; error: 'not_found'; message: string }
+  | { ok: false; status: 409; error: 'not_ready' | 'already_decided' | 'requester_unavailable'; message: string }
+
+export type DecisionResult = { ok: true; request: OwnerRequestDto } | DecisionRefusal
+
+const NOT_FOUND: DecisionRefusal = { ok: false, status: 404, error: 'not_found', message: "We couldn't find that request." }
+const NOT_READY: DecisionRefusal = {
+  ok: false,
+  status: 409,
+  error: 'not_ready',
+  message: 'This request is still waiting on the people they named.',
+}
+const ALREADY_DECIDED: DecisionRefusal = {
+  ok: false,
+  status: 409,
+  error: 'already_decided',
+  message: 'That request has already been decided.',
+}
+const REQUESTER_UNAVAILABLE: DecisionRefusal = {
+  ok: false,
+  status: 409,
+  error: 'requester_unavailable',
+  message: "This person can't join through this request any more.",
+}
+
+/** Why a request cannot be decided, or null when it can (WITH_OWNER). */
+function refusalFor(row: { status: OwnerRequestRow['status']; decidedAt: Date | null } | null): DecisionRefusal | null {
+  if (!row) return NOT_FOUND
+  switch (row.status) {
+    case 'WITH_OWNER':
+      return null
+    case 'CONFIRMING':
+      return NOT_READY
+    case 'APPROVED':
+    case 'DECLINED':
+      // Declined with no decidedAt: a FILTERED request the deadline declined. Not hers to see.
+      return row.decidedAt ? ALREADY_DECIDED : NOT_FOUND
+    default:
+      return NOT_FOUND
+  }
+}
+
+const DECISION_HEAD = {
+  status: true,
+  decidedAt: true,
+  requesterId: true,
+  confirmations: { select: { memberId: true, answer: true, respondedAt: true } },
+} satisfies Prisma.JoinRequestSelect
+
+/** Thrown inside the approve transaction so nothing it wrote survives. */
+class NotDecided extends Error {
+  constructor(readonly requesterUnavailable: boolean) {
+    super('not decided')
+  }
+}
+
+/**
+ * Yoyo's decision (ADRs 0003, 0070, 0090, 0097). Only from WITH_OWNER, by a
+ * conditional update, so a double tap or two devices give one decision and
+ * one text.
+ *
+ * Approve is one transaction that admits the requester only while they are
+ * still PENDING, then moves the request WITH_OWNER → APPROVED; if either
+ * touches no row, both roll back. The user row is written first, the same
+ * order as an invite redeem (user, then request), so the two serialise on the
+ * user row instead of deadlocking. An invite that admitted the requester first
+ * has deleted the request (ADR 0090): the approve then finds nothing and
+ * changes nobody's place in the tree. `invitedById` is read from the answers
+ * themselves, not the stored card, which can miss an answer that committed as
+ * the card was built (ADR 0095).
+ *
+ * The text goes after the commit, under `request-approved:<id>` /
+ * `request-declined:<id>`; a failure stays in the Notice ledger (ADR 0075).
+ */
+export async function decideRequest(id: string, decision: Decision, now: Date): Promise<DecisionResult> {
+  const head = await prisma.joinRequest.findUnique({ where: { id }, select: DECISION_HEAD })
+  const refused = refusalFor(head)
+  if (refused || !head) return refused ?? NOT_FOUND
+
+  let textRequester = true
+  if (decision === 'approve') {
+    try {
+      await prisma.$transaction(async (tx) => {
+        const admitted = await tx.user.updateMany({
+          where: { id: head.requesterId, status: 'PENDING' },
+          data: {
+            status: 'ACTIVE',
+            depth: REQUEST_DEPTH,
+            joinedVia: 'REQUEST',
+            invitedById: firstYes(head.confirmations),
+            admittedAt: now,
+          },
+        })
+        if (admitted.count === 0) throw new NotDecided(true)
+        const decided = await tx.joinRequest.updateMany({
+          where: { id, status: 'WITH_OWNER' },
+          data: { status: 'APPROVED', decidedAt: now },
+        })
+        if (decided.count === 0) throw new NotDecided(false)
+      })
+    } catch (error) {
+      if (!(error instanceof NotDecided)) throw error
+      // Tell her why from a fresh read: decided meanwhile, or deleted by an invite.
+      const fresh = await prisma.joinRequest.findUnique({ where: { id }, select: DECISION_HEAD })
+      return refusalFor(fresh) ?? (error.requesterUnavailable ? REQUESTER_UNAVAILABLE : ALREADY_DECIDED)
+    }
+  } else {
+    const { count } = await prisma.joinRequest.updateMany({
+      where: { id, status: 'WITH_OWNER' },
+      data: { status: 'DECLINED', decidedAt: now },
+    })
+    if (count === 0) {
+      const fresh = await prisma.joinRequest.findUnique({ where: { id }, select: DECISION_HEAD })
+      return refusalFor(fresh) ?? ALREADY_DECIDED
+    }
+    // "Not taking new clients" is only true for someone still outside.
+    const requester = await prisma.user.findUnique({ where: { id: head.requesterId }, select: { status: true } })
+    textRequester = requester?.status === 'PENDING'
+  }
+
+  if (textRequester) {
+    try {
+      if (decision === 'approve') {
+        await notify(head.requesterId, 'request_approved', { key: noticeKey.requestApproved(id), data: {} })
+      } else {
+        await notify(head.requesterId, 'request_declined', { key: noticeKey.requestDeclined(id), data: {} })
+      }
+    } catch (error) {
+      console.error('request decision: text failed', id, error)
+    }
+  }
+
+  const request = await getOwnerRequest(id, now)
+  if (!request) return NOT_FOUND
+  return { ok: true, request }
 }

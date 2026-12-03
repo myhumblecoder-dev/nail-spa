@@ -106,3 +106,4 @@ link to it.
 | [0093](0093-messages-api-reply-text-and-read-state.md) | Messages API: a reply text for clients with no device, read on open, read-only threads for former clients | Accepted | Integrations |
 | [0094](0094-vouch-answers-once-while-confirming.md) | Vouch answers: only the matched member, once, while the request is confirming; the last answer hands it to Yoyo | Accepted | Auth & security |
 | [0095](0095-request-card-built-in-two-idempotent-steps.md) | The request card is built in two repeatable steps and a sweep finishes it; the model answers `{summary}` or nothing | Accepted | Integrations |
+| [0097](0097-owner-request-decisions.md) | Owner request decisions: admit only a PENDING requester, user row first; `decidedAt` marks Yoyo's decisions | Accepted | Data & time |

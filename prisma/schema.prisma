@@ -243,6 +243,9 @@ model JoinRequest {
   /// the model is unavailable or the monthly AI ceiling is spent.
   summary         String?
   ownerNotifiedAt DateTime?
+  /// When Yoyo approved or declined. Set by her decision only: the cron's
+  /// FILTERED → DECLINED leaves it null, which keeps filtered requests out of
+  /// her Decided list (docs/adrs/0097).
   decidedAt       DateTime?
   createdAt       DateTime      @default(now())
 

@@ -19,7 +19,8 @@ config({ path: join(root, '.env'), quiet: true })
 const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { getSettings } = await import('@/lib/settings')
-const { submitJoinRequest, answerConfirmation, maybeHandToOwner } = await import('@/lib/joinRequests')
+const { submitJoinRequest, answerConfirmation, maybeHandToOwner, decideRequest, listOwnerRequests, getOwnerRequest } =
+  await import('@/lib/joinRequests')
 
 const RUN = `dbtest-jr-${process.pid}-${Date.now()}`
 const NOW = new Date('2026-12-01T15:00:00Z')
@@ -70,6 +71,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await prisma.user.deleteMany({ where: { id: { startsWith: RUN } } })
   await prisma.rateLimit.deleteMany({ where: { key: { contains: RUN } } })
+  await prisma.notice.deleteMany({ where: { key: { contains: RUN } } })
   await prisma.$disconnect()
 })
 
@@ -207,5 +209,155 @@ describe('answering a vouch ask (Postgres)', () => {
       ok: false,
       error: 'not_found',
     })
+  })
+})
+
+describe("Yoyo's decision (Postgres, S7.4, ADRs 0070, 0090, 0097)", () => {
+  let decideSeq = 0
+  let laterMemberId = ''
+
+  beforeAll(async () => {
+    const later = await prisma.user.create({
+      data: { id: `${RUN}-member-later`, status: 'ACTIVE', role: 'CLIENT', name: 'Philippa Quenby', depth: 1 },
+    })
+    laterMemberId = later.id
+  })
+
+  /** A request handed to Yoyo: the later member said YES first in the list, but answered second. */
+  async function withOwner(status: 'WITH_OWNER' | 'CONFIRMING' | 'FILTERED' = 'WITH_OWNER') {
+    const u = await requester()
+    decideSeq += 1
+    const id = `${RUN}-decide-${decideSeq}`
+    await prisma.joinRequest.create({
+      data: {
+        id,
+        requesterId: u.id,
+        status,
+        nameGiven: 'Test Requester',
+        phraseOk: status !== 'FILTERED',
+        createdAt: NOW,
+        deadlineAt: new Date(NOW.getTime() + timeoutHours * HOUR),
+        confirmations: {
+          create: [
+            { namedAs: 'Philippa Quenby', memberId: laterMemberId, answer: 'YES', respondedAt: new Date(NOW.getTime() + 2 * HOUR) },
+            { namedAs: MEMBER_NAME, memberId, answer: 'YES', respondedAt: new Date(NOW.getTime() + HOUR) },
+          ],
+        },
+      },
+    })
+    return { id, userId: u.id }
+  }
+
+  const user = (id: string) =>
+    prisma.user.findUniqueOrThrow({
+      where: { id },
+      select: { status: true, depth: true, joinedVia: true, invitedById: true, admittedAt: true },
+    })
+  const request = (id: string) => prisma.joinRequest.findUnique({ where: { id }, select: { status: true, decidedAt: true } })
+  const LATER = new Date(NOW.getTime() + 3 * HOUR)
+
+  it('approve: ACTIVE, depth 2, via REQUEST under the earliest YES; APPROVED; the welcome text keyed once', async () => {
+    const r = await withOwner()
+    const result = await decideRequest(r.id, 'approve', LATER)
+    expect(result).toMatchObject({ ok: true, request: { id: r.id, status: 'APPROVED' } })
+    expect(await user(r.userId)).toEqual({
+      status: 'ACTIVE',
+      depth: 2,
+      joinedVia: 'REQUEST',
+      invitedById: memberId,
+      admittedAt: LATER,
+    })
+    expect(await request(r.id)).toEqual({ status: 'APPROVED', decidedAt: LATER })
+    expect(await prisma.notice.findUnique({ where: { key: `request-approved:${r.id}` } })).not.toBeNull()
+  })
+
+  it('approve again: 409 already_decided, nothing changes', async () => {
+    const r = await withOwner()
+    await decideRequest(r.id, 'approve', LATER)
+    const before = await user(r.userId)
+    expect(await decideRequest(r.id, 'approve', new Date(LATER.getTime() + HOUR))).toMatchObject({
+      status: 409,
+      error: 'already_decided',
+    })
+    expect(await user(r.userId)).toEqual(before)
+  })
+
+  it('a requester an invite admitted while the request was open (request deleted, ADR 0090): 404, tree place unchanged', async () => {
+    const r = await withOwner()
+    // What redeemInvite commits: admitted at depth 2 under the inviter, request gone.
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: r.userId },
+        data: { status: 'ACTIVE', depth: 2, joinedVia: 'INVITE', invitedById: laterMemberId, admittedAt: NOW },
+      }),
+      prisma.joinRequest.deleteMany({ where: { requesterId: r.userId } }),
+    ])
+    const before = await user(r.userId)
+    expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ status: 404, error: 'not_found' })
+    expect(await user(r.userId)).toEqual(before)
+  })
+
+  it('a requester already ACTIVE with the request still WITH_OWNER: 409 requester_unavailable, both rolled back', async () => {
+    const r = await withOwner()
+    await prisma.user.update({
+      where: { id: r.userId },
+      data: { status: 'ACTIVE', depth: 2, joinedVia: 'INVITE', invitedById: laterMemberId, admittedAt: NOW },
+    })
+    const before = await user(r.userId)
+    expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ status: 409, error: 'requester_unavailable' })
+    expect(await user(r.userId)).toEqual(before)
+    expect(await request(r.id)).toEqual({ status: 'WITH_OWNER', decidedAt: null })
+  })
+
+  it('approve and decline racing: exactly one decision, and the user matches it', async () => {
+    for (let i = 0; i < 4; i += 1) {
+      const r = await withOwner()
+      const results = await Promise.all([
+        decideRequest(r.id, 'approve', LATER),
+        decideRequest(r.id, 'decline', LATER),
+        decideRequest(r.id, 'approve', LATER),
+      ])
+      expect(results.filter((x) => x.ok)).toHaveLength(1)
+      expect(results.filter((x) => !x.ok).map((x) => (x.ok ? null : x.error))).toEqual(['already_decided', 'already_decided'])
+      const final = (await request(r.id))!.status
+      expect((await user(r.userId)).status).toBe(final === 'APPROVED' ? 'ACTIVE' : 'PENDING')
+    }
+  })
+
+  it('decline: DECLINED, still PENDING, so /me is request_declined', async () => {
+    const r = await withOwner()
+    expect(await decideRequest(r.id, 'decline', LATER)).toMatchObject({ ok: true, request: { status: 'DECLINED' } })
+    expect((await user(r.userId)).status).toBe('PENDING')
+    expect(await request(r.id)).toEqual({ status: 'DECLINED', decidedAt: LATER })
+  })
+
+  it('CONFIRMING: 409 not_ready and nothing changes', async () => {
+    const r = await withOwner('CONFIRMING')
+    expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ status: 409, error: 'not_ready' })
+    expect((await user(r.userId)).status).toBe('PENDING')
+    expect(await request(r.id)).toEqual({ status: 'CONFIRMING', decidedAt: null })
+  })
+
+  it('FILTERED, and FILTERED declined at the deadline: never listed, never shown, never decided', async () => {
+    const filtered = await withOwner('FILTERED')
+    const lapsed = await withOwner('FILTERED')
+    // What the deadline cron does to a FILTERED request: DECLINED, decidedAt left null.
+    await prisma.joinRequest.update({ where: { id: lapsed.id }, data: { status: 'DECLINED' } })
+    const shown = await withOwner()
+    await decideRequest(shown.id, 'decline', LATER)
+
+    const listed = (
+      await Promise.all((['with_owner', 'confirming', 'decided'] as const).map((s) => listOwnerRequests(s, LATER)))
+    )
+      .flat()
+      .map((c) => c.id)
+    expect(listed).toContain(shown.id)
+    expect(listed).not.toContain(filtered.id)
+    expect(listed).not.toContain(lapsed.id)
+    for (const r of [filtered, lapsed]) {
+      expect(await getOwnerRequest(r.id, LATER)).toBeNull()
+      expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ status: 404, error: 'not_found' })
+      expect((await user(r.userId)).status).toBe('PENDING')
+    }
   })
 })

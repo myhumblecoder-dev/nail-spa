@@ -13,6 +13,13 @@ import {
   findConfirmation,
   answerConfirmation,
   maybeHandToOwner,
+  parseListStatus,
+  parseDecision,
+  firstYes,
+  listOwnerRequests,
+  getOwnerRequest,
+  decideRequest,
+  OWNER_VISIBLE,
   type JoinRequestBody,
 } from './joinRequests'
 import { CONFIRMATION_SELECT } from './dto'
@@ -21,16 +28,21 @@ import { buildRequestCard } from './requestCard'
 vi.mock('@/lib/db', () => ({
   prisma: {
     settings: { upsert: vi.fn() },
-    joinRequest: { findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+    joinRequest: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
     joinConfirmation: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
-    user: { findMany: vi.fn() },
+    user: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    $transaction: vi.fn(),
     account: { findMany: vi.fn() },
     blockedIdentity: { findMany: vi.fn() },
     rateLimit: { upsert: vi.fn() },
   },
 }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
-vi.mock('./requestCard', () => ({ buildRequestCard: vi.fn() }))
+// Only the builder is replaced: the owner views use the real facts code.
+vi.mock('./requestCard', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./requestCard')>()),
+  buildRequestCard: vi.fn(),
+}))
 
 const mockPrisma = vi.mocked(prisma, true)
 const mockNotify = vi.mocked(notify)
@@ -284,6 +296,8 @@ describe('submitJoinRequest: the same work on every path', () => {
   function callLog() {
     const log: string[] = []
     for (const [model, methods] of Object.entries(mockPrisma)) {
+      // $transaction is a function, not a model; submit never opens one.
+      if (typeof methods === 'function') continue
       for (const [method, fn] of Object.entries(methods as Record<string, ReturnType<typeof vi.fn>>)) {
         for (const order of fn.mock.invocationCallOrder) log[order] = `${model}.${method}`
       }
@@ -587,5 +601,388 @@ describe('maybeHandToOwner', () => {
     await expect(maybeHandToOwner('req_priya', NOW)).rejects.toThrow('model timed out')
     // Only the hand-over itself was written: nothing reverts it, buildMissingCards finishes it.
     expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledTimes(1)
+  })
+})
+
+// ---- Yoyo's requests (S7.4, ux §4.6, ADRs 0003, 0070, 0090, 0095, 0097) -------------
+
+const DAY = 24 * HOUR
+const JAMIE_AT = new Date(NOW.getTime() - 3 * DAY)
+const JAMIE_DEADLINE = new Date(JAMIE_AT.getTime() + 48 * HOUR)
+
+const jamieFacts = {
+  version: 1,
+  requesterName: 'Jamie Ortiz',
+  people: [
+    { namedAs: 'Kara Lee', member: { id: 'persona_l1', name: 'Kara Lee' }, outcome: 'yes', note: 'Gym friend, lovely.' },
+    { namedAs: 'Mia Chen', member: { id: 'persona_l2', name: 'Mia Chen' }, outcome: 'no_answer', note: null },
+  ],
+  confirmedCount: 1,
+  namedCount: 2,
+  confirmedBy: { id: 'persona_l1', name: 'Kara Lee' },
+  warnings: ['no_answer'],
+  similarNames: ['Jamie Ortez'],
+  summarySource: 'ai',
+}
+
+// The shape OWNER_REQUEST_SELECT reads.
+const jamieRow = (over: Record<string, unknown> = {}) => ({
+  id: 'req_jamie',
+  status: 'WITH_OWNER',
+  nameGiven: 'Jamie Ortiz',
+  createdAt: JAMIE_AT,
+  deadlineAt: JAMIE_DEADLINE,
+  decidedAt: null,
+  facts: jamieFacts,
+  summary: 'One of two named clients confirmed.',
+  requester: { phone: '+15555550123' },
+  confirmations: [
+    {
+      namedAs: 'Kara Lee',
+      answer: 'YES',
+      note: 'Gym friend, lovely.',
+      respondedAt: new Date(NOW.getTime() - 2 * DAY),
+      member: { id: 'persona_l1', name: 'Kara Lee' },
+    },
+    { namedAs: 'Mia Chen', answer: null, note: null, respondedAt: null, member: { id: 'persona_l2', name: 'Mia Chen' } },
+  ],
+  ...over,
+})
+
+// Priya: still CONFIRMING, so no card has been stored yet.
+const priyaRow = () =>
+  jamieRow({
+    id: 'req_priya',
+    status: 'CONFIRMING',
+    nameGiven: 'Priya Shah',
+    createdAt: new Date(NOW.getTime() - HOUR),
+    deadlineAt: new Date(NOW.getTime() + 47 * HOUR),
+    facts: null,
+    summary: null,
+    requester: { phone: '+15555550103' },
+    confirmations: [
+      { namedAs: 'Kara Lee', answer: null, note: null, respondedAt: null, member: { id: 'persona_l1', name: 'Kara Lee' } },
+      { namedAs: 'Jen S.', answer: null, note: null, respondedAt: null, member: null },
+    ],
+  })
+
+describe('parseListStatus', () => {
+  it('defaults to the cards waiting on Yoyo', () => {
+    expect(parseListStatus(null)).toBe('with_owner')
+  })
+
+  it.each(['with_owner', 'decided', 'confirming'])('accepts %s', (s) => {
+    expect(parseListStatus(s)).toBe(s)
+  })
+
+  it.each(['filtered', 'FILTERED', 'declined', 'WITH_OWNER', ''])('refuses %j', (s) => {
+    expect(parseListStatus(s)).toBeNull()
+  })
+})
+
+describe('parseDecision', () => {
+  it.each(['approve', 'decline'])('accepts %s', (decision) => {
+    expect(parseDecision({ decision })).toEqual({ ok: true, decision })
+  })
+
+  it('refuses unknown keys: decline takes no block option', () => {
+    expect(parseDecision({ decision: 'decline', block: true })).toEqual({ ok: false })
+  })
+
+  it.each([null, {}, { decision: 'block' }, { decision: 'APPROVE' }, 'approve'])('refuses %j', (raw) => {
+    expect(parseDecision(raw)).toEqual({ ok: false })
+  })
+})
+
+describe('firstYes (ADR 0070)', () => {
+  const at = (h: number) => new Date(NOW.getTime() + h * HOUR)
+
+  it('is the member whose YES was earliest, whatever order the rows are in', () => {
+    expect(
+      firstYes([
+        { memberId: 'persona_l2', answer: 'YES', respondedAt: at(2) },
+        { memberId: 'persona_l1', answer: 'YES', respondedAt: at(1) },
+      ]),
+    ).toBe('persona_l1')
+  })
+
+  it('skips a NO, even an earlier one', () => {
+    expect(
+      firstYes([
+        { memberId: 'persona_l1', answer: 'NO', respondedAt: at(1) },
+        { memberId: 'persona_l2', answer: 'YES', respondedAt: at(2) },
+      ]),
+    ).toBe('persona_l2')
+  })
+
+  it('skips a YES whose member is gone (memberId set null)', () => {
+    expect(firstYes([{ memberId: null, answer: 'YES', respondedAt: at(1) }])).toBeNull()
+  })
+
+  it('is null with no YES at all', () => {
+    expect(
+      firstYes([
+        { memberId: 'persona_l1', answer: 'NO', respondedAt: at(1) },
+        { memberId: 'persona_l2', answer: null, respondedAt: null },
+      ]),
+    ).toBeNull()
+  })
+})
+
+describe('OWNER_VISIBLE: FILTERED never reaches Yoyo', () => {
+  it('is the live statuses, or a decision Yoyo made (decidedAt set)', () => {
+    expect(OWNER_VISIBLE).toEqual({
+      OR: [
+        { status: { in: ['CONFIRMING', 'WITH_OWNER'] } },
+        { status: { in: ['APPROVED', 'DECLINED'] }, decidedAt: { not: null } },
+      ],
+    })
+  })
+})
+
+describe('listOwnerRequests', () => {
+  beforeEach(() => {
+    mockPrisma.joinRequest.findMany.mockResolvedValue([jamieRow()] as never)
+    mockPrisma.user.findMany.mockResolvedValue([] as never)
+  })
+
+  const where = () => (mockPrisma.joinRequest.findMany.mock.calls[0][0] as { where: unknown }).where
+  const orderBy = () => (mockPrisma.joinRequest.findMany.mock.calls[0][0] as { orderBy: unknown }).orderBy
+
+  it('with_owner: the queue, oldest first, counted from the stored card', async () => {
+    const cards = await listOwnerRequests('with_owner', NOW)
+    expect(where()).toEqual({ status: 'WITH_OWNER' })
+    expect(orderBy()).toEqual([{ createdAt: 'asc' }, { id: 'asc' }])
+    expect(cards).toEqual([
+      {
+        id: 'req_jamie',
+        name: 'Jamie Ortiz',
+        phoneMasked: '•••-•••-0123',
+        createdAt: JAMIE_AT.toISOString(),
+        deadlineAt: JAMIE_DEADLINE.toISOString(),
+        decidedAt: null,
+        status: 'WITH_OWNER',
+        confirmedCount: 1,
+        namedCount: 2,
+        // no_answer + one similar name
+        warningsCount: 2,
+      },
+    ])
+    // Every card had stored facts: no live computation, so no name lookups.
+    expect(mockPrisma.user.findMany).not.toHaveBeenCalled()
+  })
+
+  it('confirming: no card stored yet, so the counts come from the rows as they stand', async () => {
+    mockPrisma.joinRequest.findMany.mockResolvedValue([priyaRow()] as never)
+    mockPrisma.user.findMany.mockResolvedValue([{ name: 'Priya Shaw' }] as never)
+    const [card] = await listOwnerRequests('confirming', NOW)
+    expect(where()).toEqual({ status: 'CONFIRMING' })
+    expect(card).toMatchObject({
+      id: 'req_priya',
+      status: 'CONFIRMING',
+      confirmedCount: 0,
+      namedCount: 2,
+      // unmatched_name ("Jen S." matched nobody) + similar to a removed "Priya Shaw"
+      warningsCount: 2,
+    })
+  })
+
+  it('decided: only what Yoyo decided in the last 30 days, latest first', async () => {
+    await listOwnerRequests('decided', NOW)
+    expect(where()).toEqual({
+      status: { in: ['APPROVED', 'DECLINED'] },
+      decidedAt: { gte: new Date(NOW.getTime() - 30 * DAY) },
+    })
+    expect(orderBy()).toEqual([{ decidedAt: 'desc' }, { id: 'asc' }])
+  })
+
+  it.each(['with_owner', 'decided', 'confirming'] as const)('%s never asks for FILTERED', async (status) => {
+    await listOwnerRequests(status, NOW)
+    expect(JSON.stringify(where())).not.toContain('FILTERED')
+  })
+})
+
+describe('getOwnerRequest', () => {
+  it('reads only an owner-visible request', async () => {
+    mockPrisma.joinRequest.findFirst.mockResolvedValue(null as never)
+    expect(await getOwnerRequest('req_filtered', NOW)).toBeNull()
+    expect(mockPrisma.joinRequest.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'req_filtered', ...OWNER_VISIBLE } }),
+    )
+  })
+
+  it('the card: full phone, the facts (no storage bookkeeping), the summary and whether AI wrote it', async () => {
+    mockPrisma.joinRequest.findFirst.mockResolvedValue(jamieRow() as never)
+    const card = await getOwnerRequest('req_jamie', NOW)
+    const { summarySource, ...facts } = jamieFacts
+    expect(summarySource).toBe('ai')
+    expect(card).toMatchObject({
+      id: 'req_jamie',
+      phone: '+15555550123',
+      phoneMasked: '•••-•••-0123',
+      facts,
+      summary: 'One of two named clients confirmed.',
+      summaryIsAi: true,
+    })
+    expect(card!.facts).not.toHaveProperty('summarySource')
+  })
+
+  it('summaryIsAi is the stored source, not a comparison with the template (ADR 0095)', async () => {
+    mockPrisma.joinRequest.findFirst.mockResolvedValue(
+      jamieRow({ facts: { ...jamieFacts, summarySource: 'template' }, summary: 'Anything at all.' }) as never,
+    )
+    expect((await getOwnerRequest('req_jamie', NOW))!.summaryIsAi).toBe(false)
+  })
+
+  it('a CONFIRMING request: live facts, no summary', async () => {
+    mockPrisma.joinRequest.findFirst.mockResolvedValue(priyaRow() as never)
+    mockPrisma.user.findMany.mockResolvedValue([] as never)
+    const card = await getOwnerRequest('req_priya', NOW)
+    expect(card).toMatchObject({ status: 'CONFIRMING', summary: null, summaryIsAi: false })
+    expect(card!.facts.people.map((p) => p.outcome)).toEqual(['no_answer', 'no_member'])
+    expect(card!.facts.confirmedBy).toBeNull()
+  })
+})
+
+describe('decideRequest', () => {
+  // What decideRequest reads first: the status and the answers, for invitedBy.
+  const head = (over: Record<string, unknown> = {}) => ({
+    status: 'WITH_OWNER',
+    decidedAt: null,
+    requesterId: 'seed_requester_jamie',
+    confirmations: [
+      { memberId: 'persona_l2', answer: 'YES', respondedAt: new Date(NOW.getTime() - DAY) },
+      { memberId: 'persona_l1', answer: 'YES', respondedAt: new Date(NOW.getTime() - 2 * DAY) },
+    ],
+    ...over,
+  })
+
+  beforeEach(() => {
+    mockPrisma.joinRequest.findUnique.mockResolvedValue(head() as never)
+    mockPrisma.$transaction.mockImplementation((async (fn: (tx: unknown) => unknown) => fn(mockPrisma)) as never)
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 1 } as never)
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
+    mockPrisma.user.findUnique.mockResolvedValue({ status: 'PENDING' } as never)
+    mockPrisma.user.findMany.mockResolvedValue([] as never)
+    mockPrisma.joinRequest.findFirst.mockResolvedValue(jamieRow({ status: 'APPROVED', decidedAt: NOW }) as never)
+  })
+
+  it('approve: admits at depth 2 via REQUEST under the earliest YES, only while PENDING, then decides only from WITH_OWNER', async () => {
+    const result = await decideRequest('req_jamie', 'approve', NOW)
+    expect(result).toMatchObject({ ok: true, request: { id: 'req_jamie', status: 'APPROVED' } })
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'seed_requester_jamie', status: 'PENDING' },
+      data: { status: 'ACTIVE', depth: 2, joinedVia: 'REQUEST', invitedById: 'persona_l1', admittedAt: NOW },
+    })
+    expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: 'req_jamie', status: 'WITH_OWNER' },
+      data: { status: 'APPROVED', decidedAt: NOW },
+    })
+    // The requester row is locked first, as an invite redeem does, so the two cannot deadlock.
+    expect(mockPrisma.user.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPrisma.joinRequest.updateMany.mock.invocationCallOrder[0],
+    )
+  })
+
+  it('approve: the welcome text after the commit, under request-approved:<id>', async () => {
+    await decideRequest('req_jamie', 'approve', NOW)
+    expect(mockNotify).toHaveBeenCalledWith('seed_requester_jamie', 'request_approved', {
+      key: 'request-approved:req_jamie',
+      data: {},
+    })
+    expect(mockPrisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(mockNotify.mock.invocationCallOrder[0])
+  })
+
+  it('approve with no YES: invitedById null, still via REQUEST', async () => {
+    mockPrisma.joinRequest.findUnique.mockResolvedValue(
+      head({ confirmations: [{ memberId: 'persona_l1', answer: 'NO', respondedAt: NOW }] }) as never,
+    )
+    await decideRequest('req_jamie', 'approve', NOW)
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ invitedById: null, joinedVia: 'REQUEST' }) }),
+    )
+  })
+
+  it('approve when the requester is no longer PENDING: rolled back, nothing decided, nobody texted', async () => {
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 0 } as never)
+    expect(await decideRequest('req_jamie', 'approve', NOW)).toEqual({
+      ok: false,
+      status: 409,
+      error: 'requester_unavailable',
+      message: expect.any(String),
+    })
+    expect(mockPrisma.joinRequest.updateMany).not.toHaveBeenCalled()
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('approve racing an invite that admitted them (and deleted the request, ADR 0090): 404, nothing changes', async () => {
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 0 } as never)
+    mockPrisma.joinRequest.findUnique.mockResolvedValueOnce(head() as never).mockResolvedValueOnce(null as never)
+    expect(await decideRequest('req_jamie', 'approve', NOW)).toMatchObject({ ok: false, status: 404, error: 'not_found' })
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('approve losing to a decline: the transaction throws, so the admit rolls back; 409 already_decided', async () => {
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 0 } as never)
+    mockPrisma.joinRequest.findUnique
+      .mockResolvedValueOnce(head() as never)
+      .mockResolvedValueOnce(head({ status: 'DECLINED', decidedAt: NOW }) as never)
+    let threw = false
+    mockPrisma.$transaction.mockImplementation((async (fn: (tx: unknown) => unknown) => {
+      try {
+        return await fn(mockPrisma)
+      } catch (e) {
+        threw = true
+        throw e
+      }
+    }) as never)
+    expect(await decideRequest('req_jamie', 'approve', NOW)).toMatchObject({ status: 409, error: 'already_decided' })
+    expect(threw).toBe(true)
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('decline: DECLINED from WITH_OWNER only, the neutral text under request-declined:<id>, nobody admitted', async () => {
+    mockPrisma.joinRequest.findFirst.mockResolvedValue(jamieRow({ status: 'DECLINED', decidedAt: NOW }) as never)
+    const result = await decideRequest('req_jamie', 'decline', NOW)
+    expect(result).toMatchObject({ ok: true, request: { status: 'DECLINED' } })
+    expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: 'req_jamie', status: 'WITH_OWNER' },
+      data: { status: 'DECLINED', decidedAt: NOW },
+    })
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
+    expect(mockNotify).toHaveBeenCalledWith('seed_requester_jamie', 'request_declined', {
+      key: 'request-declined:req_jamie',
+      data: {},
+    })
+  })
+
+  it('decline of someone no longer PENDING: decided, but no "not taking new clients" text', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ status: 'ACTIVE' } as never)
+    expect(await decideRequest('req_jamie', 'decline', NOW)).toMatchObject({ ok: true })
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('a failed text does not undo or fail the decision (the ledger keeps it)', async () => {
+    mockNotify.mockRejectedValue(new Error('twilio down'))
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await decideRequest('req_jamie', 'approve', NOW)).toMatchObject({ ok: true })
+    spy.mockRestore()
+  })
+
+  it.each([
+    ['missing', 404, 'not_found', null],
+    ['FILTERED', 404, 'not_found', head({ status: 'FILTERED' })],
+    ['declined at the deadline after being filtered', 404, 'not_found', head({ status: 'DECLINED', decidedAt: null })],
+    ['CONFIRMING', 409, 'not_ready', head({ status: 'CONFIRMING' })],
+    ['APPROVED', 409, 'already_decided', head({ status: 'APPROVED', decidedAt: NOW })],
+    ['DECLINED', 409, 'already_decided', head({ status: 'DECLINED', decidedAt: NOW })],
+  ])('%s → %i %s, nothing written or sent', async (_label, status, error, row) => {
+    mockPrisma.joinRequest.findUnique.mockResolvedValue(row as never)
+    for (const decision of ['approve', 'decline'] as const) {
+      expect(await decideRequest('req_x', decision, NOW)).toMatchObject({ ok: false, status, error })
+    }
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
+    expect(mockPrisma.joinRequest.updateMany).not.toHaveBeenCalled()
+    expect(mockNotify).not.toHaveBeenCalled()
   })
 })

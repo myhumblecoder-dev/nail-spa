@@ -176,7 +176,7 @@ export const REQUEST_SELECT = {
   },
 } satisfies Prisma.JoinRequestSelect
 
-function isCardFacts(value: unknown): value is CardFacts {
+export function isCardFacts(value: unknown): value is CardFacts {
   return typeof value === 'object' && value !== null && (value as { version?: unknown }).version === 1
 }
 
