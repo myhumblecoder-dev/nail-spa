@@ -103,3 +103,12 @@ export function formatStudioDate(date: string): string {
   for (const p of displayFormatter.formatToParts(utcMidnight(date))) parts[p.type] = p.value
   return `${parts.weekday} ${parts.day} ${parts.month}`
 }
+
+/**
+ * 00:00 on the 1st of the studio's current month, as an instant: where the AI
+ * spend month starts (ADR 0052). In New York at 03:30Z on 1 Dec it is still
+ * November, so this is 1 Nov.
+ */
+export function studioMonthStart(now: Date, tz: string): Date {
+  return studioInstant(`${todayInStudio(now, tz).slice(0, 8)}01`, 0, tz)
+}

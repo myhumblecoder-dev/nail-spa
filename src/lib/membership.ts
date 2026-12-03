@@ -192,6 +192,21 @@ export function nameSimilarity(a: string, b: string): number {
   return Math.max(asTyped, sorted)
 }
 
+/**
+ * Edits between two names, normalised and in either word order. The request
+ * card flags a requester within 2 of a removed or blocked person (ADR 0053):
+ * an absolute count, because a one-letter change to a short name is still the
+ * same person trying again.
+ */
+export function nameDistance(a: string, b: string): number {
+  const ta = nameTokens(a)
+  const tb = nameTokens(b)
+  return Math.min(
+    levenshtein(ta.join(' '), tb.join(' ')),
+    levenshtein([...ta].sort().join(' '), [...tb].sort().join(' ')),
+  )
+}
+
 export const NAME_MATCH_THRESHOLD = 0.75
 
 export type MemberMatch<M> =

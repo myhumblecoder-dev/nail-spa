@@ -17,6 +17,7 @@
  */
 import { config } from 'dotenv'
 import { assertLocalDatabase } from '../src/lib/localDbGuard'
+import type { CardFacts } from '../src/lib/requestCard'
 
 // The same order as prisma.config.ts; an inline DATABASE_URL still wins.
 config({ path: '.env.local', quiet: true })
@@ -52,6 +53,7 @@ const P = {
 // is already with Yoyo, so the card screen has content on a fresh seed.
 const JAMIE = 'seed_requester_jamie'
 const SEEDED_USERS = [...Object.values(P), JAMIE]
+const SEEDED_REQUESTS = ['req_priya', 'req_jamie']
 
 const STUDIO_TERMS = `Nail Spa studio terms (v1)
 
@@ -124,6 +126,11 @@ async function main() {
         // A persona removed by hand is put back below; without this its next
         // removal's neutral text would be skipped as a duplicate.
         await tx.notice.deleteMany({ where: { key: { in: SEEDED_USERS.map((id) => `removed:${id}`) } } })
+        // The seeded requests keep their ids too: without this, Yoyo's card push
+        // for a re-seeded req_priya would be skipped as last session's duplicate.
+        await tx.notice.deleteMany({
+          where: { key: { in: SEEDED_REQUESTS.map((id) => `request-card:${id}`) } },
+        })
         await tx.closedDay.deleteMany({})
 
         for (const s of SERVICES) {
@@ -321,15 +328,20 @@ async function main() {
             createdAt: jamieAt,
             deadlineAt: jamieDeadline,
             ownerNotifiedAt: jamieDeadline,
-            // Provisional shape until S7 lands requestCard.computeFacts.
+            // What requestCard.computeFacts stores for these confirmations.
             facts: {
-              named: [
-                { namedAs: 'Kara Lee', memberName: 'Kara Lee', answer: 'YES', note: 'Gym friend, lovely.' },
-                { namedAs: 'Mia Chen', memberName: 'Mia Chen', answer: null, note: null },
+              version: 1,
+              requesterName: 'Jamie Ortiz',
+              people: [
+                { namedAs: 'Kara Lee', member: { id: P.kara, name: 'Kara Lee' }, outcome: 'yes', note: 'Gym friend, lovely.' },
+                { namedAs: 'Mia Chen', member: { id: P.mia, name: 'Mia Chen' }, outcome: 'no_answer', note: null },
               ],
+              confirmedCount: 1,
+              namedCount: 2,
+              confirmedBy: { id: P.kara, name: 'Kara Lee' },
               warnings: ['no_answer'],
               similarNames: [],
-            },
+            } satisfies CardFacts,
             summary: 'One of two named clients confirmed: Kara Lee said yes ("Gym friend, lovely."). Mia Chen did not answer before the deadline.',
             confirmations: {
               create: [

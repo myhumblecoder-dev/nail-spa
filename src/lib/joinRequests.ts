@@ -9,6 +9,7 @@ import { matchName } from '@/lib/nameMatch'
 import { notify } from '@/lib/notify'
 import { personName } from '@/lib/personName'
 import { CONFIRMATION_SELECT, confirmationDto, confirmationState, type ConfirmationDto } from '@/lib/dto'
+import { buildRequestCard } from '@/lib/requestCard'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
 // architecture §5.4, ADRs 0003, 0037, 0048, 0087).
@@ -249,26 +250,21 @@ export async function answerConfirmation(
 }
 
 /**
- * Builds Yoyo's request card. S7.3 replaces this stub with
- * requestCard.buildRequestCard (facts, summary, the owner's notice); until
- * then handing over only moves the status.
- */
-export async function buildRequestCard(requestId: string, now: Date): Promise<void> {
-  void requestId
-  void now
-}
-
-/**
  * Hands the request to Yoyo once every matched member has answered. Names
  * that matched nobody (memberId null) have no one to answer and never hold it
  * up; a request with no matched member at all waits for its deadline (the
  * cron). The move is conditional on CONFIRMING, so the cron or the other
  * member's answer getting there first means no second card.
+ *
+ * The card is built only after the update, so it reads every answer that
+ * counted (ADR 0070's invitedBy comes from the same rows). If the build throws,
+ * the request stays WITH_OWNER with no notice and requestCard.buildMissingCards
+ * finishes it (ADR 0094).
  */
 export async function maybeHandToOwner(
   requestId: string,
   now: Date,
-  buildCard: (requestId: string, now: Date) => Promise<void> = buildRequestCard,
+  buildCard: (requestId: string, now: Date) => Promise<unknown> = buildRequestCard,
 ): Promise<boolean> {
   const matched = await prisma.joinConfirmation.findMany({
     where: { requestId, memberId: { not: null } },

@@ -103,3 +103,4 @@ link to it.
 | [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md) | Invites: redeem in one locked transaction, only while the inviter is a member; no text to removed or blocked numbers | Accepted | Data & time |
 | [0091](0091-website-is-a-landing-page-ios-only-client.md) | The website is a landing page with an App Store download; the iOS app is the only client | Accepted | Platform |
 | [0094](0094-vouch-answers-once-while-confirming.md) | Vouch answers: only the matched member, once, while the request is confirming; the last answer hands it to Yoyo | Accepted | Auth & security |
+| [0095](0095-request-card-built-in-two-idempotent-steps.md) | The request card is built in two repeatable steps and a sweep finishes it; the model answers `{summary}` or nothing | Accepted | Integrations |
