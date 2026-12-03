@@ -428,6 +428,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | New sign-in linked by phone (ADR 0086) | `Yoyo's: a new sign-in was added to your Yoyo's account. If this wasn't you, message Yoyo.` |
 | Yoyo replied, client has no device for a push (ADR 0093) | `Yoyo's: Yoyo replied to your message. {link}` (never the reply itself) |
 | Unpaid nudge to Yoyo when she has no device for the push (ADR 0100) | `Yoyo's: did {Jamie} pay today? If so, mark it paid in the app.` |
+| Evening briefing to Yoyo when she has no device for the push (ADR 0102) | `Yoyo's: tomorrow, {Jamie} at {10:30am} — {Gel manicure}. Your briefing and {1 note} are in the app.` (no notes: `… Your briefing is in the app.`) / `Yoyo's: no one booked tomorrow.` Never the notes or the narration |
 
 Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens. A client the reminder text did not reach is told by push to message Yoyo for the address (§6.2, ADR 0100).
 

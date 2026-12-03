@@ -109,11 +109,6 @@ export function bookingPausedText(studio: StudioNames): string {
   )
 }
 
-/**
- * The owner's text when she has no device for a push that must reach her (the
- * request card and the briefing, architecture §9). Not in ux-design §6.1: it
- * is the push's own words behind the studio name.
- */
 /** After a verified phone links a new Apple or Google sign-in to a member (ADR 0031, 0086). */
 export function signInAddedText(studio: StudioNames): string {
   return say(studio, `a new sign-in was added to your ${studio.studioName} account. If this wasn't you, message ${studio.ownerName}.`)
@@ -137,6 +132,26 @@ export function unpaidNudgeText(studio: StudioNames, v: { clientName: string; co
   return say(studio, `did ${who} pay today? If so, mark ${it} paid in the app.`)
 }
 
+/**
+ * Yoyo's evening briefing as a text, when she has no device for the push
+ * (ADR 0102). Worded for a text: it says where the briefing is rather than
+ * leaving "1 note." hanging, and never carries the notes or the narration.
+ */
+export function briefingText(studio: StudioNames, v: { visit: BriefingVisit | null; notes: number }): string {
+  if (!v.visit) return say(studio, 'no one booked tomorrow.')
+  const where = v.notes === 0 ? 'Your briefing is in the app.' : `Your briefing and ${noteCount(v.notes)} are in the app.`
+  return say(
+    studio,
+    `tomorrow, ${firstName(v.visit.clientName)} at ${formatTime(v.visit.startMinute)} — ${v.visit.serviceName}. ${where}`
+  )
+}
+
+/**
+ * The owner's text when she has no device for a push that must reach her (the
+ * request card, architecture §9). Not in ux-design §6.1: it is the push's own
+ * words behind the studio name. The unpaid nudge and the briefing have their
+ * own words (ADRs 0100, 0102).
+ */
 export function ownerFallbackText(studio: StudioNames, push: PushCopy): string {
   return say(studio, `${push.title}. ${push.body}`)
 }
@@ -171,9 +186,11 @@ export function ownerMessagePush(v: { clientName: string; text: string }): PushC
 
 export type BriefingVisit = { clientName: string; startMinute: number; serviceName: string }
 
+const noteCount = (n: number) => `${n} ${n === 1 ? 'note' : 'notes'}`
+
 export function briefingPush(v: { visit: BriefingVisit | null; notes: number }): PushCopy {
   if (!v.visit) return { title: 'Tomorrow', body: 'No one booked tomorrow.' }
-  const notes = v.notes === 0 ? '' : ` ${v.notes} ${v.notes === 1 ? 'note' : 'notes'}.`
+  const notes = v.notes === 0 ? '' : ` ${noteCount(v.notes)}.`
   return {
     title: 'Tomorrow',
     body: `${firstName(v.visit.clientName)} at ${formatTime(v.visit.startMinute)} — ${v.visit.serviceName}.${notes}`,

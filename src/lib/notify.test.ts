@@ -425,6 +425,33 @@ describe('notify: owner alerts', () => {
     expect(list({ to: '+15555550100' })[0].body).toBe('Nail Spa: did Kara pay today? If so, mark it paid in the app.')
   })
 
+  it('texts the owner the briefing in its own words only when she has no device (ADR 0102)', async () => {
+    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [] } as never)
+
+    const result = await notify('persona_owner', 'owner_briefing', {
+      key: 'briefing:2026-12-04',
+      data: { date: '2026-12-04', visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' }, notes: 1 },
+    })
+
+    expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
+    expect(list({ to: '+15555550100' })[0].body).toBe(
+      'Nail Spa: tomorrow, Kara at 10:00am — Gel manicure. Your briefing and 1 note are in the app.'
+    )
+  })
+
+  it('pushes the owner the briefing, with no text, when she has a device', async () => {
+    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [device] } as never)
+
+    const result = await notify('persona_owner', 'owner_briefing', {
+      key: 'briefing:2026-12-04',
+      data: { date: '2026-12-04', visit: null, notes: 0 },
+    })
+
+    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
+    expect(list({ to: '+15555550100' })).toEqual([])
+    expect(list({ to: 'tok-kara' })[0]).toMatchObject({ route: '/owner/briefing/2026-12-04' })
+  })
+
   it('pushes the owner the unpaid nudge, with no text, when she has a device', async () => {
     db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
       args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [device] }) as never)
