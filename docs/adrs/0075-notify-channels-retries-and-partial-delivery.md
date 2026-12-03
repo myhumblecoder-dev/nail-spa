@@ -1,6 +1,6 @@
 # 0075. `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed
 
-- Status: Accepted; member-ask retries amended by [0098](0098-cron-tick-jobs-and-request-deadlines.md); owner text fallback amended by [0100](0100-reminder-and-unpaid-nudge-jobs.md) and [0102](0102-evening-briefing-facts-notes-and-rebuild.md)
+- Status: Accepted; member-ask retries amended by [0098](0098-cron-tick-jobs-and-request-deadlines.md); owner text fallback amended by [0100](0100-reminder-and-unpaid-nudge-jobs.md) and [0102](0102-evening-briefing-facts-notes-and-rebuild.md); a STOP on the text settles it, amended by [0104](0104-twilio-rest-providers-build-check-and-stop-settles.md)
 - Date: 2026-11-30
 - Deciders: server-engineer (S2.5), orchestrator (accepted with the copy decisions)
 - Related: [0055](0055-idempotent-sends-via-notice.md) (amends its retry scope), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0051](0051-push-payloads-carry-route.md), [0068](0068-address-never-shown-in-app.md), [architecture §9](../architecture.md#9-notifications), [ux-design §6](../ux-design.md#6-copy)

@@ -3,7 +3,10 @@ import { fakePush } from './fake/push'
 import { fakeSms } from './fake/sms'
 import { fakeVerify } from './fake/verify'
 import { anthropicLlm } from './anthropic'
-import { apnsPush, twilioSms, twilioVerify } from './real'
+import { apnsPush } from './real'
+import { missingTwilioEnv } from './twilio'
+import { twilioSms } from './twilioSms'
+import { twilioVerify } from './twilioVerify'
 import type { Providers } from './types'
 
 export type * from './types'
@@ -41,6 +44,18 @@ export function selectProviders(env: Env): Providers {
     push: fakeApns ? fakePush : apnsPush,
     llm: fakeAnthropic ? fakeLlm : anthropicLlm,
   }
+}
+
+/**
+ * What the chosen real providers are missing, for a warning at server start
+ * (src/instrumentation.ts). Never thrown: a missing Twilio variable must not
+ * take down routes that never text, which the live iOS app calls. The
+ * production build refuses it instead (scripts/vercel-build.mjs), and each
+ * send refuses it before any request (twilioConfig) (ADR 0104).
+ */
+export function providerConfigWarnings(env: Env): string[] {
+  const missing = selectProviders(env).sms === twilioSms ? missingTwilioEnv(env) : []
+  return missing.length > 0 ? [`SMS_PROVIDER=twilio needs ${missing.join(', ')}`] : []
 }
 
 // Chosen once, when the module loads, so a bad production config throws at

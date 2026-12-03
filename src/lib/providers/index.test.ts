@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { selectProviders } from './index'
+import { providerConfigWarnings, selectProviders } from './index'
 import { fakeVerify } from './fake/verify'
 import { fakeSms } from './fake/sms'
 import { fakePush } from './fake/push'
 import { fakeLlm } from './fake/llm'
 import { anthropicLlm } from './anthropic'
+import { twilioSms } from './twilioSms'
+import { twilioVerify } from './twilioVerify'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -56,19 +58,52 @@ describe('selectProviders', () => {
     expect(() => selectProviders({ ...prod, PUSH_PROVIDER: 'fcm' })).toThrow(/PUSH_PROVIDER/)
   })
 
-  it('the real Twilio and APNs providers are stubs that throw "not configured" when used', async () => {
+  it('the real APNs provider is a stub that throws "not configured" when used', async () => {
     const p = selectProviders(prod)
-    await expect(p.verify.startVerification('+15555550104')).rejects.toThrow(/not configured/)
-    await expect(p.verify.checkVerification('+15555550104', '000000')).rejects.toThrow(/not configured/)
-    await expect(p.sms.sendText('+15555550101', 'Nail Spa: hi', 'k')).rejects.toThrow(/not configured/)
     await expect(
       p.push.sendPush({ token: 't', apnsEnv: 'production' }, { title: 't', body: 'b', route: '/messages' })
     ).rejects.toThrow(/not configured/)
   })
 
+  it('the real codes and texts are the Twilio providers (S11.6)', () => {
+    for (const env of [prod, { ...dev, SMS_PROVIDER: 'twilio' }]) {
+      const p = selectProviders(env)
+      expect(p.verify).toBe(twilioVerify)
+      expect(p.sms).toBe(twilioSms)
+    }
+  })
+
   it('the real LLM is the Anthropic provider (S7.3)', () => {
     expect(selectProviders(prod).llm).toBe(anthropicLlm)
     expect(selectProviders({ ...dev, LLM_PROVIDER: 'anthropic' }).llm).toBe(anthropicLlm)
+  })
+})
+
+const TWILIO = {
+  TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
+  TWILIO_AUTH_TOKEN: 'not-a-real-token',
+  TWILIO_VERIFY_SERVICE_SID: 'VA00000000000000000000000000000000',
+  TWILIO_MESSAGING_SERVICE_SID: 'MG00000000000000000000000000000000',
+}
+
+describe('providerConfigWarnings (server start, warn only)', () => {
+  // A missing variable must not take the whole server down (the live iOS app
+  // calls routes that never text): the production build refuses it instead
+  // (scripts/vercel-build.mjs), and each send refuses it (twilioConfig).
+  it('names every missing TWILIO_* variable when Twilio is selected, without throwing', () => {
+    expect(providerConfigWarnings({ ...prod })).toEqual([
+      'SMS_PROVIDER=twilio needs TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID, TWILIO_MESSAGING_SERVICE_SID',
+    ])
+    expect(providerConfigWarnings({ ...prod, ...TWILIO, TWILIO_MESSAGING_SERVICE_SID: ' ' })).toEqual([
+      'SMS_PROVIDER=twilio needs TWILIO_MESSAGING_SERVICE_SID',
+    ])
+    expect(providerConfigWarnings({ ...dev, SMS_PROVIDER: 'twilio' })).toHaveLength(1)
+  })
+
+  it('is empty when every variable is set, or the fakes are in use', () => {
+    expect(providerConfigWarnings({ ...prod, ...TWILIO })).toEqual([])
+    expect(providerConfigWarnings({ ...dev, SMS_PROVIDER: 'twilio', ...TWILIO })).toEqual([])
+    expect(providerConfigWarnings(dev)).toEqual([])
   })
 })
 

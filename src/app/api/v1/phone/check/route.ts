@@ -48,6 +48,9 @@ export async function POST(request: Request) {
   if (!codeShaped(body?.code)) return badCode()
   const check = await getProviders().verify.checkVerification(phone, body.code)
   if (!check.approved) {
+    if (check.tooManyAttempts) {
+      return fail(429, 'too_many_codes', "That's a lot of tries. Please wait a while and try again.")
+    }
     return check.expired ? fail(400, 'code_expired', 'That code has expired. Send a new one.') : badCode()
   }
 

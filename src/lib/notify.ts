@@ -35,8 +35,11 @@
 // later.
 //
 // Retries (ADR 0075): a notice is `sent` only when every channel it owes got
-// through. Otherwise it is `failed` and its channel narrowed to what is still
-// owed, so calling notify again with the same key sends only that. Inline
+// through, or was settled: a text Twilio refuses with 21610 (the number
+// replied STOP) is recorded as `smsOptedOutAt` and is not owed again, so it
+// alone never fails the notice (lastError "opted_out", ADR 0104). Otherwise
+// it is `failed` and its channel narrowed to what is still owed, so calling
+// notify again with the same key sends only that. Inline
 // sends (confirmation, invite, Yoyo's approve/decline text) are attempted once
 // and a failure stays visible in the ledger; scheduled jobs retry by
 // re-running their due job. The member ask and the cron's decline text are
@@ -326,6 +329,8 @@ export async function notify<E extends NotifyEvent>(
   const errors: string[] = []
   const delivered: Channel[] = []
   const undelivered: Channel[] = []
+  // Settled without delivery: the text to a number that has just replied STOP.
+  let optedOut = false
 
   for (const channel of owed) {
     if (!channels.includes(channel)) {
@@ -336,8 +341,9 @@ export async function notify<E extends NotifyEvent>(
       continue
     }
     if (channel === 'sms') {
-      const ok = await sendSms(target, body!, key, errors)
-      ;(ok ? delivered : undelivered).push(channel)
+      const outcome = await sendSms(target, body!, key, errors)
+      if (outcome === 'opted_out') optedOut = true
+      else (outcome === 'delivered' ? delivered : undelivered).push(channel)
       continue
     }
     // The client has this notice's text if it went out just now, or on an
@@ -351,7 +357,7 @@ export async function notify<E extends NotifyEvent>(
   }
 
   if (undelivered.length === 0) {
-    await markSent(notice.id)
+    await markSent(notice.id, optedOut ? 'opted_out' : undefined)
     return { status: 'sent', channels: delivered }
   }
   const error = errors.join('; ')
@@ -359,18 +365,32 @@ export async function notify<E extends NotifyEvent>(
   return { status: 'failed', channels: owed, delivered, error }
 }
 
-async function sendSms(target: Target, body: string, key: string, errors: string[]): Promise<boolean> {
+/**
+ * `opted_out`: Twilio said the number replied STOP (21610). Recorded on the
+ * user so later texts are skipped; the text is settled, not owed, because a
+ * retry could never deliver it (ADR 0104).
+ */
+async function sendSms(
+  target: Target,
+  body: string,
+  key: string,
+  errors: string[]
+): Promise<'delivered' | 'failed' | 'opted_out'> {
   try {
     const result = await getProviders().sms.sendText(target.phone!, body, key)
-    if (result.optedOut && target.userId) {
-      await prisma.user.update({ where: { id: target.userId }, data: { smsOptedOutAt: now() } })
+    if (result.optedOut) {
+      if (target.userId) {
+        await prisma.user.update({ where: { id: target.userId }, data: { smsOptedOutAt: now() } })
+      }
+      errors.push('sms: opted_out')
+      return 'opted_out'
     }
-    if (result.ok) return true
+    if (result.ok) return 'delivered'
     errors.push(`sms: ${result.error ?? 'failed'}`)
   } catch (error) {
     errors.push(`sms: ${errorText(error)}`)
   }
-  return false
+  return 'failed'
 }
 
 /** Delivered when any of the user's devices took it. */

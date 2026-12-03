@@ -400,7 +400,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `PATCH /api/v1/me` | S | Change name |
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
 | `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
-| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes`, `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
+| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes` (our limits, or Twilio's per-code guess limit), `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
 | `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
@@ -813,6 +813,29 @@ hourly cron at deploy time, so the fallback is never automatic: switching
   faster).
 - Every message names the studio and the sender ("Nail Spa: ...") and never
   contains the address except in the day-before reminder.
+- **In code** ([ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md)):
+  `src/lib/providers/twilioVerify.ts` and `twilioSms.ts` call the REST API with
+  `fetch` and basic auth (no SDK); texts are sent with `MessagingServiceSid`.
+  Error codes map to ours: Verify check 20404 → `code_expired`, 60202 or
+  20429 → `429 too_many_codes`; Verify start 21211/21614/60200/60205 → a logged
+  `bad_number`, 60203 → a logged `too_many_codes`, any other refusal logged
+  (all still `{sent: true}`); a text's 21610 → `smsOptedOutAt` set, the notice
+  `sent` with `lastError "opted_out"`, later texts skipped. Only the numeric
+  code is ever logged or stored, since Twilio's message text can repeat the
+  number. A refusal is any 4xx, including a 403 (Geo permissions and Fraud
+  Guard can answer 403); wrong credentials (401 or 20003), 5xx, timeouts, and
+  a 20404 on *start* (only a wrong `TWILIO_VERIFY_SERVICE_SID` can cause it)
+  throw.
+- **Missing configuration.** A production build (`VERCEL_ENV=production`)
+  without `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`
+  and `TWILIO_MESSAGING_SERVICE_SID` fails in `scripts/vercel-build.mjs`,
+  before the schema push, so it is never promoted. A running server without
+  them (a preview, a local `SMS_PROVIDER=twilio`) only warns at start and
+  every route that doesn't text keeps working; each code or text then fails
+  before any request, naming what is missing.
+- **Twilio console settings, not code:** Verify max 5 check attempts per
+  verification, a per-number send rate limit, Fraud Guard on, Geo permissions
+  US only; Messaging Service with Advanced Opt-Out on.
 
 ---
 
@@ -931,7 +954,9 @@ Nothing secret is ever in the iOS binary: the app holds only its session token.
 `scripts/vercel-build.mjs` runs `prisma db push --accept-data-loss` **only when
 `VERCEL_ENV === 'production'`** and before `next build`, so code and schema move
 together (Roughly's 2026-08-26 incident). Keep that guard; it is what stops a
-PR preview from reshaping production. Schema changes must be additive; a drop
+PR preview from reshaping production. In the same branch, before the push, it
+fails the build unless all four `TWILIO_*` variables are set (§6.3,
+[ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md)). Schema changes must be additive; a drop
 or rename needs a written plan and the owner's OK.
 
 ---
@@ -1398,8 +1423,8 @@ Anthropic SDK directly.
 
 | Seam | Interface | Real | Fake (local default) |
 |---|---|---|---|
-| Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify | Logs; accepts **`000000`** only |
-| Texts | `sendText(phone, body, key)` | Twilio Messaging Service | Console + dev outbox |
+| Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify (`providers/twilioVerify.ts`, REST via `fetch`) | Logs; accepts **`000000`** only |
+| Texts | `sendText(phone, body, key)` | Twilio Messaging Service (`providers/twilioSms.ts`, REST via `fetch`) | Console + dev outbox |
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
 | AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage`, recorded as the model it sent (`LLM_MODEL`) |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
@@ -1417,7 +1442,11 @@ In code: `getProviders()` from `src/lib/providers/index.ts` returns
 values are `twilio`, `apns` and `anthropic`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
-value refuses to start. A lint rule (`no-restricted-imports` in
+value refuses to start. A real provider missing its variables only warns at
+start (`providerConfigWarnings`): refusing would take down every route,
+including the ones the live app calls that never text. The production build
+refuses it instead, and each send refuses it on its own
+([ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md), §6.3). A lint rule (`no-restricted-imports` in
 `eslint.config.mjs`) keeps `twilio`, `@anthropic-ai/sdk` and `node:http2` out of
 everything but `src/lib/providers/**` and `src/lib/push.ts`.
 

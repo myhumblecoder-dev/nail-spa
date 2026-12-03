@@ -25,9 +25,25 @@ import { execSync } from 'node:child_process'
 
 const run = (command) => execSync(command, { stdio: 'inherit' })
 
+// Production texts through Twilio (ADR 0104). A production build without these
+// fails here, before the schema push, so it is never promoted; the server
+// itself only warns, because failing at start would take down every route.
+// The same list as TWILIO_ENV in src/lib/providers/twilio.ts.
+const TWILIO_ENV = [
+  'TWILIO_ACCOUNT_SID',
+  'TWILIO_AUTH_TOKEN',
+  'TWILIO_VERIFY_SERVICE_SID',
+  'TWILIO_MESSAGING_SERVICE_SID',
+]
+
 run('prisma generate')
 
 if (process.env.VERCEL_ENV === 'production') {
+  const missing = TWILIO_ENV.filter((name) => !process.env[name]?.trim())
+  if (missing.length > 0) {
+    console.error(`production build refused: set ${missing.join(', ')} in Vercel (Production scope)`)
+    process.exit(1)
+  }
   console.log('production build: pushing schema before the code that reads it')
   run('prisma db push --accept-data-loss')
 } else {
