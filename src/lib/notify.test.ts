@@ -412,6 +412,33 @@ describe('notify: owner alerts', () => {
     expect(list({ to: '+15555550100' })[0].body).toMatch(/^Nail Spa: New request/)
   })
 
+  it('texts the owner the unpaid nudge only when she has no device (S11.3)', async () => {
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [] }) as never)
+
+    const result = await notify('persona_owner', 'owner_unpaid_nudge', {
+      key: 'unpaid:2026-12-04',
+      data: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
+    })
+
+    expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
+    expect(list({ to: '+15555550100' })[0].body).toBe('Nail Spa: Payment. Did Kara pay today? Tap to mark it.')
+  })
+
+  it('pushes the owner the unpaid nudge, with no text, when she has a device', async () => {
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [device] }) as never)
+
+    const result = await notify('persona_owner', 'owner_unpaid_nudge', {
+      key: 'unpaid:2026-12-04',
+      data: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
+    })
+
+    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
+    expect(list({ to: '+15555550100' })).toEqual([])
+    expect(list({ to: 'tok-kara' })[0]).toMatchObject({ route: '/owner/today' })
+  })
+
   it('does not text the owner a new-booking alert when she has no device', async () => {
     db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
       args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [] }) as never)
@@ -428,7 +455,7 @@ describe('notify: owner alerts', () => {
     db.user.findFirst.mockResolvedValue(null)
 
     await expect(
-      notifyOwner('owner_unpaid_nudge', { key: 'unpaid:2026-12-04', data: { clientId: 'persona_l1', clientName: 'Kara' } })
+      notifyOwner('owner_unpaid_nudge', { key: 'unpaid:2026-12-04', data: { clientId: 'persona_l1', clientName: 'Kara', count: 1 } })
     ).resolves.toEqual({ status: 'skipped', reason: 'no_recipient' })
   })
 })
@@ -507,7 +534,7 @@ const samples: { [E in NotifyEvent]: EventData[E] } = {
   owner_booking_cancelled: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-04' },
   owner_new_message: { clientId: 'persona_l1', clientName: 'Kara Lee', text: 'Running late' },
   owner_briefing: { date: '2026-12-04', visit: null, notes: 0 },
-  owner_unpaid_nudge: { clientId: 'persona_l1', clientName: 'Kara Lee' },
+  owner_unpaid_nudge: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
   sign_in_added: {},
   owner_sign_in_added: {},
 }

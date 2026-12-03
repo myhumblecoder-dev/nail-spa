@@ -24,7 +24,7 @@
 // | owner_booking_cancelled      | owner  | -          | yes  | /owner/calendar/<date>    |
 // | owner_new_message            | owner  | -          | yes  | /owner/threads/<clientId> |
 // | owner_briefing               | owner  | if no push | yes  | /owner/briefing/<date>    |
-// | owner_unpaid_nudge           | owner  | -          | yes  | /owner/today              |
+// | owner_unpaid_nudge           | owner  | if no push | yes  | /owner/today              |
 // | sign_in_added                | member | yes        | -    | -                         |
 // | owner_sign_in_added          | owner  | -          | yes  | /owner/today              |
 //
@@ -71,7 +71,7 @@ export type EventData = {
   owner_booking_cancelled: { clientId: string; clientName: string; date: string }
   owner_new_message: { clientId: string; clientName: string; text: string }
   owner_briefing: { date: string; visit: BriefingVisit | null; notes: number }
-  owner_unpaid_nudge: { clientId: string; clientName: string }
+  owner_unpaid_nudge: { clientId: string; clientName: string; count: number }
   sign_in_added: Record<string, never>
   owner_sign_in_added: Record<string, never>
 }
@@ -189,7 +189,8 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
   owner_unpaid_nudge: ownerPush(
     (_s, d) => copy.unpaidNudgePush(d),
     () => appRoute.ownerToday,
-    { aboutClient: (d) => d.clientId }
+    // Without a device Yoyo would never hear about it (ADR 0100).
+    { smsFallback: true, aboutClient: (d) => d.clientId }
   ),
   sign_in_added: textOnly((s) => copy.signInAddedText(s)),
   owner_sign_in_added: ownerPush(

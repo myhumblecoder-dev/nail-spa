@@ -260,7 +260,7 @@ curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-typ
 |---|---|
 | Day-before reminder (with address) | ≥ 17:00 the day before a `BOOKED` booking |
 | Owner evening briefing | ≥ 19:00 |
-| Unpaid nudge (owner push) | ≥ 18:00 on a day with a completed, unpaid booking |
+| Unpaid nudge (owner push; a text only if Yoyo has no device) | ≥ 18:00 on a day with a completed, unpaid booking, or one still `BOOKED` past its end (e.g. Kara's day, 18:05) |
 | Request deadline | after Priya's `deadlineAt` (seed: 47 h after seeding): she goes to Yoyo's Requests and Yoyo gets "New request" |
 | Lost member ask | any time before Priya's deadline: the seed sends no ask, so the first tick texts Kara "Priya Shah has asked to join and says you know each other" |
 

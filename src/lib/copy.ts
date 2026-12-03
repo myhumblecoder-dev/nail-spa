@@ -171,8 +171,15 @@ export function briefingPush(v: { visit: BriefingVisit | null; notes: number }):
   }
 }
 
-export function unpaidNudgePush(v: { clientName: string }): PushCopy {
-  return { title: 'Payment', body: `Did ${firstName(v.clientName)} pay today? Tap to mark it.` }
+/**
+ * ux-design §6.2 words one visit. A one-chair day has one (dayHold), but the
+ * count is what was found, so two or more name the first and count the rest.
+ */
+export function unpaidNudgePush(v: { clientName: string; count: number }): PushCopy {
+  const name = firstName(v.clientName)
+  if (v.count <= 1) return { title: 'Payment', body: `Did ${name} pay today? Tap to mark it.` }
+  const others = v.count - 1
+  return { title: 'Payment', body: `Did ${name} and ${others} other${others === 1 ? '' : 's'} pay today? Tap to mark them.` }
 }
 
 /** The owner's own devices hear about a sign-in added to her account (ADR 0086). */

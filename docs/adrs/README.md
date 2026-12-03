@@ -89,7 +89,7 @@ link to it.
 | [0072](0072-web-colours-only-ux-tokens.md) | Website colours come only from the ux tokens; Tailwind's default palette is removed | Accepted | Web UI |
 | [0073](0073-host-prefixed-session-cookie.md) | The web session cookie is `__Host-ns_session` wherever it is Secure | Accepted | Auth & security |
 | [0074](0074-removed-members-refused-by-default.md) | `requireSignedIn` refuses removed members unless a route opts in | Accepted | Auth & security |
-| [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted; member-ask retries amended by 0098 | Integrations |
+| [0075](0075-notify-channels-retries-and-partial-delivery.md) | `notify()` owns channels; a retry re-claims a failed key and sends only the channels still owed | Accepted; member-ask retries amended by 0098; owner text fallback amended by 0100 | Integrations |
 | [0076](0076-ui-tests-seed-without-reset.md) | The iOS UI-test harness seeds without a reset and runs its own server on a chosen port | Accepted | Process |
 | [0077](0077-client-booking-writes-keys-and-upcoming.md) | Client booking writes: a change count names each change, sends follow the commit, upcoming starts today | Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md) | Data & time |
 | [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md) | A blocked identity's sign-in gets the removed answer with a token that authenticates nothing | Accepted | Auth & security |
@@ -108,3 +108,4 @@ link to it.
 | [0095](0095-request-card-built-in-two-idempotent-steps.md) | The request card is built in two repeatable steps and a sweep finishes it; the model answers `{summary}` or nothing | Accepted | Integrations |
 | [0097](0097-owner-request-decisions.md) | Owner request decisions: admit only a PENDING requester, user row first; `decidedAt` marks Yoyo's decisions | Accepted | Data & time |
 | [0098](0098-cron-tick-jobs-and-request-deadlines.md) | The cron tick's jobs: request deadlines finish every stuck request, lost member asks are re-sent, every step a conditional update or a keyed send | Accepted | Integrations |
+| [0100](0100-reminder-and-unpaid-nudge-jobs.md) | The evening jobs: tomorrow's reminder from 17:00, one unpaid nudge a day from 18:00, texted to Yoyo only when she has no device | Accepted | Integrations |

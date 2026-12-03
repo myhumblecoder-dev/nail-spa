@@ -45,7 +45,7 @@ const push: Record<string, copy.PushCopy> = {
   ownerCancellation: copy.ownerCancellationPush({ clientName: 'Jamie Ortiz', date: '2026-12-04' }),
   ownerMessage: copy.ownerMessagePush({ clientName: 'Jamie Ortiz', text: 'Running 5 min late' }),
   briefing: copy.briefingPush({ visit: { clientName: 'Jamie Ortiz', startMinute: 630, serviceName: 'Gel manicure' }, notes: 1 }),
-  unpaidNudge: copy.unpaidNudgePush({ clientName: 'Jamie Ortiz' }),
+  unpaidNudge: copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 1 }),
   reminder: copy.reminderPush({ startMinute: 630, serviceName: 'Gel manicure' }),
   messageFromOwner: copy.messageFromOwnerPush(studio, { text: 'See you soon' }),
   memberAsk: copy.memberAskPush({ requesterName: 'Kara Lee' }),
@@ -172,6 +172,16 @@ describe('push copy (ux-design §6.2)', () => {
     expect(
       copy.briefingPush({ visit: { clientName: 'Jamie', startMinute: 600, serviceName: 'Spa pedicure' }, notes: 0 }).body
     ).toBe('Jamie at 10:00am — Spa pedicure.')
+  })
+
+  it('unpaid nudge: more than one visit names the first and counts the rest', () => {
+    expect(copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 2 })).toEqual({
+      title: 'Payment',
+      body: 'Did Jamie and 1 other pay today? Tap to mark them.',
+    })
+    expect(copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 3 }).body).toBe(
+      'Did Jamie and 2 others pay today? Tap to mark them.'
+    )
   })
 
   it('message previews are the first 100 characters', () => {
