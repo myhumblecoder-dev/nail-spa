@@ -214,6 +214,55 @@ describe('notify: failures leave evidence', () => {
     })
   })
 
+  it('Twilio 21610 settles the text: the Notice is sent with lastError "opted_out", not failed (ADR 0104)', async () => {
+    sendText.mockResolvedValue({ ok: false, optedOut: true, error: 'opted_out' })
+
+    const result = await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
+
+    expect(result).toEqual({ status: 'sent', channels: [] })
+    expect(markSent).toHaveBeenCalledWith(expect.any(String), 'opted_out')
+    expect(markFailed).not.toHaveBeenCalled()
+  })
+
+  it('a STOP on the text does not hold back a push that got through, and is not owed again', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    sendText.mockResolvedValue({ ok: false, optedOut: true, error: 'opted_out' })
+
+    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
+      key: 'cancel:b1',
+      data: { bookingId: 'b1', date: '2026-12-04' },
+    })
+
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
+    expect(markSent).toHaveBeenCalledWith(expect.any(String), 'opted_out')
+  })
+
+  it('a STOP on the text with a failed push owes only the push', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    sendText.mockResolvedValue({ ok: false, optedOut: true, error: 'opted_out' })
+    sendPush.mockResolvedValue({ ok: false, unregistered: false, error: '500' })
+
+    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
+      key: 'cancel:b1',
+      data: { bookingId: 'b1', date: '2026-12-04' },
+    })
+
+    expect(result.status).toBe('failed')
+    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'sms: opted_out; push: 500', 'push')
+  })
+
+  it('after a STOP, the next text to that person is skipped', async () => {
+    sendText.mockResolvedValueOnce({ ok: false, optedOut: true, error: 'opted_out' })
+    await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
+    const stoppedAt = db.user.update.mock.calls[0][0].data.smsOptedOutAt as Date
+    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: stoppedAt } as never)
+
+    const later = await notify('persona_l1', 'booking_paused', { key: 'paused:b1', data: {} })
+
+    expect(later).toEqual({ status: 'skipped', reason: 'no_channel' })
+    expect(sendText).toHaveBeenCalledTimes(1)
+  })
+
   it('drops a device token APNs says is gone', async () => {
     db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
     sendPush.mockResolvedValue({ ok: false, unregistered: true, error: '410' })

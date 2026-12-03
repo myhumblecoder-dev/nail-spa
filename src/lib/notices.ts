@@ -83,10 +83,15 @@ export async function claim(key: string, channel: NoticeChannel): Promise<Notice
   return prisma.notice.findUnique({ where: { key } })
 }
 
-export async function markSent(id: string): Promise<void> {
+/**
+ * `note`: why a channel was settled without being delivered (`opted_out`
+ * when Twilio says the number replied STOP, ADR 0104). Kept in `lastError` so
+ * the ledger still shows it; otherwise cleared.
+ */
+export async function markSent(id: string, note?: string): Promise<void> {
   await prisma.notice.update({
     where: { id },
-    data: { status: 'sent', attempts: { increment: 1 }, sentAt: now(), lastError: null },
+    data: { status: 'sent', attempts: { increment: 1 }, sentAt: now(), lastError: note?.slice(0, ERROR_CHARS) ?? null },
   })
 }
 

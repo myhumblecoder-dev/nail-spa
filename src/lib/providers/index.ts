@@ -3,7 +3,10 @@ import { fakePush } from './fake/push'
 import { fakeSms } from './fake/sms'
 import { fakeVerify } from './fake/verify'
 import { anthropicLlm } from './anthropic'
-import { apnsPush, twilioSms, twilioVerify } from './real'
+import { apnsPush } from './real'
+import { missingTwilioEnv } from './twilio'
+import { twilioSms } from './twilioSms'
+import { twilioVerify } from './twilioVerify'
 import type { Providers } from './types'
 
 export type * from './types'
@@ -41,6 +44,18 @@ export function selectProviders(env: Env): Providers {
     push: fakeApns ? fakePush : apnsPush,
     llm: fakeAnthropic ? fakeLlm : anthropicLlm,
   }
+}
+
+/**
+ * Server start (src/instrumentation.ts): the chosen real providers must have
+ * their configuration, so a production missing a Twilio variable refuses to
+ * start instead of failing the first person who asks for a code (ADR 0104).
+ * Not run at module load: `next build` imports the routes, and a build needs
+ * no secrets.
+ */
+export function assertProviderConfig(env: Env): void {
+  const missing = selectProviders(env).sms === twilioSms ? missingTwilioEnv(env) : []
+  if (missing.length > 0) throw new Error(`SMS_PROVIDER=twilio needs ${missing.join(', ')}`)
 }
 
 // Chosen once, when the module loads, so a bad production config throws at

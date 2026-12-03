@@ -1,8 +1,10 @@
-// Runs once when a Next.js server starts. Loading the providers module here
-// makes a misconfigured production (a `fake` provider) refuse to start instead
-// of failing on the first text it tries to send (ADR 0056).
+// Runs once when a Next.js server starts (not during `next build`). Loading
+// the providers module makes a production with a `fake` provider refuse to
+// start (ADR 0056); assertProviderConfig does the same for a real provider
+// missing its variables (ADR 0104), instead of failing on the first send.
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
-    await import('@/lib/providers')
+    const { assertProviderConfig } = await import('@/lib/providers')
+    assertProviderConfig(process.env)
   }
 }

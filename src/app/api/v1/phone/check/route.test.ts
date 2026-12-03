@@ -212,6 +212,14 @@ describe('POST /api/v1/phone/check', () => {
     expect(checkVerification).not.toHaveBeenCalled()
   })
 
+  it('is 429 too_many_codes when Twilio says the code has had too many guesses (60202)', async () => {
+    checkVerification.mockResolvedValue({ approved: false, tooManyAttempts: true })
+    const res = await post(good)
+    expect(res.status).toBe(429)
+    await expect(res.json()).resolves.toMatchObject({ error: 'too_many_codes' })
+    expect(mockClaim).not.toHaveBeenCalled()
+  })
+
   it('is 400 code_expired when there is no live code', async () => {
     checkVerification.mockResolvedValue({ approved: false, expired: true })
     const res = await post(good)

@@ -4,11 +4,17 @@
 
 export type StartVerificationResult = { ok: boolean; error?: string }
 /**
- * `expired`: there is no live verification for the number (Twilio answers 404:
- * expired, already approved, or out of attempts), so the person needs a new
- * code rather than another guess.
+ * `expired`: there is no live verification for the number (Twilio answers
+ * 20404: expired, already approved, or cancelled), so the person needs a new
+ * code rather than another guess. `tooManyAttempts`: Twilio's per-code guess
+ * limit was hit (60202); the route answers `429 too_many_codes`.
  */
-export type CheckVerificationResult = { approved: boolean; expired?: boolean; error?: string }
+export type CheckVerificationResult = {
+  approved: boolean
+  expired?: boolean
+  tooManyAttempts?: boolean
+  error?: string
+}
 
 /** Phone codes (Twilio Verify). We never generate or store a code ourselves. */
 export interface VerifyProvider {

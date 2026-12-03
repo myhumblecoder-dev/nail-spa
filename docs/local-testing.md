@@ -294,6 +294,15 @@ curl -s -X POST localhost:3000/api/dev/notify -H 'content-type: application/json
 # The same key again → {"status":"skipped","reason":"duplicate"}: one outbox entry.
 ```
 
+**STOP (opt-out).** The fake text provider treats `+15005550004` (Twilio's
+magic number for an opted-out recipient) as a number that replied STOP: it
+answers like Twilio's 21610 and records nothing in the outbox. Give a persona
+that number (`UPDATE "User" SET phone = '+15005550004' WHERE id = 'persona_l1'`
+in your database), send her any text through the notify route, and see
+`{"status":"sent","channels":[]}`, her `smsOptedOutAt` set, the `Notice` row
+`sent` with `lastError` `opted_out`, and the next text `skipped` with
+`no_channel` (ADR 0104). Re-seed to undo.
+
 `to` is a user id or `{"phone": "+1555…"}`; `event` is any row of the table at
 the top of `src/lib/notify.ts`, and `data` its fields (the `EventData` type).
 The key stays in the `Notice` table, so pick a fresh one per try (or delete
@@ -357,6 +366,17 @@ number — the seeded `555-01xx` numbers are fictional), `LLM_PROVIDER=anthropic
 with `ANTHROPIC_API_KEY`, real Apple/Google sign-in with the Debug client IDs.
 Real push needs a physical device. Universal links (`https://…/i/…`) need the
 real domain, so they are checked on TestFlight; locally `nailspa://` stands in.
+
+`SMS_PROVIDER=twilio` needs all four of `TWILIO_ACCOUNT_SID`,
+`TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID` and
+`TWILIO_MESSAGING_SERVICE_SID` in `.env.local`, or `pnpm dev` refuses to start
+(ADR 0104). Per Twilio's docs, its test credentials and magic numbers (`+15005550006`) work
+only for the Messages API, and only with a `From` number rather than a
+Messaging Service, so they cannot exercise these providers as configured;
+Verify has no test credentials at all. A real check therefore needs the
+owner's live credentials and your own number, and is an "Ask first" action.
+Everything else about these providers is covered by
+`src/lib/providers/twilio{Verify,Sms}.test.ts` against a mocked `fetch`.
 
 ## Why this exists
 

@@ -70,6 +70,15 @@ describe('markSent / markFailed', () => {
     })
   })
 
+  it('markSent can keep a note on a send that is settled without delivery (STOP, ADR 0104)', async () => {
+    await markSent('n1', 'opted_out')
+
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { status: 'sent', attempts: { increment: 1 }, sentAt: expect.any(Date), lastError: 'opted_out' },
+    })
+  })
+
   it('markFailed records the attempt and the error, trimmed to fit a log line', async () => {
     await markFailed('n1', 'x'.repeat(2000))
 
