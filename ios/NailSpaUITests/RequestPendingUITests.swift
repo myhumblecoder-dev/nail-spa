@@ -6,8 +6,9 @@ import XCTest
 ///
 /// Nina's test spends her one request ever (`JoinRequest.requesterId` is
 /// unique), so it needs the fresh seed `scripts/ios-test.sh ui` makes. It
-/// runs after PersonaLaunchUITests (XCTest runs classes in name order), which
-/// needs Nina still at her phone step.
+/// runs after OnboardingUITests (XCTest runs classes in name order), which
+/// takes Nina through her phone and terms on the real screens; run alone, it
+/// drives those screens itself.
 final class RequestPendingUITests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -28,10 +29,9 @@ final class RequestPendingUITests: XCTestCase {
 
     /// Nina, past her phone and terms, asks with the phrase and two names
     /// that match nobody, and lands on the same "Request sent" as anyone.
-    func testNewcomerSendsARequestAndSeesRequestSent() throws {
-        try bringNinaToTheDoor()
-
+    func testNewcomerSendsARequestAndSeesRequestSent() {
         let app = UITestApp.launch(as: "persona_newcomer")
+        UITestOnboarding.bringToTheDoor(app, name: "Nina Park", number: "5555550104")
         let phrase = app.textFields["join.phrase"]
         XCTAssertTrue(phrase.waitForExistence(timeout: UITestApp.timeout), "no join form")
         XCTAssertTrue(app.staticTexts["Request to join"].exists)
@@ -61,22 +61,6 @@ final class RequestPendingUITests: XCTestCase {
     }
 
     // MARK: - Helpers
-
-    /// The phone and terms steps have no screens yet (S3.x builds them), so
-    /// Nina goes through them on the API, as those screens will: the dev
-    /// verify fake takes 000000.
-    private func bringNinaToTheDoor() throws {
-        let nina = try UITestAPI.signIn("persona_newcomer")
-        let start = try nina.call("POST", "/api/v1/phone/start", body: ["phone": "+15555550104"])
-        XCTAssertEqual(start.status, 200, "phone/start: \(start.json)")
-        let check = try nina.call("POST", "/api/v1/phone/check", body: ["phone": "+15555550104", "code": "000000", "name": "Nina Park"])
-        XCTAssertEqual(check.status, 200, "phone/check: \(check.json)")
-        let me = try nina.call("GET", "/api/v1/me")
-        let version = try XCTUnwrap(me.json["termsVersionRequired"] as? Int)
-        let terms = try nina.call("POST", "/api/v1/terms/accept", body: ["version": version])
-        XCTAssertEqual(terms.status, 200, "terms/accept: \(terms.json)")
-        XCTAssertEqual(try nina.call("GET", "/api/v1/me").json["stage"] as? String, "needs_door")
-    }
 
     private func text(containing fragment: String, in app: XCUIApplication) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch

@@ -46,9 +46,8 @@ final class PersonaLaunchUITests: XCTestCase {
         assertText(launch(as: "persona_requester"), "Thanks, Priya.")
     }
 
-    func testNewcomerStartsAtVerifyPhone() {
-        assertText(launch(as: "persona_newcomer"), "Verify your phone")
-    }
+    // Nina (persona_newcomer) starting at "Verify your phone" is checked by
+    // OnboardingUITests, which runs before this class and moves her on.
 
     /// ADR 0069: the neutral screen, with only Sign out.
     func testRemovedSeesTheNeutralScreen() {

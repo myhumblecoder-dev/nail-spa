@@ -359,13 +359,17 @@ checkout's) it stops before seeding; run
 seed** (the script seeds before it runs; the seed also empties `RateLimit`, so
 phone/start's per-number limit never carries over between runs):
 
-- `RequestPendingUITests` takes Nina through phone and terms on the API and
-  sends her one request ever (`JoinRequest.requesterId` is unique).
+- `OnboardingUITests` takes Nina through her phone step (a code to Rae's
+  number first, then hers, a wrong code, then `000000`) and terms on the
+  real screens, to the join form.
+- `RequestPendingUITests` sends Nina's one request ever
+  (`JoinRequest.requesterId` is unique). It finds her at the join form after
+  `OnboardingUITests`; run alone, it drives the phone and terms screens itself.
 - `VouchUITests` answers Kara's one ask (`conf_priya_kara`), which is final and
   hands Priya's request to Yoyo.
 - They depend on XCTest running classes in name order (the default; the scheme
-  does not randomise): `PersonaLaunchUITests` checks Nina still at "Verify your
-  phone" before `RequestPendingUITests` moves her on, and `OwnerApprovesUITests`
+  does not randomise): `OnboardingUITests` needs Nina still at "Verify your
+  phone", so it runs before anything moves her on, and `OwnerApprovesUITests`
   and `PushRouteUITests` read `req_priya` before `VouchUITests` answers it.
   Running one of those classes alone, or the suite twice without re-seeding,
   fails for that reason, not because of a bug. Re-run `pnpm db:seed` (or

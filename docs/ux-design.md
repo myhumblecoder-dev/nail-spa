@@ -467,7 +467,10 @@ Lock-screen privacy: client pushes never include the address; owner message prev
 | Change/cancel on the day | Your visit is today, so please message Yoyo to change it. |
 | Wrong code (phone) | That code didn't work. Check the text and try again. |
 | Code expired | That code has expired. **Send a new one** |
-| Phone in use | That number's already linked to another account. Message us at {support} if that's wrong. |
+| Too many codes or tries (any phone-step limit, ADR 0086) | That's a lot of tries. Please wait a while and try again. |
+| Phone in use | That number's already linked to another account. Message us at {support} if that's wrong. (The app says "Message us if that's wrong." until it has a support address, ADR 0107.) |
+| Number can't be used (an admitted member typing a blocked number) | That number can't be used. Message us if that's wrong. |
+| Terms changed while on screen | The terms were just updated. Please read them again. |
 | Generic network | Something went wrong on our side. Please try again. |
 | Invite: friend is level-2 trying to invite | (never shown — no entry point) |
 | Invite link can't be used (expired, used, revoked, unknown, or sent to a different number) | This invite link isn't working. Ask your friend to send you a new one. |
