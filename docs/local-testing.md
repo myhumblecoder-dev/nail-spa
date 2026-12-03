@@ -233,7 +233,24 @@ pause lifts, and the client gets no text.
 **Removal** — as Yoyo: People › Clients → Mia → Remove client. Mia's bookings are cancelled, her
 sessions end, and signing in as Mia shows the removed screen.
 
-**Account deletion** — as any client: Account → Delete account.
+**Account deletion** — as any client: Account → Delete account. With `curl`,
+as Kara:
+
+```bash
+TOKEN=$(curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' \
+  -d '{"persona":"persona_l1"}' | jq -r .token)
+curl -s -X DELETE localhost:3000/api/v1/me -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"confirm":"DELETE","appleAuthorizationCode":"x"}'
+# {"ok":true}. Her token is dead (GET /api/v1/me → 401); her tomorrow visit is
+# CANCELLED by SYSTEM and the day free; Yoyo's "Cancelled" push is in the outbox.
+```
+
+The Apple revoke happens only for someone with an Apple sign-in (seeded
+personas have none: sign in with a testkit Apple token and verify a persona's
+number first to link one). The fake records a `revoke` entry in the outbox; the
+code `fail` makes it fail instead. Either way the outcome is the `Notice` row
+`apple-revoke:<userId>`. Yoyo gets `400 owner_cannot_delete`. Re-seed to bring
+Kara back; until then `/api/dev/signin` answers 404 for her persona.
 
 ## 4. Time travel and cron jobs
 

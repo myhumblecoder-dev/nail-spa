@@ -7,13 +7,14 @@ import { now } from '@/lib/clock'
 
 export const OUTBOX_LIMIT = 500
 
-export type OutboxKind = 'sms' | 'push' | 'verify'
+/** `revoke`: a Sign in with Apple token revoked on account deletion (fake only). */
+export type OutboxKind = 'sms' | 'push' | 'verify' | 'revoke'
 
 export type OutboxEntry = {
   /** ISO instant from the clock, so entries line up with the dev clock. */
   at: string
   kind: OutboxKind
-  /** A phone number for sms/verify; the device token for push. */
+  /** A phone number for sms/verify; the device token for push; `appleid.apple.com` for revoke. */
   to: string
   body: string
   route?: string

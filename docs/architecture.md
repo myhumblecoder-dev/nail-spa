@@ -397,8 +397,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set the session cookie (`sessionCookie`), 303 back |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
 | `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo, bookingPaused}` (`meDto`; `phoneMasked` like `•••-•••-0101`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`) |
-| `PATCH /api/v1/me` | S | Change name |
-| `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
+| `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60, the phone step's rule) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. A phone change is `phone/start` + `phone/check` |
+| `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1), clearing the session cookie on the website. `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked after the commit, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
 | `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
 | `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes` (our limits, or Twilio's per-code guess limit), `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
@@ -499,6 +499,16 @@ The invariants that matter:
   nameless row; the tree keeps its shape. This satisfies App Store 5.1.1(v)
   (personal data removed) without `SetNull` silently erasing who invited whom.
   `Booking.client` is `onDelete: Restrict` so a hard delete fails loudly.
+  `src/lib/deletion.ts` (`deleteAccount(userId, now, {appleAuthorizationCode})`)
+  does it in one transaction under the phone-claim lock and the user's row
+  lock. It also deletes the person's own join request and clears the note on
+  their vouch answers (the YES/NO stays), and clears `phoneVerifiedAt` and
+  `smsOptedOutAt`. Upcoming means what removal cancels (`BOOKED`, not yet
+  started), through `bookingService.cancelForRemoval`; Yoyo gets the usual
+  "Cancelled" push for each after the commit. `BlockedIdentity` rows are never
+  touched. The owner can't delete herself (`owner_cannot_delete`): the
+  bootstrap is inert once an owner existed, so the studio would have none
+  ([ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)).
 - One `JoinRequest` per user, ever (`requesterId @unique`).
 
 ### 5.2 Booking
@@ -942,7 +952,7 @@ iOS-only costly endpoint ever appears.
 | `CRON_SECRET` | Vercel sends it as the cron bearer. |
 | `TWILIO_*` | Account SID, auth token (or API key), Verify service SID, Messaging Service SID. |
 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). |
-| `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5). |
+| `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`; client = `AUTH_APPLE_BUNDLE_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5, `src/lib/providers/appleRevoke.ts`). Missing in production: each deletion still succeeds and records the revoke as `failed` / `not_configured`. |
 | `ANTHROPIC_API_KEY` | |
 
 Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
@@ -1112,6 +1122,14 @@ first. Session token in the Keychain,
   Sign in with Apple **key** (`.p8`, does not expire — it is the *client secret*
   JWT that expires, and we mint it per call). Web-only Apple users: revoke is
   best-effort. Confirm against current App Review guidance in M5.
+  Built (S12.1, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)):
+  the revoke runs **after** the deletion commits, only for a user with an
+  Apple `Account`; it exchanges the code at `/auth/token` and revokes the
+  refresh token at `/auth/revoke`. Its outcome is one `Notice` row
+  (`apple-revoke:<userId>`, channel `apple`, `sent` or `failed` with an error
+  code such as `no_code` or `token_invalid_grant`, never the code). A failure
+  never blocks or undoes the deletion and is not retried: the code is
+  single-use.
 - `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
   name, email, phone number, user content (messages), customer support. Declare
   `UserDefaults` (`CA92.1`) only if it is used. Must match App Store Connect's
@@ -1427,9 +1445,10 @@ Anthropic SDK directly.
 | Texts | `sendText(phone, body, key)` | Twilio Messaging Service (`providers/twilioSms.ts`, REST via `fetch`) | Console + dev outbox |
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
 | AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage`, recorded as the model it sent (`LLM_MODEL`) |
+| Apple revoke | `revoke(authorizationCode, now)` → `{ok, error?}`, never throws | Apple's `/auth/token` + `/auth/revoke` (`providers/appleRevoke.ts`, `fetch`, client secret minted per call) | Dev outbox entry of kind `revoke`; the code `fail` answers `token_invalid_grant`, so the failure path runs locally |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
-Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER` = `fake` | real):
+Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER`, `APPLE_REVOKE_PROVIDER` = `fake` | real):
 default is **fake when `NODE_ENV !== 'production'`**, real otherwise. In
 production a `fake` value **throws at startup** — a misconfigured production
 must fail loudly, not text nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
@@ -1437,9 +1456,9 @@ fake. Locally each real provider can be switched on singly (e.g.
 `SMS_PROVIDER=twilio` with a test number) to check that integration.
 
 In code: `getProviders()` from `src/lib/providers/index.ts` returns
-`{verify, sms, push, llm}`, chosen once when the module loads.
+`{verify, sms, push, llm, appleRevoke}`, chosen once when the module loads.
 `SMS_PROVIDER` covers both phone codes and texts (both are Twilio); the real
-values are `twilio`, `apns` and `anthropic`, and any other value throws rather
+values are `twilio`, `apns`, `anthropic` and `apple`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
 value refuses to start. A real provider missing its variables only warns at

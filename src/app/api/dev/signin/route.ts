@@ -18,9 +18,10 @@ export const POST = devOnly(async (request: Request) => {
   const { persona } = parsed.data
   if (!persona.startsWith('persona_')) return Response.json({ error: 'unknown_persona' }, { status: 400 })
 
-  const user = await prisma.user.findUnique({ where: { id: persona }, select: { id: true } })
-  // Not seeded yet: `pnpm db:seed`.
-  if (!user) return Response.json({ error: 'unknown_persona' }, { status: 404 })
+  const user = await prisma.user.findUnique({ where: { id: persona }, select: { id: true, status: true } })
+  // Not seeded yet (`pnpm db:seed`), or the persona deleted their account: a
+  // tombstone's session would authenticate nothing anyway (ADR 0040).
+  if (!user || user.status === 'DELETED') return Response.json({ error: 'unknown_persona' }, { status: 404 })
 
   const { sessionToken } = await createBearerSession(user.id)
   return Response.json({ token: sessionToken }, { headers: { 'set-cookie': sessionCookie(sessionToken) } })

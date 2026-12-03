@@ -66,9 +66,25 @@ export interface LlmProvider {
   complete(purpose: string, input: LlmInput): Promise<LlmResult>
 }
 
+/**
+ * `error` is a short code safe to store (Apple's error name or an HTTP
+ * status), never the authorization code or a token.
+ */
+export type AppleRevokeResult = { ok: boolean; error?: string }
+
+/**
+ * Sign in with Apple token revocation on account deletion (ADR 0041): the
+ * app's fresh `authorizationCode` is exchanged and its token revoked. Never
+ * throws: a failure is the caller's to record, and never blocks deletion.
+ */
+export interface AppleRevokeProvider {
+  revoke(authorizationCode: string, now: Date): Promise<AppleRevokeResult>
+}
+
 export type Providers = {
   verify: VerifyProvider
   sms: SmsProvider
   push: PushProvider
   llm: LlmProvider
+  appleRevoke: AppleRevokeProvider
 }

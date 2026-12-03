@@ -25,6 +25,12 @@ function fail(status: number, error: string, message?: string) {
  * approved nothing about the number is looked up, so a wrong code reads the
  * same for every number (ADR 0037).
  *
+ * A phone change by an admitted member is this same step (S12.1): a free
+ * number becomes theirs and they stay active; another live member's number
+ * is `409 phone_in_use`, a blocked one `403 phone_unavailable`, and either
+ * leaves everything as it was (ADR 0086). Linking applies only to an empty
+ * PENDING caller.
+ *
  * Answers `{me}`; after a link, the session is re-issued for the member:
  * `{token, expires, me}` for the app, the session cookie for the website.
  */
