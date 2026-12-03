@@ -673,7 +673,8 @@ export async function runRequestDeadlines(
   // 5. Every card still owed, this tick's and any earlier build that failed.
   const cards = await buildMissingCards(now, async (id, at) => {
     const result = await build(id, at)
-    if (result === 'skipped') t.skipped += 1
+    // notify_skipped: the card is finished but another run (or no channel) sent it.
+    if (result === 'skipped' || result === 'notify_skipped') t.skipped += 1
     return result
   })
   t.sent += cards.built
@@ -690,30 +691,43 @@ export async function runRequestDeadlines(
  */
 export async function resendMemberAsks(now: Date): Promise<NoticeTally> {
   const t = emptyTally()
-  const open = await prisma.joinConfirmation.findMany({
-    where: {
-      answer: null,
-      memberId: { not: null },
-      createdAt: { lte: now },
-      member: { status: 'ACTIVE' },
-      request: liveRequest(now),
-    },
-    select: { id: true, memberId: true, request: { select: { nameGiven: true } } },
-    orderBy: { createdAt: 'asc' },
-    take: ASK_BATCH,
-  })
-  const owed = await owedKeys(open.map((c) => noticeKey.vouchAsk(c.id)))
-  for (const c of open) {
-    if (!owed.has(noticeKey.vouchAsk(c.id))) {
-      t.skipped += 1
-      continue
+  // Most open asks were sent long ago, so the batch limit applies to the asks
+  // still owed: page past the settled ones, or a run of old sent asks would
+  // starve a newer owed one for ever. Open asks are bounded by live requests.
+  let attempted = 0
+  let cursor: string | null = null
+  while (attempted < ASK_BATCH) {
+    const page: { id: string; memberId: string | null; request: { nameGiven: string } }[] =
+      await prisma.joinConfirmation.findMany({
+        where: {
+          answer: null,
+          memberId: { not: null },
+          createdAt: { lte: now },
+          member: { status: 'ACTIVE' },
+          request: liveRequest(now),
+        },
+        select: { id: true, memberId: true, request: { select: { nameGiven: true } } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: ASK_BATCH,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      })
+    const owed = await owedKeys(page.map((c) => noticeKey.vouchAsk(c.id)))
+    for (const c of page) {
+      if (!owed.has(noticeKey.vouchAsk(c.id))) {
+        t.skipped += 1
+        continue
+      }
+      if (attempted >= ASK_BATCH) break
+      attempted += 1
+      await send(t, 'vouch ask', c.id, () =>
+        notify(c.memberId!, 'member_confirmation_ask', {
+          key: noticeKey.vouchAsk(c.id),
+          data: { confirmationId: c.id, requesterName: c.request.nameGiven },
+        }),
+      )
     }
-    await send(t, 'vouch ask', c.id, () =>
-      notify(c.memberId!, 'member_confirmation_ask', {
-        key: noticeKey.vouchAsk(c.id),
-        data: { confirmationId: c.id, requesterName: c.request.nameGiven },
-      }),
-    )
+    if (page.length < ASK_BATCH) break
+    cursor = page[page.length - 1].id
   }
   return t
 }

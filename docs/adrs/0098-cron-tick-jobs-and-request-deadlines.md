@@ -49,15 +49,23 @@ says is never resent.
   confirmation with a member who is still `ACTIVE`, on a request that is
   `CONFIRMING` and before its deadline, whose `vouch-ask:<confirmationId>` is
   still owed, is sent under that same key. The inline `after()` send is
-  unchanged; whichever claims the key first sends, the other is skipped.
+  unchanged; whichever claims the key first sends, the other is skipped. The
+  batch limit (100) counts owed asks: the job pages past asks already sent, so
+  old settled asks can never starve a newer owed one.
 - **`rateLimitCleanup`** deletes `RateLimit` windows that started more than
   24 hours ago, the longest window any limit uses; `hit()` refuses a longer
   window, so the cleanup can never reset a live count.
-- **Counting.** `sent` and `failed` are notices (a card counts as sent once
-  its owner notice is not `failed`). `skipped` is anything another run already
-  did: a key not owed, a conditional move that found no row, a builder that
-  lost the race, a decline with no one to text. A second tick reports what the
-  first did as `skipped` or not at all; it never sends again.
+- **Counting.** `sent` and `failed` are notices this run sent or failed to
+  send. A card counts as `sent` only when this run's owner notice went out
+  (`buildRequestCard` → `built`); when its `notify` answers `skipped`
+  (another run's claim on `request-card:<id>` won, or Yoyo has no channel),
+  the card is finished (`ownerNotifiedAt` set) but `buildRequestCard` returns
+  `notify_skipped` and the tick counts it `skipped`. `skipped` is anything
+  another run already did or nobody can receive: a key not owed, a conditional
+  move that found no row, a builder that lost the race, a notice already
+  claimed, a decline with no one to text. A second tick reports what the first
+  did as `skipped` or not at all; it never sends again, and two ticks at once
+  report each send exactly once between them.
 - **The route.** `GET /api/cron/tick` takes `now` from `clock.now()` only
   ([0044](0044-clock-is-only-source-of-now.md)) and requires `Authorization:
   Bearer $CRON_SECRET`, compared with `timingSafeEqual` over SHA-256 digests.
@@ -74,7 +82,7 @@ says is never resent.
 - Negative: a member removed after being asked is never re-asked, and at the
   deadline the card shows her as "no answer". A requester whose cron decline
   text failed three times, or more than 7 days ago, is not texted again.
-- Negative: each step takes at most 50 requests (100 asks, 20 cards) per tick;
+- Negative: each step takes at most 50 requests (100 owed asks, 20 cards) per tick;
   a larger backlog drains over several ticks.
 - Follow-ups: S11.3/S11.4 register the reminder, unpaid and briefing jobs with
   `fromHour(17/18/19)`. On Vercel Hobby (not the plan) the schedule would be

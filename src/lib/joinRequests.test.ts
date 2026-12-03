@@ -1150,6 +1150,12 @@ describe('runRequestDeadlines', () => {
     error.mockRestore()
   })
 
+  it('a card whose owner notice another tick already sent is counted skipped, not sent', async () => {
+    deadlineRows({ missingCards: [{ id: 'req_priya' }] })
+    build.mockResolvedValue('notify_skipped')
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 0, skipped: 1, failed: 0 })
+  })
+
   it('uses requestCard.buildRequestCard by default', async () => {
     deadlineRows({ missingCards: [{ id: 'req_priya' }] })
     vi.mocked(buildRequestCard).mockResolvedValue('built')
@@ -1201,5 +1207,29 @@ describe('resendMemberAsks (an ask lost with its after() is sent by the cron)', 
       .mockRejectedValueOnce(new Error('boom'))
     expect(await resendMemberAsks(NOW)).toEqual({ sent: 0, skipped: 0, failed: 2 })
     error.mockRestore()
+  })
+
+  it('100+ open asks already sent do not starve a newer one still owed: it pages past them', async () => {
+    const sent = Array.from({ length: 100 }, (_, i) => ({
+      id: `jc_sent_${i}`,
+      memberId: 'persona_l2',
+      request: { nameGiven: 'Old Request' },
+    }))
+    mockPrisma.joinConfirmation.findMany
+      .mockReset()
+      .mockResolvedValueOnce(sent as never)
+      .mockResolvedValueOnce([{ id: 'jc_new', memberId: 'persona_l1', request: { nameGiven: 'Priya Shah' } }] as never)
+    mockPrisma.notice.findMany.mockImplementation((async ({ where }: { where: { key: { in: string[] } } }) =>
+      where.key.in
+        .filter((k) => k.startsWith('vouch-ask:jc_sent_'))
+        .map((key) => ({ key, status: 'sent', attempts: 1 }))) as never)
+
+    expect(await resendMemberAsks(NOW)).toEqual({ sent: 1, skipped: 100, failed: 0 })
+    expect(mockNotify).toHaveBeenCalledTimes(1)
+    expect(mockNotify).toHaveBeenCalledWith('persona_l1', 'member_confirmation_ask', expect.objectContaining({ key: 'vouch-ask:jc_new' }))
+    // The second page starts after the last row of the first, in a stable order.
+    const calls = mockPrisma.joinConfirmation.findMany.mock.calls as unknown as [Record<string, unknown>][]
+    expect(calls[0][0]).toMatchObject({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 })
+    expect(calls[1][0]).toMatchObject({ cursor: { id: 'jc_sent_99' }, skip: 1, take: 100 })
   })
 })

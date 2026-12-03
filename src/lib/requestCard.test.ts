@@ -327,8 +327,19 @@ describe('buildRequestCard', () => {
 
   it('a skipped notice (no device, no phone) still counts as handed over: the card is in her queue', async () => {
     vi.mocked(notifyOwner).mockResolvedValue({ status: 'skipped', reason: 'no_channel' })
-    expect(await buildRequestCard('req_priya', NOW)).toBe('built')
+    expect(await buildRequestCard('req_priya', NOW)).toBe('notify_skipped')
     expect(db.joinRequest.updateMany).toHaveBeenCalledTimes(2)
+  })
+
+  it('a notice another builder already claimed: ownerNotifiedAt set, but reported notify_skipped, not built', async () => {
+    // Two ticks: A stored the card and claimed request-card:<id>; B reads A's card and
+    // its notify is a duplicate. Only A sent anything, so only A may count it.
+    vi.mocked(notifyOwner).mockResolvedValue({ status: 'skipped', reason: 'duplicate' })
+    expect(await buildRequestCard('req_priya', NOW)).toBe('notify_skipped')
+    expect(db.joinRequest.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'req_priya', ownerNotifiedAt: null },
+      data: { ownerNotifiedAt: NOW },
+    })
   })
 })
 

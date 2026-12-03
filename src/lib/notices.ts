@@ -108,12 +108,6 @@ export async function markFailed(id: string, error: string, owed?: NoticeChannel
 }
 
 /**
- * Failed notices that still have attempts left, oldest first: a monitoring
- * list for the S11 health check, not a resend queue. A row holds no message,
- * so it cannot be resent from here; scheduled jobs retry by re-running their
- * due job, which calls notify() with the same key (ADR 0075).
- */
-/**
  * Of `keys`, the ones a job still owes a send: no row yet (the send was lost
  * before its claim, e.g. with an `after()` or a crashed tick), or `failed`
  * with attempts left. A `sent`, `claimed` or spent row is not owed, the same
@@ -131,6 +125,12 @@ export async function owedKeys(keys: string[]): Promise<Set<string>> {
   return new Set(keys.filter((k) => !settled.has(k)))
 }
 
+/**
+ * Failed notices that still have attempts left, oldest first: a monitoring
+ * list for the S11 health check, not a resend queue. A row holds no message,
+ * so it cannot be resent from here; scheduled jobs retry by re-running their
+ * due job, which calls notify() with the same key (ADR 0075).
+ */
 export function retryable(): Promise<Notice[]> {
   return prisma.notice.findMany({
     where: { status: 'failed', attempts: { lt: MAX_ATTEMPTS } },

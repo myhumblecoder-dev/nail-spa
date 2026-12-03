@@ -180,7 +180,13 @@ export function isCardFacts(value: unknown): value is CardFacts {
   return typeof value === 'object' && value !== null && (value as { version?: unknown }).version === 1
 }
 
-export type BuildResult = 'built' | 'skipped' | 'notify_failed'
+/**
+ * `built`: the owner notice went out from this call. `notify_skipped`: the card
+ * is finished (ownerNotifiedAt set) but this call sent nothing. `skipped`: this
+ * call did nothing (not WITH_OWNER, already notified, or a racing builder
+ * stored the card). `notify_failed`: left for the sweep.
+ */
+export type BuildResult = 'built' | 'notify_skipped' | 'skipped' | 'notify_failed'
 
 /**
  * Builds and sends Yoyo's card for a WITH_OWNER request, once. Called after the
@@ -237,7 +243,9 @@ export async function buildRequestCard(requestId: string, now: Date): Promise<Bu
   // of attempts) is final: the card is in her Requests list either way.
   if (sent.status === 'failed') return 'notify_failed'
   await prisma.joinRequest.updateMany({ where: { id: requestId, ownerNotifiedAt: null }, data: { ownerNotifiedAt: now } })
-  return 'built'
+  // Nothing went out from this call (another builder's claim won, or no
+  // channel): the cron must not count it as a send (ADR 0098).
+  return sent.status === 'skipped' ? 'notify_skipped' : 'built'
 }
 
 /** How many cards the sweep finishes per run: a backlog drains over a few ticks, never in one long one. */
