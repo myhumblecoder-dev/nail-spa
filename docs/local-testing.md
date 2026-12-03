@@ -360,7 +360,8 @@ seed** (the script seeds before it runs; the seed also empties `RateLimit`, so
 phone/start's per-number limit never carries over between runs):
 
 - `OnboardingUITests` takes Nina through her phone step (a code to Rae's
-  number first, then hers, a wrong code, then `000000`) and terms on the
+  number first, then hers, two wrong codes, a resend, then `000000`, each
+  code typed without tapping the field again) and terms on the
   real screens, to the join form.
 - `RequestPendingUITests` sends Nina's one request ever
   (`JoinRequest.requesterId` is unique). It finds her at the join form after

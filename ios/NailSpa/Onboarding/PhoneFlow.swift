@@ -251,8 +251,12 @@ final class PhoneFlowModel {
             Self.log.error("phone step failed: \(String(describing: error), privacy: .public)")
         }
         let problem = ErrorCopy.phone(error)
-        // Only a refused *send* holds the resend button: a 429 on a guess is
-        // the check limit, and a new code is exactly what helps then.
+        // Only a refused *send* holds the resend button. A 429 on a guess is
+        // either Twilio's per-code attempt cap, which a new code does clear,
+        // or our own `phone-check:user:<id>:phone:<hmac>` bucket (5 per 10
+        // minutes), which it does not: then the next guess is refused again
+        // until that window passes, but sending stays within its own limits,
+        // and the app cannot tell the two apart (both are `too_many_codes`).
         if sending, problem.next == .wait { cooldown.recordLimited(at: now()) }
         if problem.next == .editNumber { step = .details }
         code = ""

@@ -45,7 +45,12 @@ resend.
   each send to that number; a fourth send to one number waits until the
   first of the last three is ten minutes old; a `429` on a *send* holds
   every number for ten minutes (it may be the per-user or per-IP bucket). A
-  `429` on a *guess* holds nothing, because a new code is what helps then.
+  `429` on a *guess* holds nothing. That 429 is either Twilio's per-code
+  attempt cap, which a new code clears, or the server's own
+  `phone-check:user:<id>:phone:<hmac>` bucket (5 per 10 minutes), which it
+  does not: guesses stay refused until that window passes. Both answer
+  `too_many_codes`, so the app cannot tell them apart and leaves sending to
+  its own limits.
   Going back to the same number within its wait shows the code screen again
   without a send: the code already sent still works. The server's limits
   stay the authority; these only keep the app from asking for a refusal it
@@ -82,4 +87,6 @@ resend.
 - **A bare 30 s wait and let the server's `429` speak:** the third resend
   within ten minutes is refused every time, which reads as the app failing.
 - **Hide "Send a new one" after a `429` on a guess too:** after Twilio's
-  attempt cap the only way forward is a new code.
+  attempt cap the only way forward is a new code. (After the server's own
+  guess bucket a new code does not help until its window passes, but the
+  app cannot tell which limit answered.)

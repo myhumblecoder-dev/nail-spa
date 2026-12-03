@@ -40,7 +40,21 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertEqual(problem.label, "That code didn't work. Check the text and try again.")
         attachScreenshot("bad-code")
 
-        UITestOnboarding.enter(UITestOnboarding.code, in: app)
+        // The field keeps the keyboard after a refusal: the next code is typed
+        // straight in, without tapping the field again (review of #133).
+        typeIntoFocusedCodeField("222222", in: app)
+        XCTAssertTrue(problem.waitForExistence(timeout: UITestApp.timeout), "no bad-code copy for the second code")
+        XCTAssertEqual(problem.label, "That code didn't work. Check the text and try again.")
+
+        // ...and after "Send a new one" (open 30 s after the send).
+        let resend = app.buttons["phone.resend"]
+        let open = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: resend)
+        XCTAssertEqual(XCTWaiter.wait(for: [open], timeout: 45), .completed, "Send a new one never opened")
+        resend.tap()
+        XCTAssertTrue(app.staticTexts["phone.notice"].waitForExistence(timeout: UITestApp.timeout), "no new-code notice")
+        XCTAssertEqual(app.staticTexts["phone.notice"].label, "We sent a new code.")
+
+        typeIntoFocusedCodeField(UITestOnboarding.code, in: app)
 
         // Terms: the studio's current text, the two links, one "I agree".
         let agree = app.buttons["terms.agree"]
@@ -64,6 +78,17 @@ final class OnboardingUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// Types with no tap first: fails if the code field does not have the
+    /// keyboard, which is the point.
+    private func typeIntoFocusedCodeField(_ code: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let field = app.textFields["phone.code"]
+        let focused = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isEnabled == true AND hasKeyboardFocus == true"), object: field
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: UITestApp.timeout), .completed, "the code field lost the keyboard", file: file, line: line)
+        app.typeText(code)
+    }
 
     /// Everything the code screen says, with the number shown in it replaced,
     /// so two screens can be compared for anything but the typed number.

@@ -106,6 +106,13 @@ struct PhoneView: View {
             .accessibilityIdentifier("phone.code")
         }
         .onAppear { focus = .code }
+        // The field is disabled while a check or a resend is in flight, and
+        // a disabled field drops the keyboard. Give it back once the request
+        // is done (a refusal, a new code), so the next code is typed straight
+        // in. A success leaves this screen, so there is nothing to focus.
+        .onChange(of: model.isBusy) { _, busy in
+            if !busy, case .code = model.step { focus = .code }
+        }
 
         if model.isBusy {
             ProgressView()

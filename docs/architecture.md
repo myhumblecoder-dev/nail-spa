@@ -386,6 +386,10 @@ All JSON. `C` = client (active member), `S` = signed in, any stage, `O` = owner,
 `—` = unauthenticated. Every write validates its body with `zod`. Error bodies
 are `{ error: <code>, message?: <user-facing text> }`; clients branch on `error`,
 show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
+Exception, the iOS phone and terms steps ([ADR 0107](adrs/0107-ios-phone-step-one-code-screen-app-owned-copy-and-resend-wait.md)):
+for an error code the app knows, it shows its own copy from `ErrorCopy.swift`
+(ux-design §6.3) and ignores `message`; for a code it doesn't know, it shows
+`message`, or the generic line when there is none.
 
 ### Auth and account
 
