@@ -45,6 +45,7 @@ export const webPath = {
   memberConfirmation: (confirmationId: string) => `/m/${id(confirmationId)}`,
   book: '/book',
   booking: (bookingId: string) => `/bookings/${id(bookingId)}`,
+  messages: '/messages',
 } as const
 
 /**

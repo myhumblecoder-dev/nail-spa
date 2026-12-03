@@ -11,6 +11,7 @@ vi.mock('@/lib/db', () => ({
     booking: { findMany: vi.fn() },
     clientNote: { count: vi.fn() },
     joinRequest: { count: vi.fn() },
+    user: { count: vi.fn() },
   },
 }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
@@ -52,6 +53,7 @@ beforeEach(() => {
   db.booking.findMany.mockResolvedValue([])
   db.clientNote.count.mockResolvedValue(0)
   db.joinRequest.count.mockResolvedValue(0)
+  db.user.count.mockResolvedValue(0)
 })
 
 describe('GET /api/v1/owner/today', () => {
@@ -97,6 +99,15 @@ describe('GET /api/v1/owner/today', () => {
       where: { date: TODAY, status: { not: 'CANCELLED' }, client: { isDemo: false } },
       select: expect.objectContaining({ id: true }),
       orderBy: [{ date: 'asc' }, { updatedAt: 'desc' }],
+    })
+  })
+
+  it('needsYou.unreadThreads: clients (not the demo account) with a message she has not read', async () => {
+    db.user.count.mockResolvedValue(2)
+    const body = await (await get()).json()
+    expect(body.needsYou.unreadThreads).toBe(2)
+    expect(db.user.count).toHaveBeenCalledWith({
+      where: { role: 'CLIENT', isDemo: false, messages: { some: { fromOwner: false, readAt: null } } },
     })
   })
 

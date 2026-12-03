@@ -17,7 +17,7 @@
 // | request_declined             | client | yes        | -    | -                         |
 // | removed                      | client | yes        | -    | -                         |
 // | booking_paused               | client | yes        | -    | -                         |
-// | message_from_owner           | client | -          | yes  | /messages                 |
+// | message_from_owner           | client | if no push | yes  | /messages                 |
 // | owner_request_card           | owner  | if no push | yes  | /owner/requests/<id>      |
 // | owner_new_booking            | owner  | -          | yes  | /owner/calendar/<date>    |
 // | owner_booking_moved          | owner  | -          | yes  | /owner/calendar/<date>    |
@@ -147,8 +147,11 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
   removed: textOnly((s) => copy.removedText(s)),
   booking_paused: textOnly((s) => copy.bookingPausedText(s)),
   message_from_owner: {
-    sms: false,
+    // A client with no device registered would otherwise never hear back
+    // (ADR 0093).
+    sms: 'fallback',
     push: true,
+    text: (s) => copy.messageReplyText(s, { link: link(webPath.messages) }),
     pushCopy: (s, d) => copy.messageFromOwnerPush(s, d),
     route: () => appRoute.messages,
   },

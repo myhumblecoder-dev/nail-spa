@@ -396,7 +396,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET /api/auth/{apple,google}/start` | — (web) | Set state/nonce cookie, redirect to provider |
 | `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set the session cookie (`sessionCookie`), 303 back |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
-| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo}` (`meDto`; `phoneMasked` like `•••-•••-0101`) |
+| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo, bookingPaused}` (`meDto`; `phoneMasked` like `•••-•••-0101`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`) |
 | `PATCH /api/v1/me` | S | Change name |
 | `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
 | `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
@@ -430,7 +430,8 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
 | `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
-| `GET /api/v1/messages` / `POST` | C | My thread with Yoyo |
+| `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
+| `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden` |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
 
 ### Owner (`/api/v1/owner/*`, all `requireOwner`)
@@ -438,7 +439,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | Method & path | Purpose |
 |---|---|
 | `GET owner/calendar?from&to` | `{days: [{date, closed, closedNote?, booking?}]}` for every date in the range (default today → window end; at most 92 days; `400 invalid_date`, `400 invalid_range`). `booking` is `ownerBookingDto` `{id, clientId, clientName, date, startMinute, serviceName, durationMinutes, priceCents, status, paidAt}`: the visit holding the day, else its latest no-show; never cancelled ones or the demo account's |
-| `GET owner/today` | `{date, closed, closedNote?, booking?, notesCount, needsYou: {requests, unpaid: [{bookingId, clientName, priceCents, date}], unreadThreads}}`. `notesCount` = Yoyo's notes on today's client; `requests` = requests `WITH_OWNER`; `unpaid` = every visit that has happened (ended or completed) and isn't paid, latest first; `unreadThreads` is 0 until S10.1 |
+| `GET owner/today` | `{date, closed, closedNote?, booking?, notesCount, needsYou: {requests, unpaid: [{bookingId, clientName, priceCents, date}], unreadThreads}}`. `notesCount` = Yoyo's notes on today's client; `requests` = requests `WITH_OWNER`; `unpaid` = every visit that has happened (ended or completed) and isn't paid, latest first; `unreadThreads` = clients (not the demo account) with a message she hasn't opened |
 | `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` → `200 {booking}` (`ownerBookingDto`). Legal moves are `ownerTransition` ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)): cancel a `BOOKED` visit from today on (texts and pushes the client); complete / no-show a `BOOKED` visit whose start time has passed (studio time); `complete` on a `NO_SHOW` undoes a mistaken no-show (count − 1, pause lifted below the limit, day not re-held, nothing sent); paid a `BOOKED` or `COMPLETED` one whose day has come (no prepayment); unpaid any. Anything else `409 bad_transition`; repeating what it already is is a `200` no-op. Unknown id `404 not_found`; bad body `400 invalid_body` |
 | `PUT owner/closed-days/[date]` `{note?}`, `DELETE` | Close → `200 {date, closed: true, closedNote?}` / reopen → `200 {date, closed: false}` a day (a range is several PUTs). `409 day_has_booking` while a `BOOKED` visit holds it: Yoyo cancels it first, which tells the client. `400 invalid_date`, `400 invalid_body` (note over 200 characters) |
 | `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
@@ -451,7 +452,9 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu, inactive items included; no delete (`active: false`). Duration a positive multiple of 15 and, while active, no longer than the working day; edits never touch bookings' snapshots ([ADR 0046](adrs/0046-booking-snapshots-price-and-service.md), [0085](adrs/0085-owner-settings-edits-never-move-bookings.md)). `400 invalid_service`, `404 not_found` |
 | `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address. PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
 | `GET owner/payments?from&to` | Payments log: completed visits (demo account excluded) from `from` to `to` inclusive (at most 366 days counting both ends) with `paid`/`paidAt` and snapshot prices, plus totals (`count`, `totalCents`, `paidCount`, `paidCents`, `unpaidCount`, `unpaidCents`); `400 invalid_range` |
-| `GET owner/threads`, `GET/POST owner/threads/[clientId]` | Message inbox and replies |
+| `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply}]}`: one row per client with messages (not the demo account), unread first, then the latest; `lastMessage` is a 100-character preview, `unread` a count, `canReply` false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
+| `GET owner/threads/[clientId]?before=<id>` | `{client: {id, name, canReply}, messages: [{id, body, fromOwner, createdAt, readAt}], hasMore}`, 50 a page, newest last; marks the client's messages read. Not a client → `404 not_found`; `400 invalid_before` |
+| `POST owner/threads/[clientId]` | `{body}` (1–2000) → `201 {message}`; pushes the client "Yoyo" with route `/messages`, or texts `messageReplyText` when they have no device (`message:<id>`). Removed or deleted client → `409 client_inactive`; `404 not_found`; `400 invalid_body` |
 | `GET owner/briefing?date` | The evening briefing (cached in `Briefing`) |
 | `GET owner/ai-usage` | Calendar-month-to-date (studio time) AI spend vs ceiling |
 
@@ -894,7 +897,9 @@ or rename needs a written plan and the owner's OK.
   `notify(userId | {phone}, event, {key, data})` → push to each device token
   (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
   null. Owner alerts are push (and text only for the request card and the
-  briefing if she has no device), and none is sent about the demo account; the
+  briefing if she has no device), and none is sent about the demo account.
+  Yoyo's message reply is a push, or a short "replied to your message" text
+  when the client has no device ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)); the
   demo account itself is never texted. The
   channel table is in the file's header; the words are in `src/lib/copy.ts`,
   routes and links in `src/lib/links.ts` ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).

@@ -288,7 +288,7 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 
 - **Change** opens the Booking screen pre-filled; the current slot shows as selected and counts as open. Button reads **Move my visit**. On success: "All set — see you {new date} at {time}." The old slot is released only when the new one succeeds.
 - **Cancel** → confirmation dialog: "Cancel your visit on Thu 4 Dec at 10:30am?" [Cancel visit] [Keep it]. Then: "Your visit is cancelled. Book again anytime." with **Book a visit**.
-- On the day of the visit: buttons stay, but tapping shows "Your visit is today, so please message Yoyo to change it." → **Message Yoyo**. (A longer cancellation cut-off, e.g. 24h, is a possible later setting, not v1.)
+- On the day of the visit: Change and Cancel are replaced by "It's your visit day, so please message Yoyo to change it." and **Message Yoyo** ([ADR 0092](adrs/0092-ios-change-cancel-and-pay-on-my-appointment.md); the app follows the server's `canChange`). (A longer cancellation cut-off, e.g. 24h, is a possible later setting, not v1.)
 
 ### 4.6 Owner request card
 
@@ -426,6 +426,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Removed | `Yoyo's: your account has been closed and upcoming visits cancelled. Thanks for coming in.` |
 | Booking paused (after 2nd no-show) | `Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out.` |
 | New sign-in linked by phone (ADR 0086) | `Yoyo's: a new sign-in was added to your Yoyo's account. If this wasn't you, message Yoyo.` |
+| Yoyo replied, client has no device for a push (ADR 0093) | `Yoyo's: Yoyo replied to your message. {link}` (never the reply itself) |
 
 Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens.
 

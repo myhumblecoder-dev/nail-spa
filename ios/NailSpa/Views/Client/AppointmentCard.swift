@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// "Your next visit" (ux-design §3.3, §7): read by VoiceOver as one element.
-/// Change / Cancel arrive with S9.7. No address, ever (ADR 0068).
+/// Change and Cancel sit under it (VisitView). No address, ever (ADR 0068).
 struct AppointmentCard: View {
     let booking: Booking
     let calendar: StudioCalendar

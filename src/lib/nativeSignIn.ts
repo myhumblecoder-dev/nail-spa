@@ -41,6 +41,7 @@ const NOBODY_REMOVED: MeUser = {
   termsVersion: null,
   depth: null,
   isDemo: false,
+  bookingPaused: false,
   joinRequest: null,
 }
 
