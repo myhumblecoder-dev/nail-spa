@@ -108,3 +108,4 @@ link to it.
 | [0095](0095-request-card-built-in-two-idempotent-steps.md) | The request card is built in two repeatable steps and a sweep finishes it; the model answers `{summary}` or nothing | Accepted | Integrations |
 | [0097](0097-owner-request-decisions.md) | Owner request decisions: admit only a PENDING requester, user row first; `decidedAt` marks Yoyo's decisions | Accepted | Data & time |
 | [0098](0098-cron-tick-jobs-and-request-deadlines.md) | The cron tick's jobs: request deadlines finish every stuck request, lost member asks are re-sent, every step a conditional update or a keyed send | Accepted | Integrations |
+| [0099](0099-ios-request-card-gone-by-status-and-refusal-copy.md) | iOS request card: a decided card opened to decide counts as gone; refusals use fixed copy; People state lives in the Router | Accepted | Integrations |
