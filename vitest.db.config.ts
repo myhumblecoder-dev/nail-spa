@@ -12,6 +12,13 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, '.claude/worktrees/**'],
     // One database with shared state: files must not race each other.
     fileParallelism: false,
+    // ...and runs must not race each other on one database either.
+    globalSetup: ['./vitest.db.setup.ts'],
+    // Real Postgres round trips, and races that open a connection per racer:
+    // vitest's 5 s default has been hit on a loaded machine (issue #105). A
+    // deadlock or a lost wake-up still fails, just later.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
   },
   resolve: {
     alias: {
