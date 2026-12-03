@@ -35,7 +35,7 @@ struct ThreadView: View {
                 await reload()
             }
             .onChange(of: router.messagePings) {
-                guard let route = router.lastMessageRoute, store.ref.isAbout(route) else { return }
+                guard router.reloadsOnPing(store.ref) else { return }
                 Task { await reload() }
             }
     }

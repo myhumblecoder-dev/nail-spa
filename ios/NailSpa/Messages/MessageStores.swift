@@ -115,6 +115,14 @@ final class ThreadStore {
             state.drop(localId)
             setCanReply(false)
             if case .server(_, _, let message?) = error { notice = message }
+        } catch let error as APIError where error.isInvalidBody {
+            // The server won't take this body however often it is sent (its
+            // rule moved, or a counting edge the composer missed): no retry
+            // bubble that can never succeed, just the server's reason.
+            state.drop(localId)
+            if case .server(_, _, let message) = error {
+                notice = message ?? "Write a message of up to \(MessageDraft.limit) characters."
+            }
         } catch {
             Self.log.error("send failed: \(String(describing: error), privacy: .public)")
             state.failed(localId)
@@ -153,8 +161,11 @@ final class InboxStore {
 
     func refresh() async {
         if studio == nil { studio = try? await api.studio() }
+        // Taken before the request, so a thread marked read while it is in
+        // flight stays read (Inbox.replace(_:fetchedFrom:)).
+        let ticket = inbox.beginFetch()
         do {
-            inbox.replace(try await api.ownerThreads())
+            inbox.replace(try await api.ownerThreads(), fetchedFrom: ticket)
             load = .loaded
         } catch {
             Self.log.error("GET owner/threads failed: \(String(describing: error), privacy: .public)")

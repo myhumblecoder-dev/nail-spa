@@ -25,6 +25,23 @@ final class MessageDraftTests: XCTestCase {
         XCTAssertNil(MessageDraft.body(from: String(repeating: "💅", count: 1001)), "2002 UTF-16 units")
     }
 
+    /// zod's `.trim()` is JavaScript's `String.prototype.trim`: WhiteSpace
+    /// (incl. U+FEFF and every Zs) and LineTerminator. Foundation's
+    /// `.whitespacesAndNewlines` differs at the edges (PR #115 review).
+    func testTrimsExactlyWhatJavaScriptTrims() {
+        XCTAssertEqual(MessageDraft.body(from: "\u{FEFF}hi\u{FEFF}"), "hi", "BOM is JS whitespace")
+        XCTAssertNil(MessageDraft.body(from: "\u{FEFF}"), "only a BOM is blank to the server")
+        XCTAssertEqual(MessageDraft.body(from: "\u{0085}hi"), "\u{0085}hi", "NEL is not JS whitespace")
+        XCTAssertEqual(MessageDraft.body(from: "\u{0085}"), "\u{0085}", "the server would take it")
+        XCTAssertEqual(MessageDraft.body(from: "\u{2028}\u{3000}\u{00A0}\u{1680}\u{202F}\u{205F}\u{200A}\u{000B}\u{000C}hi\r\n\t"), "hi")
+        // Not whitespace in either: zero-width space stays.
+        XCTAssertEqual(MessageDraft.body(from: "\u{200B}"), "\u{200B}")
+    }
+
+    func testTheCounterTrimsTheSameWay() {
+        XCTAssertNil(MessageDraft.counter(for: String(repeating: "x", count: 1899) + "\u{FEFF}\u{FEFF}"))
+    }
+
     func testRemainingShowsOnlyNearTheLimit() {
         XCTAssertNil(MessageDraft.counter(for: "hi"))
         XCTAssertNil(MessageDraft.counter(for: String(repeating: "x", count: 1899)))

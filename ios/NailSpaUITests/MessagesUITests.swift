@@ -81,7 +81,66 @@ final class MessagesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["composer.send"].isEnabled, "blank is not a message")
     }
 
+    /// A thread left open in a tab she isn't looking at doesn't reload on a
+    /// push (that would mark the message read unseen), so it must reload when
+    /// she comes back to it (PR #115 review).
+    func testAThreadReloadsWhenYoyoComesBackToIt() throws {
+        let tag = String(UUID().uuidString.prefix(6))
+        let text = "Running 5 min late \(tag)"
+
+        let app = UITestApp.launch(as: "persona_owner")
+        UITestApp.open("nailspa://owner/threads/persona_l1", in: app)
+        assertShows(app, identifier: "route.thread.persona_l1")
+        assertShows(app, identifier: "composer.field")
+
+        app.tabBars.buttons["Today"].tap()
+        assertTabSelected(app, "Today")
+        try post(text, as: "persona_l1")
+
+        app.tabBars.buttons["Messages"].tap()
+        assertShows(app, identifier: "route.thread.persona_l1")
+        waitForBubble(text, in: app)
+        attachScreenshot("thread-reloaded-on-return")
+    }
+
     // MARK: -
+
+    /// Kara writes through the API, as if from her own phone.
+    private func post(_ body: String, as persona: String) throws {
+        // An IP literal: ATS leaves those alone, and the runner has no
+        // localhost exception of its own.
+        let base = URL(string: UITestApp.baseURL.replacingOccurrences(of: "//localhost", with: "//127.0.0.1"))!
+        let token: String = try {
+            struct Token: Decodable { let token: String }
+            var signIn = URLRequest(url: base.appendingPathComponent("api/dev/signin"))
+            signIn.httpMethod = "POST"
+            signIn.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            signIn.httpBody = try JSONSerialization.data(withJSONObject: ["persona": persona])
+            return try JSONDecoder().decode(Token.self, from: try fetch(signIn)).token
+        }()
+        var send = URLRequest(url: base.appendingPathComponent("api/v1/messages"))
+        send.httpMethod = "POST"
+        send.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        send.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        send.httpBody = try JSONSerialization.data(withJSONObject: ["body": body])
+        _ = try fetch(send)
+    }
+
+    private func fetch(_ request: URLRequest) throws -> Data {
+        let done = expectation(description: request.url?.path ?? "")
+        var result: Result<Data, Error> = .failure(URLError(.unknown))
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let data, (200..<300).contains(status) {
+                result = .success(data)
+            } else {
+                result = .failure(error ?? URLError(.badServerResponse))
+            }
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: UITestApp.timeout)
+        return try result.get()
+    }
 
     private func openMessages(_ app: XCUIApplication) {
         let tab = app.tabBars.buttons["Messages"]

@@ -206,9 +206,33 @@ final class Router {
         pingIfMessage(Self.parse(path: path))
     }
 
+    /// Whether the thread `ref` should reload for the latest ping: only if
+    /// the ping is about it and it is on screen. Reading a thread marks the
+    /// other side's messages read (ADR 0093), so a thread left open in a tab
+    /// she isn't looking at must not read a message she hasn't seen; it
+    /// reloads when it appears again instead.
+    func reloadsOnPing(_ ref: ThreadRef) -> Bool {
+        guard let route = lastMessageRoute, ref.isAbout(route) else { return false }
+        return isShowing(ref)
+    }
+
+    /// The thread is the top of the selected tab's stack.
+    func isShowing(_ ref: ThreadRef) -> Bool {
+        switch (ref, active) {
+        case (.mine, .client):
+            return clientTab == .messages && (clientPaths[.messages] ?? []).isEmpty
+        case (.client(let id), .owner):
+            return ownerTab == .messages && ownerPaths[.messages]?.last == .thread(clientId: id)
+        default:
+            return false
+        }
+    }
+
+    /// Only routes this role has a thread for: a client has no use for an
+    /// owner thread route, and it must not disturb anything of theirs.
     private func pingIfMessage(_ route: AppRoute) {
-        switch route {
-        case .messages, .ownerThread:
+        switch (route, active) {
+        case (.messages, .owner), (.messages, .client), (.ownerThread, .owner):
             lastMessageRoute = route
             messagePings += 1
         default:

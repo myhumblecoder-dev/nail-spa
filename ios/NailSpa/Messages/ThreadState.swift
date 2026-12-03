@@ -117,6 +117,10 @@ enum ThreadRef: Hashable {
 /// Yoyo's inbox as the server last sent it (S10.3, ADR 0093).
 struct Inbox: Equatable {
     private(set) var threads: [OwnerThreadSummary] = []
+    /// Counts `markRead` calls, so a fetch can tell which reads it predates.
+    private var readEpoch = 0
+    /// The epoch at which each thread was last marked read here.
+    private var readAt: [String: Int] = [:]
 
     /// The Messages tab badge: threads with something unread, not messages
     /// (ux-design §3.4).
@@ -128,9 +132,28 @@ struct Inbox: Equatable {
         self.threads = threads
     }
 
+    /// Call as an inbox fetch starts; hand the result to
+    /// `replace(_:fetchedFrom:)`.
+    func beginFetch() -> Int { readEpoch }
+
+    /// A fetch's answer. A push starts the inbox refresh and the open
+    /// thread's GET together; if the GET marked a thread read after this
+    /// fetch began, the server may have counted its unread before that, so
+    /// the read stands.
+    mutating func replace(_ threads: [OwnerThreadSummary], fetchedFrom ticket: Int) {
+        self.threads = threads.map { thread in
+            guard let read = readAt[thread.clientId], read > ticket else { return thread }
+            var thread = thread
+            thread.unread = 0
+            return thread
+        }
+    }
+
     /// Opening a thread marks it read on the server; this clears the dot and
     /// the badge now rather than at the next refresh.
     mutating func markRead(_ clientId: String) {
+        readEpoch += 1
+        readAt[clientId] = readEpoch
         guard let i = threads.firstIndex(where: { $0.clientId == clientId }) else { return }
         threads[i].unread = 0
     }
@@ -145,14 +168,32 @@ enum MessageDraft {
 
     /// The trimmed body, or nil when it can't be sent.
     static func body(from text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = trim(text)
         let length = trimmed.utf16.count // zod counts JavaScript string length
         return (1...limit).contains(length) ? trimmed : nil
     }
 
+    /// JavaScript's `String.prototype.trim`, which zod's `.trim()` is:
+    /// WhiteSpace (TAB, VT, FF, SP, NBSP, ZWNBSP/BOM and every Zs) and
+    /// LineTerminator (LF, CR, LS, PS). Foundation's `.whitespacesAndNewlines`
+    /// differs at the edges: it keeps U+FEFF and drops U+0085 and U+200B.
+    static func trim(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.firstIndex(where: { !isJSWhitespace($0) }),
+              let last = scalars.lastIndex(where: { !isJSWhitespace($0) }) else { return "" }
+        return String(scalars[first...last])
+    }
+
+    private static func isJSWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0xA0, 0xFEFF, 0x2028, 0x2029: return true
+        default: return scalar.properties.generalCategory == .spaceSeparator
+        }
+    }
+
     /// "100 left", "3 too many", or nil while far from the limit.
     static func counter(for text: String) -> String? {
-        let left = limit - text.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+        let left = limit - trim(text).utf16.count
         if left < 0 { return "\(-left) too many" }
         return left <= warnWithin ? "\(left) left" : nil
     }

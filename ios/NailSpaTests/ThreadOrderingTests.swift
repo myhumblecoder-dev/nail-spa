@@ -180,4 +180,32 @@ final class ThreadOrderingTests: XCTestCase {
         inbox.markRead("unknown")
         XCTAssertEqual(inbox.unreadThreads, 1)
     }
+
+    /// One push starts the inbox refresh and the open thread's GET together.
+    /// An inbox reply taken before the thread's GET marked it read must not
+    /// bring the dot and badge back (PR #115 review).
+    func testAnInboxReplyFromBeforeAThreadWasReadKeepsItRead() {
+        var inbox = Inbox()
+        inbox.replace([row("a", unread: 0), row("c", unread: 1)])
+
+        let fetch = inbox.beginFetch()          // inbox refresh starts
+        inbox.markRead("a")                     // the open thread's GET answers first
+        inbox.replace([row("a", unread: 1), row("c", unread: 1)], fetchedFrom: fetch)
+
+        XCTAssertEqual(inbox.threads.map(\.unread), [0, 1])
+        XCTAssertEqual(inbox.unreadThreads, 1)
+    }
+
+    /// A refresh that started after she read it is the newer word: a
+    /// message that arrived since shows as unread again.
+    func testAnInboxReplyFromAfterAThreadWasReadIsBelieved() {
+        var inbox = Inbox()
+        inbox.replace([row("a", unread: 2)])
+        inbox.markRead("a")
+
+        let fetch = inbox.beginFetch()
+        inbox.replace([row("a", unread: 1)], fetchedFrom: fetch)
+
+        XCTAssertEqual(inbox.threads.map(\.unread), [1])
+    }
 }

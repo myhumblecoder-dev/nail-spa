@@ -167,4 +167,10 @@ extension APIError {
         if case .server(409, "client_inactive", _) = self { return true }
         return false
     }
+
+    /// The server refused the message body itself (empty or too long).
+    var isInvalidBody: Bool {
+        if case .server(400, "invalid_body", _) = self { return true }
+        return false
+    }
 }
