@@ -841,6 +841,44 @@ describe('the day-before reminder for a visit booked or moved onto tomorrow afte
   const LATE = new Date('2026-12-02T04:30:00Z')
   const EVENING = new Date('2026-12-01T23:00:00Z') // 18:00 EST
   const reminderCalls = () => vi.mocked(notify).mock.calls.filter(([, event]) => event === 'reminder')
+  let clientStatus = 'ACTIVE'
+  let latestDate = TOMORROW
+  // The re-read just before the reminder: the visit's status and its client's.
+  const answerReads = () =>
+    db.booking.findUnique.mockImplementation((async (args: { where: { id?: string }; select?: Record<string, unknown> }) => {
+      if (!args.where.id) return null
+      if (args.select?.client) return { status: latestStatus, date: latestDate, client: { status: clientStatus } }
+      return { status: latestStatus, changeCount: latestChangeCount }
+    }) as never)
+
+  beforeEach(() => {
+    clientStatus = 'ACTIVE'
+    latestDate = TOMORROW
+    answerReads()
+  })
+
+  // The confirmation (or "changed" text) is in flight when Yoyo removes the
+  // client or the visit is cancelled: the address must not follow.
+  const changeDuring = (event: string, change: () => void) =>
+    vi.mocked(notify).mockImplementation((async (_to: string, e: string) => {
+      if (e === event) change()
+      return { status: 'sent', channels: ['sms'] }
+    }) as never)
+
+  it.each([
+    ['the visit is cancelled', () => (latestStatus = 'CANCELLED')],
+    ['the client is removed', () => (clientStatus = 'REMOVED')],
+    ['the client deletes their account', () => (clientStatus = 'DELETED')],
+    ['the visit is moved to another day', () => (latestDate = PLUS3)],
+  ])('booked at 23:30, then %s while the confirmation goes out: no reminder', async (_label, change) => {
+    vi.mocked(now).mockReturnValue(LATE)
+    changeDuring('booking_confirmed', change)
+
+    await book({ date: TOMORROW })
+
+    expect(vi.mocked(notify).mock.calls.map(([, e]) => e)).toContain('booking_confirmed')
+    expect(reminderCalls()).toEqual([])
+  })
 
   it('booked at 23:30 for tomorrow: the reminder goes out inline, under the same key the tick uses, after the confirmation', async () => {
     vi.mocked(now).mockReturnValue(LATE)
@@ -906,8 +944,21 @@ describe('the day-before reminder for a visit booked or moved onto tomorrow afte
     beforeEach(() => {
       db.booking.findFirst.mockResolvedValue({ ...karaTomorrow, date: PLUS5 } as never)
       db.booking.count.mockResolvedValue(1)
-      db.booking.findUnique.mockImplementation((async (args: { select?: { changeCount?: boolean } }) =>
-        args.select?.changeCount ? { changeCount: latestChangeCount, status: latestStatus } : null) as never)
+      // By id with no select is the day-hold read in this flow: free.
+      db.booking.findUnique.mockImplementation((async (args: { where: { id?: string }; select?: Record<string, unknown> }) => {
+        if (args.select?.client) return { status: latestStatus, date: latestDate, client: { status: clientStatus } }
+        return args.select?.changeCount ? { changeCount: latestChangeCount, status: latestStatus } : null
+      }) as never)
+    })
+
+    it('moved onto tomorrow at 18:00, then the client is removed while the "changed" text goes out: no reminder', async () => {
+      vi.mocked(now).mockReturnValue(EVENING)
+      changeDuring('booking_changed', () => (clientStatus = 'REMOVED'))
+
+      await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: TOMORROW })
+
+      expect(vi.mocked(notify).mock.calls.map(([, e]) => e)).toContain('booking_changed')
+      expect(reminderCalls()).toEqual([])
     })
 
     it('moved from +5 onto tomorrow at 18:00: reminded for the new date, after the "changed" text', async () => {

@@ -82,7 +82,7 @@ link to it.
 | [0065](0065-owner-tabs.md) | Owner tabs: Today, Calendar, People, Messages, Settings | Accepted | UX |
 | [0066](0066-invite-hidden-for-level-2.md) | The Invite entry point is hidden, not disabled, for level-2 clients | Accepted | UX |
 | [0067](0067-booking-order-day-time-service.md) | Booking order: day, then time, then service | Accepted | UX |
-| [0068](0068-address-never-shown-in-app.md) | The studio address is never shown in-app; only in the day-before text | Accepted | UX |
+| [0068](0068-address-never-shown-in-app.md) | The studio address is never shown in-app; only in the day-before text | Accepted; reminder push wording amended by 0100 | UX |
 | [0069](0069-identical-neutral-responses.md) | Declined, removed and blocked people see the same neutral response | Accepted | UX |
 | [0070](0070-approved-requester-invited-by-first-confirmer.md) | An approved requester's `invitedBy` is the first member who confirmed | Accepted | Data & time |
 | [0071](0071-reminder-key-includes-visit-date.md) | The reminder's idempotency key includes the visit date | Accepted | Integrations |

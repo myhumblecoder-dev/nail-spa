@@ -234,6 +234,14 @@ const clientName = (client: Client) => client.name ?? 'A client'
  */
 async function remindIfLate(client: Client, booking: BookingRow, clock: Clock): Promise<void> {
   if (client.isDemo || !reminderDueNow(booking.date, clock)) return
+  // Re-read just before the address goes out: the confirmation was awaited,
+  // and Yoyo may have removed the client, or the visit been cancelled or
+  // moved, meanwhile. Same filter as the tick's (BOOKED, ACTIVE client).
+  const latest = await prisma.booking.findUnique({
+    where: { id: booking.id },
+    select: { status: true, date: true, client: { select: { status: true } } },
+  })
+  if (latest?.status !== 'BOOKED' || latest.date !== booking.date || latest.client.status !== 'ACTIVE') return
   await announce([() => sendReminder({ ...booking, clientId: client.id })])
 }
 

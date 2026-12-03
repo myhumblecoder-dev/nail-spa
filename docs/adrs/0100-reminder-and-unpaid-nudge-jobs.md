@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-03
 - Deciders: Server engineer (S11.3), orchestrator
-- Related: [architecture §6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [architecture §9](../architecture.md#9-notifications), [ux-design §4.9](../ux-design.md#49-venmo-pay-link), [ux-design §6.2](../ux-design.md#62-push), [0008](0008-payment-in-person-venmo-link.md), [0054](0054-single-hourly-cron-tick.md), [0055](0055-idempotent-sends-via-notice.md), [0068](0068-address-never-shown-in-app.md), [0071](0071-reminder-key-includes-visit-date.md), [0075](0075-notify-channels-retries-and-partial-delivery.md) (amends its owner text fallback list), [0098](0098-cron-tick-jobs-and-request-deadlines.md)
+- Related: [architecture §6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [architecture §9](../architecture.md#9-notifications), [ux-design §4.9](../ux-design.md#49-venmo-pay-link), [ux-design §6.2](../ux-design.md#62-push), [0008](0008-payment-in-person-venmo-link.md), [0054](0054-single-hourly-cron-tick.md), [0055](0055-idempotent-sends-via-notice.md), [0068](0068-address-never-shown-in-app.md) (amends its reminder push wording), [0071](0071-reminder-key-includes-visit-date.md), [0075](0075-notify-channels-retries-and-partial-delivery.md) (amends its owner text fallback list), [0098](0098-cron-tick-jobs-and-request-deadlines.md)
 
 ## Context
 
