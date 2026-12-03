@@ -751,9 +751,9 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 
 | Job | Due when (studio-local) | Notice key |
 |---|---|---|
-| Day-before reminder to each client with a `BOOKED` booking tomorrow (text with address + push) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date) |
+| `reminders`: day-before reminder to each `ACTIVE`, non-demo client with a `BOOKED` booking tomorrow (text with address + push without it) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date; [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
 | Owner evening briefing (push, `Briefing` row) | hour ≥ 19 | `briefing:<tomorrow>` |
-| End-of-day unpaid nudge to the owner, push only (today's `COMPLETED` & unpaid, or still `BOOKED`) | hour ≥ 18 | `unpaid:<today>` |
+| `unpaidNudge`: end-of-day nudge to the owner about today's unpaid visits (`COMPLETED` & unpaid, or still `BOOKED` past its end), naming the first and the count; push, text only if she has no device | hour ≥ 18 | `unpaid:<today>` ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
 | `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral text to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
 | `vouchAsks`: re-send each member ask still owed on a live request (the submit's `after()` was lost, or the send failed), to `ACTIVE` members only | any tick | `vouch-ask:<confirmationId>` |
 | `rateLimitCleanup`: delete `RateLimit` windows that started over 24 h ago (the longest window; `hit()` refuses a longer one) | any tick | — |
@@ -761,12 +761,15 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 Every move is a conditional update and every send a `Notice` key, so a second
 or overlapping tick moves and sends nothing twice; what another run already
 did is counted `skipped` ([ADR 0098](adrs/0098-cron-tick-jobs-and-request-deadlines.md)).
-The evening jobs register in S11.3/S11.4 with `fromHour(17 | 18 | 19)`.
+The evening jobs register with `fromHour`: `reminders` (17) and `unpaidNudge` (18) in S11.3, the briefing (19) in S11.4.
 
 "Hour ≥ X and not yet done" (rather than "hour == X") means a missed or late
 tick catches up, and DST changes the UTC hour it fires at without changing the
-local one. Booking a slot for tomorrow *after* 17:00 sends its reminder right
-after the confirmation (or on the next tick at the latest).
+local one. Booking or moving a visit onto tomorrow *after* 17:00 sends its
+reminder from the booking service right after the confirmation or "changed"
+text, under the same key, so the tick then reports it `skipped`: the evening's
+last tick may already have run, and from 17:00 the next day the job asks about
+the day after ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)).
 
 **Idempotency:** a send first inserts `Notice{key, status: "claimed"}`. A unique
 violation means another run owns it: skip. After sending: `sent`, or `failed`
@@ -929,8 +932,8 @@ or rename needs a written plan and the owner's OK.
 - `src/lib/notify.ts` is the one place that decides channels per event:
   `notify(userId | {phone}, event, {key, data})` → push to each device token
   (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
-  null. Owner alerts are push (and text only for the request card and the
-  briefing if she has no device), and none is sent about the demo account.
+  null. Owner alerts are push (and text only for the request card, the
+  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)), and none is sent about the demo account.
   Yoyo's message reply is a push, or a short "replied to your message" text
   when the client has no device ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)); the
   demo account itself is never texted. The
