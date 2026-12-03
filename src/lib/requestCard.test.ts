@@ -11,6 +11,7 @@ import {
   templateSummary,
   type CardFacts,
   type CardInput,
+  type StoredFacts,
 } from './requestCard'
 
 vi.mock('@/lib/db', () => ({
@@ -236,7 +237,8 @@ describe('buildRequestCard', () => {
     )
     expect(db.joinRequest.updateMany).toHaveBeenNthCalledWith(1, {
       where: { id: 'req_priya', status: 'WITH_OWNER', summary: null },
-      data: { facts, summary: 'One of two named clients confirmed.' },
+      // Which path wrote the summary is stored with it, in the same update (ADR 0095).
+      data: { facts: { ...facts, summarySource: 'ai' }, summary: 'One of two named clients confirmed.' },
     })
     expect(notifyOwner).toHaveBeenCalledWith('owner_request_card', {
       key: 'request-card:req_priya',
@@ -264,15 +266,17 @@ describe('buildRequestCard', () => {
     await buildRequestCard('req_priya', NOW)
     expect(complete).not.toHaveBeenCalled()
     expect(db.aiUsage.create).not.toHaveBeenCalled()
-    const stored = db.joinRequest.updateMany.mock.calls[0][0].data as { facts: CardFacts; summary: string }
+    const stored = db.joinRequest.updateMany.mock.calls[0][0].data as { facts: StoredFacts; summary: string }
     expect(stored.summary).toBe(templateSummary(stored.facts))
+    expect(stored.facts.summarySource).toBe('template')
   })
 
   it('off-schema model output: the template is stored', async () => {
     complete.mockResolvedValue({ text: 'Approve her!', model: 'claude-haiku-5-5', inputTokens: 1, outputTokens: 1 })
     await buildRequestCard('req_priya', NOW)
-    const stored = db.joinRequest.updateMany.mock.calls[0][0].data as { facts: CardFacts; summary: string }
+    const stored = db.joinRequest.updateMany.mock.calls[0][0].data as { facts: StoredFacts; summary: string }
     expect(stored.summary).toBe(templateSummary(stored.facts))
+    expect(stored.facts.summarySource).toBe('template')
   })
 
   it.each([
@@ -300,7 +304,7 @@ describe('buildRequestCard', () => {
   })
 
   it('card stored but the owner was never notified: notify from the stored facts, no new model call', async () => {
-    const stored = computeFacts(input(), NOW)
+    const stored = { ...computeFacts(input(), NOW), summarySource: 'ai' }
     db.joinRequest.findUnique.mockResolvedValue(row({ facts: stored, summary: 'Stored.' }) as never)
     expect(await buildRequestCard('req_priya', NOW)).toBe('built')
     expect(complete).not.toHaveBeenCalled()

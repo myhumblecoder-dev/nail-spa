@@ -7,8 +7,8 @@ const tokens = (text: string) => Math.max(1, Math.ceil(text.length / 4))
  * When the prompt is JSON with a `facts` list of strings (the facts-in-code
  * shape, ADR 0053), the fake "narrates" them by joining them; otherwise it
  * echoes the prompt. Either way the same input gives the same text and no
- * network is touched. `AiUsage` is written by the caller (ai.ts), with model
- * `fake`.
+ * network is touched. It answers as model `fake`, but ai.ts records and
+ * prices usage as the model it sent (LLM_MODEL), as with the real API.
  */
 function narrate(prompt: string): string {
   try {

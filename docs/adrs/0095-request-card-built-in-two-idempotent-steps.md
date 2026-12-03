@@ -45,13 +45,20 @@ any prompt, while members' notes (which are sent) are free text.
 - **Minimisation backstop.** If any fact line looks like a phone number (10 or
   more digits) or an email address (a member typed one into a note), no call is
   made and the template is used.
-- **Pricing.** `RATES` holds the default model and the local fake (priced like
-  the default, so local ceilings behave as in production). The fallback for an
+- **Pricing.** `AiUsage.model` is the model **sent** (`LLM_MODEL`), not the id
+  the API answers with: a dated id such as `claude-haiku-5-5-20261101` is not in
+  `RATES` and would be priced at the fallback, many times the real spend. The
+  fake's calls are recorded the same way, so `RATES` needs no `fake` entry.
+  `claude-haiku-5-5` is $0.10 / $0.50 per million input / output tokens (the
+  published rate for prompts up to 100K tokens). The fallback for an
   unpriced model is $15 / $75 per million input / output tokens, above every
   entry. `AI_MONTHLY_CEILING_USD` that is not a number ≥ 0 means the $5 default;
   `0` means no model calls.
-- **Whether a summary came from the model** is not stored: it is
-  `summary !== templateSummary(facts)`, which S7.4's `summaryIsAi` can compute.
+- **Whether a summary came from the model is stored**, not derived:
+  `writeCardSummary` returns `{text, source: 'ai' | 'template'}`, and the card
+  stores `facts.summarySource` in the same conditional update as `summary`.
+  S7.4's `summaryIsAi` reads it. Comparing `summary` with `templateSummary(facts)`
+  would break on any change to the template's wording.
 
 ## Consequences
 
@@ -67,8 +74,7 @@ any prompt, while members' notes (which are sent) are free text.
   `invitedBy` from the rows, as 0070 says, and the card can be stale by that one answer.
 - Negative: a member note with a phone number in it means a template summary
   for that request.
-- Follow-ups: check the default model's real per-token price before release and
-  correct `RATES` if it differs.
+- Follow-ups: when `LLM_MODEL` changes, add its rate to `RATES` in the same change.
 
 ## Alternatives considered
 
@@ -79,4 +85,6 @@ any prompt, while members' notes (which are sent) are free text.
   Approve her.", and gives no field to reject.
 - **Scrub phone-like text out of notes before sending:** silently edits what a
   member wrote; the template already says the same facts.
-- **A `summaryIsAi` column:** a schema change for a value derivable from the row.
+- **A `summaryIsAi` column:** a schema change; the JSON field carries it additively.
+- **Derive it as `summary !== templateSummary(facts)`:** breaks whenever the template's wording changes.
+- **Price by the model id the API returns:** dated ids miss `RATES` and hit the fallback.

@@ -19,6 +19,7 @@ config({ path: join(root, '.env'), quiet: true })
 const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { maybeHandToOwner } = await import('@/lib/joinRequests')
+const { llmModel } = await import('@/lib/ai')
 const { buildMissingCards, buildRequestCard, factLines, templateSummary } = await import('@/lib/requestCard')
 
 const RUN = `dbtest-card-${process.pid}-${Date.now()}`
@@ -56,6 +57,20 @@ async function request(status: 'CONFIRMING' | 'WITH_OWNER') {
 
 beforeAll(async () => {
   assertLocalDatabase(process.env.DATABASE_URL)
+  // A db-push-only database has no owner, and notifyOwner skips without one.
+  // Seeded or not, there must be an owner with a device for the card's push.
+  if (!(await prisma.user.findFirst({ where: { role: 'OWNER' } }))) {
+    await prisma.user.create({
+      data: {
+        id: `${RUN}-owner`,
+        role: 'OWNER',
+        status: 'ACTIVE',
+        name: 'Test Owner',
+        depth: 0,
+        deviceTokens: { create: { token: `${RUN}-device`, apnsEnv: 'sandbox' } },
+      },
+    })
+  }
   const member = await prisma.user.create({
     data: { id: `${RUN}-member`, status: 'ACTIVE', role: 'CLIENT', name: MEMBER_NAME, depth: 1 },
   })
@@ -102,7 +117,9 @@ describe('request card (Postgres)', () => {
     // The fake narrates the fact lines it was handed, so this is the model path.
     expect(row.summary).toBe(factLines(facts).join(' '))
     expect(await prisma.notice.findUnique({ where: { key: `request-card:${r.id}` } })).toMatchObject({ status: 'sent' })
-    expect(await prisma.aiUsage.count({ where: { createdAt: NOW, purpose: 'card', model: 'fake' } })).toBeGreaterThanOrEqual(1)
+    // Priced as the model sent (LLM_MODEL), even though the fake answers as "fake" (ADR 0095).
+    expect(await prisma.aiUsage.count({ where: { createdAt: NOW, purpose: 'card', model: llmModel() } })).toBeGreaterThanOrEqual(1)
+    expect((row.facts as { summarySource?: string }).summarySource).toBe('ai')
 
     // Done means done: a second sweep leaves it alone.
     const usage = await prisma.aiUsage.count({ where: { createdAt: NOW } })
@@ -127,6 +144,7 @@ describe('request card (Postgres)', () => {
     expect(await buildRequestCard(r.id, NOW)).toBe('built')
     const row = await prisma.joinRequest.findUniqueOrThrow({ where: { id: r.id } })
     expect(row.summary).toBe(templateSummary(row.facts as Parameters<typeof templateSummary>[0]))
+    expect((row.facts as { summarySource?: string }).summarySource).toBe('template')
     expect(await prisma.aiUsage.count()).toBe(before)
   })
 })

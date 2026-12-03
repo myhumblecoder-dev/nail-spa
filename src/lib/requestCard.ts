@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
-import { writeCardSummary } from '@/lib/ai'
+import { writeCardSummary, type SummarySource } from '@/lib/ai'
 import { notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
 import { nameDistance, nameTokens, requestWarnings, type RequestWarning } from '@/lib/membership'
@@ -47,6 +47,13 @@ export type CardConfirmation = {
   note: string | null
   respondedAt: Date | null
 }
+
+/**
+ * What JoinRequest.facts holds: the facts, plus which path wrote `summary`
+ * ('ai' or 'template'), stored in the same update so the owner UI can label
+ * the AI text without guessing (ADR 0095).
+ */
+export type StoredFacts = CardFacts & { summarySource: SummarySource }
 
 export type CardInput = {
   nameGiven: string
@@ -206,10 +213,11 @@ export async function buildRequestCard(requestId: string, now: Date): Promise<Bu
       },
       now,
     )
-    const summary = await writeCardSummary(factLines(facts), templateSummary(facts), now)
+    const narration = await writeCardSummary(factLines(facts), templateSummary(facts), now)
+    const stored: StoredFacts = { ...facts, summarySource: narration.source }
     const { count } = await prisma.joinRequest.updateMany({
       where: { id: requestId, status: 'WITH_OWNER', summary: null },
-      data: { facts: facts as unknown as Prisma.InputJsonValue, summary },
+      data: { facts: stored as unknown as Prisma.InputJsonValue, summary: narration.text },
     })
     if (count === 0) return 'skipped'
   } else if (isCardFacts(row.facts)) {

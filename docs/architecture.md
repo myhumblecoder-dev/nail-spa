@@ -820,7 +820,10 @@ future, only later.
   unnoticed), and `rates()` warns once per process. **Adding a model means
   adding it to `RATES` in the same change**; a test asserts the default model
   is in the table. Because `AiUsage.model` is stored per row, history is priced
-  at the model actually used.
+  at the model that was used. It is the model **sent** (`LLM_MODEL`), not the
+  id the API answers with, which may be dated and missing from `RATES`
+  ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)). The card
+  stores `facts.summarySource` (`ai` | `template`) with its summary.
 - **Do not mark `LLM_MODEL` Sensitive in Vercel.** Sensitive variables are
   write-only; `vercel env pull` then writes the literal `[SENSITIVE]`, and "which
   model does production run?" becomes unanswerable. Sensitive is for secrets
@@ -1341,7 +1344,7 @@ Anthropic SDK directly.
 | Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify | Logs; accepts **`000000`** only |
 | Texts | `sendText(phone, body, key)` | Twilio Messaging Service | Console + dev outbox |
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
-| AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage` with model `fake`, priced like the default model |
+| AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage`, recorded as the model it sent (`LLM_MODEL`) |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
 Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER` = `fake` | real):

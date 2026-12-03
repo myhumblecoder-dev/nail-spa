@@ -23,8 +23,6 @@ export type Rate = { inputPerMTok: number; outputPerMTok: number }
 export const RATES: Record<string, Rate> = {
   // Published rate for prompts up to 100K tokens; card and briefing prompts are a few hundred.
   [DEFAULT_MODEL]: { inputPerMTok: 0.1, outputPerMTok: 0.5 },
-  // The local fake, priced like the default so local ceilings behave as in production.
-  fake: { inputPerMTok: 0.1, outputPerMTok: 0.5 },
 }
 
 /** Dearer than anything in RATES: an unpriced model trips the ceiling early, never spends unnoticed. */
@@ -137,40 +135,50 @@ function parseSummary(text: string): string | null {
   }
 }
 
-async function narrate(purpose: Purpose, facts: string[], template: string, now: Date): Promise<string> {
-  try {
-    if (!minimised(facts)) return template
-    if (!(await withinCeiling(now))) return template
+/** Which path wrote the text, so callers can store it rather than guess (ADR 0095). */
+export type SummarySource = 'ai' | 'template'
+export type Narration = { text: string; source: SummarySource }
 
+async function narrate(purpose: Purpose, facts: string[], template: string, now: Date): Promise<Narration> {
+  const fallback: Narration = { text: template, source: 'template' }
+  try {
+    if (!minimised(facts)) return fallback
+    if (!(await withinCeiling(now))) return fallback
+
+    const model = llmModel()
     const result = await getProviders().llm.complete(purpose, {
-      model: llmModel(),
+      model,
       system: SYSTEM[purpose],
       prompt: JSON.stringify({ facts }),
       schema: SUMMARY_SCHEMA,
     })
-    // Recorded before the output is judged: an off-schema answer still cost money.
+    // Recorded before the output is judged: an off-schema answer still cost
+    // money. Priced as the model sent, not the id the API answers with: a
+    // dated id ("claude-haiku-5-5-20261101") is not in RATES and would be
+    // priced at the fallback, many times the real spend (ADR 0095).
     await prisma.aiUsage.create({
       data: {
         purpose,
-        model: result.model,
+        model,
         inputTokens: result.inputTokens,
         outputTokens: result.outputTokens,
         createdAt: now,
       },
     })
-    return parseSummary(result.text) ?? template
+    const summary = parseSummary(result.text)
+    return summary === null ? fallback : { text: summary, source: 'ai' }
   } catch (error) {
     console.error(`ai: ${purpose} narration failed; using the template`, error)
-    return template
+    return fallback
   }
 }
 
 /** The request card's summary over `facts` (requestCard.factLines), or `template`. */
-export function writeCardSummary(facts: string[], template: string, now: Date): Promise<string> {
+export function writeCardSummary(facts: string[], template: string, now: Date): Promise<Narration> {
   return narrate('card', facts, template, now)
 }
 
 /** The evening briefing's narration of computed schedule facts (S11.4), or `template`. Never Yoyo's notes. */
-export function writeBriefing(facts: string[], template: string, now: Date): Promise<string> {
+export function writeBriefing(facts: string[], template: string, now: Date): Promise<Narration> {
   return narrate('briefing', facts, template, now)
 }

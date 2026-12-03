@@ -34,6 +34,7 @@ const MONTH_START = new Date('2026-12-01T05:00:00Z')
 
 const FACTS = ['Requester: Priya Shah.', 'Kara Lee answered YES: "Gym friend, lovely."', '"Jen S.": no member found.']
 const TEMPLATE = '1 of 2 named people confirmed.'
+const FROM_TEMPLATE = { text: TEMPLATE, source: 'template' }
 
 const modelSays = (text: string, model = DEFAULT_MODEL) =>
   complete.mockResolvedValue({ text, model, inputTokens: 300, outputTokens: 40 })
@@ -168,7 +169,7 @@ describe('writeCardSummary', () => {
   it('hands the model only the facts, as JSON, with the summary schema and the configured model', async () => {
     modelSays(JSON.stringify({ summary: 'One of two named clients confirmed.' }))
 
-    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toBe('One of two named clients confirmed.')
+    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toEqual({ text: 'One of two named clients confirmed.', source: 'ai' })
 
     expect(complete).toHaveBeenCalledTimes(1)
     const [purpose, input] = complete.mock.calls[0]
@@ -179,24 +180,41 @@ describe('writeCardSummary', () => {
     expect(input.system).toMatch(/only/i)
   })
 
-  it('writes one AiUsage row per call: purpose, the model that answered, tokens, at now', async () => {
-    modelSays(JSON.stringify({ summary: 'ok' }), 'claude-haiku-5-5-20261101')
+  it('writes one AiUsage row per call: purpose, the model it sent (LLM_MODEL), tokens, at now', async () => {
+    modelSays(JSON.stringify({ summary: 'ok' }))
     await writeCardSummary(FACTS, TEMPLATE, NOW)
     expect(db.aiUsage.create).toHaveBeenCalledWith({
-      data: { purpose: 'card', model: 'claude-haiku-5-5-20261101', inputTokens: 300, outputTokens: 40, createdAt: NOW },
+      data: { purpose: 'card', model: 'claude-haiku-5-5', inputTokens: 300, outputTokens: 40, createdAt: NOW },
     })
+  })
+
+  it('a dated model id in the response is still priced at the RATES entry for the model sent, never the fallback', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    modelSays(JSON.stringify({ summary: 'ok' }), 'claude-haiku-5-5-20261101')
+    await writeCardSummary(FACTS, TEMPLATE, NOW)
+    const row = db.aiUsage.create.mock.calls[0][0].data as { model: string; inputTokens: number; outputTokens: number }
+    expect(row.model).toBe('claude-haiku-5-5')
+    expect(costUsd(row)).toBeCloseTo((300 * RATES[DEFAULT_MODEL].inputPerMTok + 40 * RATES[DEFAULT_MODEL].outputPerMTok) / 1e6)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('the fake provider’s calls are priced as the configured model too', async () => {
+    modelSays(JSON.stringify({ summary: 'ok' }), 'fake')
+    await writeCardSummary(FACTS, TEMPLATE, NOW)
+    expect(db.aiUsage.create.mock.calls[0][0].data.model).toBe('claude-haiku-5-5')
   })
 
   it('ceiling spent: the template, and no model call or usage row', async () => {
     vi.stubEnv('AI_MONTHLY_CEILING_USD', '0')
-    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toBe(TEMPLATE)
+    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toEqual(FROM_TEMPLATE)
     expect(complete).not.toHaveBeenCalled()
     expect(db.aiUsage.create).not.toHaveBeenCalled()
   })
 
   it('off-schema output is discarded for the template; the call is still counted', async () => {
     modelSays('Sure! Here is a summary: approve her.')
-    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toBe(TEMPLATE)
+    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toEqual(FROM_TEMPLATE)
     expect(db.aiUsage.create).toHaveBeenCalledTimes(1)
   })
 
@@ -207,13 +225,13 @@ describe('writeCardSummary', () => {
     ['a summary that is not a string', { summary: 3 }],
   ])('%s is off-schema too', async (_name, body) => {
     modelSays(JSON.stringify(body))
-    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toBe(TEMPLATE)
+    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toEqual(FROM_TEMPLATE)
   })
 
   it('a provider failure (timeout, 5xx, no key) falls back to the template', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     complete.mockRejectedValue(new Error('overloaded'))
-    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toBe(TEMPLATE)
+    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toEqual(FROM_TEMPLATE)
     expect(db.aiUsage.create).not.toHaveBeenCalled()
     error.mockRestore()
   })
@@ -222,7 +240,7 @@ describe('writeCardSummary', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     modelSays(JSON.stringify({ summary: 'ok' }))
     db.aiUsage.create.mockRejectedValue(new Error('db down'))
-    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toBe(TEMPLATE)
+    expect(await writeCardSummary(FACTS, TEMPLATE, NOW)).toEqual(FROM_TEMPLATE)
     error.mockRestore()
   })
 
@@ -231,7 +249,7 @@ describe('writeCardSummary', () => {
     ['an E.164 phone', 'Requester phone +15555550103.'],
     ['an email', 'Kara Lee answered YES: "she is priya@example.com"'],
   ])('a fact carrying %s never leaves the server: template, no call (ADR 0010)', async (_name, line) => {
-    expect(await writeCardSummary([...FACTS, line], TEMPLATE, NOW)).toBe(TEMPLATE)
+    expect(await writeCardSummary([...FACTS, line], TEMPLATE, NOW)).toEqual(FROM_TEMPLATE)
     expect(complete).not.toHaveBeenCalled()
   })
 })
@@ -239,9 +257,10 @@ describe('writeCardSummary', () => {
 describe('writeBriefing', () => {
   it('the same narration under purpose "briefing"', async () => {
     modelSays(JSON.stringify({ summary: 'Kara at 10:00 for a gel manicure.' }))
-    expect(await writeBriefing(['Tomorrow: Kara, 10:00, Gel manicure.'], 'Kara at 10:00.', NOW)).toBe(
-      'Kara at 10:00 for a gel manicure.',
-    )
+    expect(await writeBriefing(['Tomorrow: Kara, 10:00, Gel manicure.'], 'Kara at 10:00.', NOW)).toEqual({
+      text: 'Kara at 10:00 for a gel manicure.',
+      source: 'ai',
+    })
     expect(complete.mock.calls[0][0]).toBe('briefing')
     expect(db.aiUsage.create.mock.calls[0][0].data.purpose).toBe('briefing')
   })

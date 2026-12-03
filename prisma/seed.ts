@@ -17,7 +17,7 @@
  */
 import { config } from 'dotenv'
 import { assertLocalDatabase } from '../src/lib/localDbGuard'
-import type { CardFacts } from '../src/lib/requestCard'
+import type { StoredFacts } from '../src/lib/requestCard'
 
 // The same order as prisma.config.ts; an inline DATABASE_URL still wins.
 config({ path: '.env.local', quiet: true })
@@ -341,7 +341,9 @@ async function main() {
               confirmedBy: { id: P.kara, name: 'Kara Lee' },
               warnings: ['no_answer'],
               similarNames: [],
-            } satisfies CardFacts,
+              // The summary below is written as the model would; the card labels it AI.
+              summarySource: 'ai',
+            } satisfies StoredFacts,
             summary: 'One of two named clients confirmed: Kara Lee said yes ("Gym friend, lovely."). Mia Chen did not answer before the deadline.',
             confirmations: {
               create: [
