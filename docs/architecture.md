@@ -1038,7 +1038,12 @@ first. Session token in the Keychain,
   `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
   app is not lost, and shows banners in the foreground. A detail screen's 404
   calls `Router.detailFetchFailed`, which pops to the tab root with the
-  ux-design §4.10 banner. Ids in routes must match `[A-Za-z0-9_-]{1,64}`
+  ux-design §4.10 banner. A request card opened to decide (a push, a link,
+  the Ready list) that loads already decided counts as gone the same way;
+  the Decided list opens it read-only. A request route selects People ›
+  Requests (`Router.peopleSection`) and bumps `requestPings`, which reloads
+  the People badge ([ADR 0099](adrs/0099-ios-request-card-gone-by-status-and-refusal-copy.md)).
+  Ids in routes must match `[A-Za-z0-9_-]{1,64}`
   and dates must be real calendar dates, or the route is unknown.
 - A push that arrives while the app is open goes to `Router.received(path:)`
   (from `willPresent`): it navigates nowhere, but a `/messages` or

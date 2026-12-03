@@ -15,8 +15,16 @@ final class Router {
     var clientTab: ClientTab = .visit
     var ownerPaths: [OwnerTab: [Destination]] = [:]
     var clientPaths: [ClientTab: [Destination]] = [:]
+    /// People's segment and the Requests list on show (S7.7). Here, not in
+    /// the views, so a route, Today's "Needs you" and a decision can each
+    /// land on the right list.
+    var peopleSection: PeopleSection = .clients
+    var requestsFilter: RequestFilter = .ready
     /// One line over the tabs when a routed-to target no longer exists.
     var banner: String?
+    /// Bumped when a request card's push arrives or is tapped, so the People
+    /// badge and the Requests list reload (no polling, ADR 0012).
+    private(set) var requestPings = 0
     /// Bumped each time a booking route lands on the client's Visit tab. Visit
     /// may already be showing when Yoyo moves or cancels the visit, so
     /// selecting the tab is not enough: Visit reloads when this changes (#108).
@@ -195,6 +203,7 @@ final class Router {
         // A tap for the thread already on screen sets the same path, which
         // SwiftUI shows as no change at all; the ping is what reloads it.
         pingIfMessage(route)
+        pingIfRequest(route)
     }
 
     /// A push that arrived while the app is open (shown as a banner, not
@@ -203,7 +212,29 @@ final class Router {
     /// is not a tap, so nothing is held.
     func received(path: String) {
         guard active != nil else { return }
-        pingIfMessage(Self.parse(path: path))
+        let route = Self.parse(path: path)
+        pingIfMessage(route)
+        pingIfRequest(route)
+    }
+
+    private func pingIfRequest(_ route: AppRoute) {
+        if case .ownerRequest = route, case .owner = active { requestPings += 1 }
+    }
+
+    // MARK: - People › Requests
+
+    /// Today's "Needs you" requests row: the cards waiting for her.
+    func showRequests() {
+        requestsFilter = .ready
+        peopleSection = .requests
+        apply(.owner(.people, []))
+    }
+
+    /// After she approves or declines, the card moves to Decided (ux §4.6).
+    func requestDecided() {
+        requestsFilter = .decided
+        peopleSection = .requests
+        apply(.owner(.people, []))
     }
 
     /// Whether the thread `ref` should reload for the latest ping: only if
@@ -277,6 +308,8 @@ final class Router {
     func targetMissing(_ destination: Destination) {
         if let tab = ownerPaths.first(where: { $0.value.last == destination })?.key {
             ownerPaths[tab] = []
+            // A gone card lands on Requests, with its banner, not on Clients.
+            if destination.isRequest { peopleSection = .requests }
         } else if let tab = clientPaths.first(where: { $0.value.last == destination })?.key {
             clientPaths[tab] = []
         } else {
@@ -300,6 +333,7 @@ final class Router {
         banner = nil
         switch target {
         case .owner(let tab, let path):
+            if path.contains(where: \.isRequest) { peopleSection = .requests }
             ownerPaths[tab] = path
             ownerTab = tab
         case .client(let tab, let path):
@@ -313,6 +347,8 @@ final class Router {
         clientTab = .visit
         ownerPaths = [:]
         clientPaths = [:]
+        peopleSection = .clients
+        requestsFilter = .ready
         banner = nil
     }
 
