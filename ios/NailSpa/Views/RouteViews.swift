@@ -5,12 +5,21 @@ import SwiftUI
 /// placeholder names what was asked for, so a tap visibly lands.
 struct RouteDestinationView: View {
     let destination: Destination
+    @Environment(AppState.self) private var appState
 
     var body: some View {
         switch destination {
         case .day(let date):
             // S9.6: the day pushed by the Calendar and by `/owner/calendar/<date>`.
             DayDetailView(date: date)
+                .accessibilityIdentifier("route.\(identifier)")
+        case .thread(let clientId):
+            // S10.3: Yoyo's thread with one client, from the inbox, a push
+            // (`/owner/threads/<clientId>`) or Client detail's Message.
+            ThreadView(ref: .client(id: clientId), api: appState.api)
+                // A container of its own, or this identifier would replace
+                // the composer's and the bubbles' inside it.
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("route.\(identifier)")
         default:
             TabPlaceholder(title: title, detail: detail)
@@ -25,6 +34,7 @@ struct RouteDestinationView: View {
         case .thread: "Thread"
         case .briefing: "Briefing"
         case .confirmation: "Quick question"
+        case .client: "Client"
         }
     }
 
@@ -35,6 +45,7 @@ struct RouteDestinationView: View {
         case .thread(let clientId): "Thread with \(clientId)"
         case .briefing(let date): "Briefing for \(date)"
         case .confirmation(let id): "Member confirmation \(id)"
+        case .client(let id): "Client \(id)"
         }
     }
 
@@ -45,6 +56,7 @@ struct RouteDestinationView: View {
         case .thread(let clientId): "thread.\(clientId)"
         case .briefing(let date): "briefing.\(date)"
         case .confirmation(let id): "confirmation.\(id)"
+        case .client(let id): "client.\(id)"
         }
     }
 }
