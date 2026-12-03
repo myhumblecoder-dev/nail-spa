@@ -177,6 +177,18 @@ the deadline passes.
 Priya: she is now a level-2 client, and her client detail (as Yoyo) shows "via
 request (confirmed by Kara Lee)".
 
+The same with `curl` (S7.4 API; `signin` as in the booking block below):
+
+```bash
+H="authorization: Bearer $(signin persona_owner)"
+curl -s localhost:3000/api/v1/owner/requests -H "$H" | jq                  # the seeded WITH_OWNER card (Jamie)
+curl -s "localhost:3000/api/v1/owner/requests?status=confirming" -H "$H" | jq  # Priya, read-only
+curl -s -X POST localhost:3000/api/v1/owner/requests/req_priya/decision -H "$H" \
+  -H 'content-type: application/json' -d '{"decision":"approve"}'          # 409 not_ready until Kara answers
+# As Kara: POST /api/v1/confirmations/conf_priya_kara {"answer":"YES"}; then approve again → 200,
+# Priya's /me stage is "active" and "welcome!" is in /dev/outbox under request-approved:req_priya.
+```
+
 **Booking** — Kara already has her one upcoming visit (one at a time), so
 either Change it from Visit, or cancel it and book again (`pnpm db:reset`
 restores the seeded visit the reminder test needs): Book a visit → a day → a time → a service → Book.

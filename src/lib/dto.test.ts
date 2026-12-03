@@ -18,6 +18,9 @@ import {
   confirmationAskDto,
   confirmationDto,
   CONFIRMATION_SELECT,
+  ownerRequestCardDto,
+  ownerRequestDto,
+  OWNER_REQUEST_SELECT,
 } from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
@@ -499,5 +502,76 @@ describe('confirmations (S7.2, ux §4.3, ADR 0094)', () => {
         request: { select: { id: true, status: true, nameGiven: true, deadlineAt: true } },
       })
     })
+  })
+})
+
+describe('owner request cards (S7.4, ux §4.6, ADR 0095)', () => {
+  const at = new Date('2026-11-28T15:00:00Z')
+  const facts = {
+    version: 1 as const,
+    requesterName: 'Jamie Ortiz',
+    people: [
+      { namedAs: 'Kara Lee', member: { id: 'persona_l1', name: 'Kara Lee' }, outcome: 'yes' as const, note: 'Gym friend.' },
+    ],
+    confirmedCount: 1,
+    namedCount: 2,
+    confirmedBy: { id: 'persona_l1', name: 'Kara Lee' },
+    warnings: ['unmatched_name' as const],
+    similarNames: ['Jamie Ortez', 'Jaime Ortiz'],
+  }
+  const row = (over: Record<string, unknown> = {}) => ({
+    id: 'req_jamie',
+    status: 'WITH_OWNER' as const,
+    nameGiven: 'Jamie Ortiz',
+    createdAt: at,
+    deadlineAt: new Date(at.getTime() + 48 * 3600_000),
+    decidedAt: null,
+    facts: { ...facts, summarySource: 'ai' },
+    summary: 'One of two confirmed.',
+    requester: { phone: '+15555550123' },
+    // Rows the select reads but a card never shows raw.
+    confirmations: [],
+    ...over,
+  })
+  // Fields a raw row could carry that a card must never pass on.
+  const leaky = <T extends object>(r: T) => ({ ...r, phraseOk: false, requesterId: 'seed_requester_jamie', ownerNotifiedAt: at })
+
+  it('the list card: counts, masked phone, no phone, no facts, no summary', () => {
+    expect(ownerRequestCardDto(leaky(row()) as never, facts)).toStrictEqual({
+      id: 'req_jamie',
+      name: 'Jamie Ortiz',
+      phoneMasked: '•••-•••-0123',
+      createdAt: '2026-11-28T15:00:00.000Z',
+      deadlineAt: '2026-11-30T15:00:00.000Z',
+      decidedAt: null,
+      status: 'WITH_OWNER',
+      confirmedCount: 1,
+      namedCount: 2,
+      // one warning + two similar names
+      warningsCount: 3,
+    })
+  })
+
+  it('the detail adds the full phone, the facts without summarySource, and summaryIsAi', () => {
+    const dto = ownerRequestDto(leaky(row()) as never, facts)
+    expect(dto).toMatchObject({ phone: '+15555550123', summary: 'One of two confirmed.', summaryIsAi: true })
+    expect(dto.facts).toStrictEqual(facts)
+    expect(dto).not.toHaveProperty('phraseOk')
+    expect(dto).not.toHaveProperty('requesterId')
+  })
+
+  it('summaryIsAi is false for a template summary, and with no summary at all', () => {
+    expect(ownerRequestDto(row({ facts: { ...facts, summarySource: 'template' } }) as never, facts).summaryIsAi).toBe(false)
+    expect(ownerRequestDto(row({ summary: null }) as never, facts).summaryIsAi).toBe(false)
+    expect(ownerRequestDto(row({ facts: null, summary: null }) as never, facts).summaryIsAi).toBe(false)
+  })
+
+  it('a requester with no phone left (deleted account) masks to null', () => {
+    expect(ownerRequestDto(row({ requester: { phone: null } }) as never, facts)).toMatchObject({ phone: null, phoneMasked: null })
+  })
+
+  it("OWNER_REQUEST_SELECT never reads the phrase result or the requester's other fields", () => {
+    expect(OWNER_REQUEST_SELECT).not.toHaveProperty('phraseOk')
+    expect(OWNER_REQUEST_SELECT.requester).toStrictEqual({ select: { phone: true } })
   })
 })

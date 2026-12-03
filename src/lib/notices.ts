@@ -31,6 +31,8 @@ export const noticeKey = {
   requestCard: (requestId: string) => `request-card:${requestId}`,
   /** A member is removed at most once. */
   removed: (userId: string) => `removed:${userId}`,
+  /** A request is decided at most once (ADR 0097), so the id alone names the event. */
+  requestApproved: (requestId: string) => `request-approved:${requestId}`,
   requestDeclined: (requestId: string) => `request-declined:${requestId}`,
   /** `linkId` is the id of the empty user merged away: each link happens once. */
   signInAdded: (linkId: string) => `sign-in-added:${linkId}`,

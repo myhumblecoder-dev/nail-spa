@@ -4,6 +4,7 @@ import { canClientChange } from '@/lib/booking'
 import { maskPhone } from '@/lib/phone'
 import { inviteListState, type InviteListState } from '@/lib/invites'
 import { preview } from '@/lib/copy'
+import type { CardFacts } from '@/lib/requestCard'
 
 // Every client response is built here from an explicit select, never a raw
 // row (ADR 0036). Each builder names its output fields one by one, so a field
@@ -470,5 +471,103 @@ export function ownerThreadDto(row: OwnerThreadRow): OwnerThreadDto | null {
     lastAt: last.createdAt.toISOString(),
     unread: row._count.messages,
     canReply: row.status === 'ACTIVE',
+  }
+}
+
+/**
+ * Yoyo's request cards (ux §4.6, ADRs 0003, 0095, 0097). Owner routes only:
+ * the requester's phone and the members' answers and notes are owner-only.
+ * Never `phraseOk` (FILTERED requests are not shown at all) or anything else
+ * about the requester's account.
+ */
+export const OWNER_REQUEST_SELECT = {
+  id: true,
+  status: true,
+  nameGiven: true,
+  createdAt: true,
+  deadlineAt: true,
+  decidedAt: true,
+  facts: true,
+  summary: true,
+  requester: { select: { phone: true } },
+  // What computeFacts needs for a request with no stored card yet (CONFIRMING).
+  confirmations: {
+    select: {
+      namedAs: true,
+      answer: true,
+      note: true,
+      respondedAt: true,
+      member: { select: { id: true, name: true } },
+    },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  },
+} satisfies Prisma.JoinRequestSelect
+
+export type OwnerRequestRow = Prisma.JoinRequestGetPayload<{ select: typeof OWNER_REQUEST_SELECT }>
+
+/** One card in `GET owner/requests`. */
+export type OwnerRequestCardDto = {
+  id: string
+  /** The name the requester gave (person-name safe since submission). */
+  name: string
+  phoneMasked: string | null
+  createdAt: string
+  deadlineAt: string
+  /** When Yoyo decided; null until she does. */
+  decidedAt: string | null
+  status: OwnerRequestRow['status']
+  confirmedCount: number
+  namedCount: number
+  /** Every warning on the card: said no / no answer / unmatched name, plus each similar name. */
+  warningsCount: number
+}
+
+/** `GET owner/requests/[id]`, and the answer to a decision. */
+export type OwnerRequestDto = OwnerRequestCardDto & {
+  /** E.164, in full: Yoyo may want to call. */
+  phone: string | null
+  facts: CardFacts
+  summary: string | null
+  /** The stored source of the summary (ADR 0095), never a guess from its wording. */
+  summaryIsAi: boolean
+}
+
+export function ownerRequestCardDto(row: OwnerRequestRow, facts: CardFacts): OwnerRequestCardDto {
+  return {
+    id: row.id,
+    name: row.nameGiven,
+    phoneMasked: maskPhone(row.requester.phone),
+    createdAt: row.createdAt.toISOString(),
+    deadlineAt: row.deadlineAt.toISOString(),
+    decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
+    status: row.status,
+    confirmedCount: facts.confirmedCount,
+    namedCount: facts.namedCount,
+    warningsCount: facts.warnings.length + facts.similarNames.length,
+  }
+}
+
+function storedSummarySource(stored: unknown): unknown {
+  return typeof stored === 'object' && stored !== null ? (stored as { summarySource?: unknown }).summarySource : undefined
+}
+
+export function ownerRequestDto(row: OwnerRequestRow, facts: CardFacts): OwnerRequestDto {
+  return {
+    ...ownerRequestCardDto(row, facts),
+    phone: row.requester.phone,
+    // Field by field: storage bookkeeping (summarySource) and anything a later
+    // facts version adds stay out until this DTO names them.
+    facts: {
+      version: facts.version,
+      requesterName: facts.requesterName,
+      people: facts.people,
+      confirmedCount: facts.confirmedCount,
+      namedCount: facts.namedCount,
+      confirmedBy: facts.confirmedBy,
+      warnings: facts.warnings,
+      similarNames: facts.similarNames,
+    },
+    summary: row.summary,
+    summaryIsAi: row.summary !== null && storedSummarySource(row.facts) === 'ai',
   }
 }
