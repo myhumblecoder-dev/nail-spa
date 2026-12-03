@@ -8,6 +8,7 @@ import {
   addDays,
   formatTime,
   isStudioDate,
+  studioMonthStart,
 } from './studioTime'
 
 const NY = 'America/New_York'
@@ -143,5 +144,17 @@ describe('isStudioDate', () => {
     for (const bad of ['2026-02-30', '2026-13-01', '2026-12-1', '20261201', '2026-12-01T00:00:00Z', '', 'today']) {
       expect(isStudioDate(bad)).toBe(false)
     }
+  })
+})
+
+describe('studioMonthStart', () => {
+  it('is 00:00 on the 1st in the studio, not in UTC', () => {
+    // 03:30Z on 1 Dec is still 30 Nov in New York: the month is November.
+    expect(studioMonthStart(new Date('2026-12-01T03:30:00Z'), NY).toISOString()).toBe('2026-11-01T04:00:00.000Z')
+    expect(studioMonthStart(new Date('2026-12-01T05:00:00Z'), NY).toISOString()).toBe('2026-12-01T05:00:00.000Z')
+  })
+
+  it('follows the offset in force on the 1st (EDT in October, EST in December)', () => {
+    expect(studioMonthStart(new Date('2026-10-20T12:00:00Z'), NY).toISOString()).toBe('2026-10-01T04:00:00.000Z')
   })
 })

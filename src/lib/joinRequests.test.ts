@@ -16,6 +16,7 @@ import {
   type JoinRequestBody,
 } from './joinRequests'
 import { CONFIRMATION_SELECT } from './dto'
+import { buildRequestCard } from './requestCard'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -29,6 +30,7 @@ vi.mock('@/lib/db', () => ({
   },
 }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
+vi.mock('./requestCard', () => ({ buildRequestCard: vi.fn() }))
 
 const mockPrisma = vi.mocked(prisma, true)
 const mockNotify = vi.mocked(notify)
@@ -562,9 +564,28 @@ describe('maybeHandToOwner', () => {
     expect(buildCard).not.toHaveBeenCalled()
   })
 
-  it('uses the S7.3 card hook by default (a no-op until then)', async () => {
+  it('builds the card with requestCard.buildRequestCard by default (S7.3)', async () => {
     mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }] as never)
     mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
     await expect(maybeHandToOwner('req_priya', NOW)).resolves.toBe(true)
+    expect(buildRequestCard).toHaveBeenCalledWith('req_priya', NOW)
+  })
+
+  it('the card is built only after the status update, so its facts are read after the hand-over', async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }] as never)
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
+    await maybeHandToOwner('req_priya', NOW)
+    expect(mockPrisma.joinRequest.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(buildRequestCard).mock.invocationCallOrder[0],
+    )
+  })
+
+  it('a card build that throws leaves the request WITH_OWNER for the sweep (ADR 0094) and reports the error', async () => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }] as never)
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
+    vi.mocked(buildRequestCard).mockRejectedValue(new Error('model timed out'))
+    await expect(maybeHandToOwner('req_priya', NOW)).rejects.toThrow('model timed out')
+    // Only the hand-over itself was written: nothing reverts it, buildMissingCards finishes it.
+    expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledTimes(1)
   })
 })

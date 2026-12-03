@@ -628,8 +628,8 @@ The invariants that matter:
   `deadlineAt`), so an answer is final and a late one is refused `closed`.
   When every matched confirmation (`memberId` not null) has an answer,
   `maybeHandToOwner` moves the request `CONFIRMING → WITH_OWNER` with a
-  conditional update and builds the card once (S7.3); a request with no
-  matched member waits for its deadline.
+  conditional update and then builds the card (`requestCard.buildRequestCard`);
+  a request with no matched member waits for its deadline.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
@@ -639,6 +639,18 @@ The invariants that matter:
   identity) never reach Yoyo at all: no card, no count. Claude writes `summary` over those facts and may
   not add any; if the model is unavailable or the ceiling is spent, a template
   renders the same facts. Yoyo's decision UI shows the facts regardless.
+- **Building the card** (`src/lib/requestCard.ts`, [ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md))
+  reads the request after the hand-over update and takes two repeatable steps:
+  store `facts` + `summary` (conditional on `summary IS NULL`, so a racing
+  builder stores and sends nothing), then push Yoyo "New request" (`notify` key
+  `request-card:<id>`, route `/owner/requests/<id>`) and set `ownerNotifiedAt`
+  unless that notice failed. `facts` holds each named person (`yes` / `no` /
+  `no_answer` / `no_member`, with the member's note), `confirmedCount`,
+  `namedCount`, `confirmedBy` (the earliest YES, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)),
+  `requestWarnings`, and `similarNames` (removed or blocked names within 2
+  edits). `buildMissingCards(now)` finishes any `WITH_OWNER` request with
+  `ownerNotifiedAt` null (a build that threw, a failed push, or a hand-over
+  before S7.3); the hourly cron calls it.
 
 ### 5.5 Removal and the block list
 
@@ -782,14 +794,21 @@ future, only later.
   writes to the database except through the caller, and never talks to a
   client.
 - **Prompt discipline (Roughly):** code computes every fact and number and
-  hands them over; the model narrates. Structured output where a choice is
-  made, validated with `zod`; anything off-schema is discarded.
+  hands them over as a JSON list of fact lines; the model narrates. Its answer
+  is structured, `{"summary": string}` (JSON schema sent with the call,
+  validated with `zod`, 1 to 600 characters); anything off-schema is discarded
+  for the template ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)).
+  `writeCardSummary(facts, template, now)` and `writeBriefing(facts, template,
+  now)` always return text: the model's, or the template on the ceiling, any
+  provider error, an unwritable usage row, or off-schema output.
 - **Data minimisation:** names and answers, never phone, email, address or
   Yoyo's private notes. **Notes never go to the model**
   ([ADR 0010](adrs/0010-private-notes-never-sent-to-model.md)). The briefing is
   assembled in code: the model narrates the schedule facts (tomorrow's client
   first name, time, service), and code appends her notes **verbatim** after the
-  model's text. A test asserts no note text appears in any prompt.
+  model's text. A test asserts no note text appears in any prompt. As a
+  backstop, a fact line that looks like a phone number or an email (a member
+  can type one into her note) means no call and the template.
 - **Cost ceiling:** studio-wide, `AI_MONTHLY_CEILING_USD` (default $5), per
   **calendar month in studio time** (spend since 00:00 on the 1st, studio-local,
   over measured tokens; it resets on the 1st). Over the ceiling every use falls back to its
@@ -797,11 +816,14 @@ future, only later.
 - **The rate table lesson (Roughly, verbatim in spirit):** `LLM_MODEL` is used
   twice — sent to the API, and looked up in `RATES` to price spend. A model
   valid at the API but missing from `RATES` falls to the **dearest** fallback
-  rate (erring towards tripping the ceiling early, never towards spending
+  rate ($15 / $75 per million input / output tokens; erring towards tripping the ceiling early, never towards spending
   unnoticed), and `rates()` warns once per process. **Adding a model means
   adding it to `RATES` in the same change**; a test asserts the default model
   is in the table. Because `AiUsage.model` is stored per row, history is priced
-  at the model actually used.
+  at the model that was used. It is the model **sent** (`LLM_MODEL`), not the
+  id the API answers with, which may be dated and missing from `RATES`
+  ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)). The card
+  stores `facts.summarySource` (`ai` | `template`) with its summary.
 - **Do not mark `LLM_MODEL` Sensitive in Vercel.** Sensitive variables are
   write-only; `vercel env pull` then writes the literal `[SENSITIVE]`, and "which
   model does production run?" becomes unanswerable. Sensitive is for secrets
@@ -1322,7 +1344,7 @@ Anthropic SDK directly.
 | Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify | Logs; accepts **`000000`** only |
 | Texts | `sendText(phone, body, key)` | Twilio Messaging Service | Console + dev outbox |
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
-| AI | `complete(purpose, input)` | Anthropic SDK | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), no network; still writes `AiUsage` with model `fake` |
+| AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage`, recorded as the model it sent (`LLM_MODEL`) |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
 Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER` = `fake` | real):

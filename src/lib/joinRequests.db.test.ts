@@ -174,7 +174,9 @@ describe('answering a vouch ask (Postgres)', () => {
       respondedAt: NOW,
     })
 
-    const handed = await Promise.all(Array.from({ length: 4 }, () => maybeHandToOwner(r.id, NOW)))
+    // The card itself is proven in requestCard.db.test.ts; here only the move.
+    const noCard = async () => {}
+    const handed = await Promise.all(Array.from({ length: 4 }, () => maybeHandToOwner(r.id, NOW, noCard)))
     expect(handed.filter(Boolean)).toHaveLength(1)
     expect((await prisma.joinRequest.findUniqueOrThrow({ where: { id: r.id } })).status).toBe('WITH_OWNER')
   })
