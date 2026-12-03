@@ -630,7 +630,10 @@ The invariants that matter:
   When every matched confirmation (`memberId` not null) has an answer,
   `maybeHandToOwner` moves the request `CONFIRMING → WITH_OWNER` with a
   conditional update and then builds the card (`requestCard.buildRequestCard`);
-  a request with no matched member waits for its deadline.
+  a request with no matched member waits for its deadline. The hourly tick is
+  the backstop ([ADR 0098](adrs/0098-cron-tick-jobs-and-request-deadlines.md)):
+  it hands over a fully answered request whose `after()` was lost, moves every
+  `CONFIRMING` request at its deadline, and re-sends any member ask still owed.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
   "No member found for 'Jen S.'".
@@ -738,16 +741,27 @@ the seed/first read.
 ### 6.2 One hourly cron, idempotent jobs
 
 `vercel.json` declares one cron, `0 * * * *` → `/api/cron/tick`, bearer
-`CRON_SECRET` (Roughly). The tick computes studio-local "now" and runs every job
-that is **due and not yet done**:
+`CRON_SECRET` (Roughly; compared with `timingSafeEqual`, and an unset secret
+refuses everyone). The tick takes "now" from `clock.now()`, computes the studio
+date and minute, and runs every job in the registry in `src/lib/jobs.ts`
+(`{name, dueAt(studioNow, settings), run(now)}`) that is **due and not yet
+done**. It answers `{studioDate, studioMinute, jobs: {<name>: {sent, skipped,
+failed}}}`; a job that throws counts one `failed` and never stops the next
+([ADR 0098](adrs/0098-cron-tick-jobs-and-request-deadlines.md)):
 
 | Job | Due when (studio-local) | Notice key |
 |---|---|---|
 | Day-before reminder to each client with a `BOOKED` booking tomorrow (text with address + push) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date) |
 | Owner evening briefing (push, `Briefing` row) | hour ≥ 19 | `briefing:<tomorrow>` |
 | End-of-day unpaid nudge to the owner, push only (today's `COMPLETED` & unpaid, or still `BOOKED`) | hour ≥ 18 | `unpaid:<today>` |
-| Request deadline: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` + owner push; `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral text | any tick | `request-card:<id>`, `request-declined:<id>` |
-| Expire old `RateLimit` windows | any tick | — |
+| `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral text to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
+| `vouchAsks`: re-send each member ask still owed on a live request (the submit's `after()` was lost, or the send failed), to `ACTIVE` members only | any tick | `vouch-ask:<confirmationId>` |
+| `rateLimitCleanup`: delete `RateLimit` windows that started over 24 h ago (the longest window; `hit()` refuses a longer one) | any tick | — |
+
+Every move is a conditional update and every send a `Notice` key, so a second
+or overlapping tick moves and sends nothing twice; what another run already
+did is counted `skipped` ([ADR 0098](adrs/0098-cron-tick-jobs-and-request-deadlines.md)).
+The evening jobs register in S11.3/S11.4 with `fromHour(17 | 18 | 19)`.
 
 "Hour ≥ X and not yet done" (rather than "hour == X") means a missed or late
 tick catches up, and DST changes the UTC hour it fires at without changing the
@@ -761,7 +775,8 @@ re-running their due job, which calls `notify` again with the same key; that
 takes back only a `failed` row with attempts left. After a partial delivery
 the row's `channel` is narrowed to what did not get through, so a retry sends
 only that ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
-Inline sends are attempted once; a failure stays visible in the ledger, and
+Inline sends are attempted once (the member ask excepted: `vouchAsks` re-sends
+it while owed); a failure stays visible in the ledger, and
 `retryable()` lists failed rows for the health check. Two
 overlapping ticks therefore cannot double-text anyone, and a crashed tick leaves
 evidence instead of silence. Immediate sends (booking confirmation, invite text,
@@ -773,7 +788,11 @@ are on Pro: the hourly tick is the plan**. Only if forced onto Hobby
 temporarily, schedule the same route daily at `0 1 * * *` (01:00 UTC ≈
 20:00 EST / 21:00 EDT in New York, after every due hour above); "due and not
 yet done" then catches up missed reminders while the booking is still in the
-future, only later.
+future, only later. At 01:00 UTC it is still the previous studio date in both
+offsets, and every evening job is due (tested in `src/lib/jobs.test.ts`); a
+"~21:00 UTC" schedule would be 16:00 EST and miss them. Hobby **rejects** an
+hourly cron at deploy time, so the fallback is never automatic: switching
+`vercel.json` to `0 1 * * *` is a manual change.
 
 ### 6.3 Twilio
 
@@ -1440,7 +1459,9 @@ curl -s -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/t
 
 With the dev clock set, this is how reminders, the briefing, the unpaid nudge
 and request deadlines are tested. Running it twice proves idempotency: the
-second run reports everything `skipped` (the `Notice` keys exist).
+second run sends nothing (the outbox does not grow). A send it re-checks
+under an existing `Notice` key is counted `skipped`; a request the first run
+already moved is no longer due, so it is not counted at all.
 
 ### 14.8 iOS tests
 

@@ -20,8 +20,8 @@ import {
   type OwnerRequestDto,
   type OwnerRequestRow,
 } from '@/lib/dto'
-import { buildRequestCard, computeFacts, isCardFacts, type CardFacts } from '@/lib/requestCard'
-import { noticeKey } from '@/lib/notices'
+import { buildMissingCards, buildRequestCard, computeFacts, isCardFacts, type BuildResult, type CardFacts } from '@/lib/requestCard'
+import { emptyTally, noticeKey, owedKeys, tally, type NoticeTally } from '@/lib/notices'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
 // architecture §5.4, ADRs 0003, 0037, 0048, 0087).
@@ -171,7 +171,7 @@ export async function sendMemberAsks(asks: MemberAsk[]): Promise<void> {
   for (const ask of asks) {
     try {
       await notify(ask.memberId, 'member_confirmation_ask', {
-        key: `vouch-ask:${ask.confirmationId}`,
+        key: noticeKey.vouchAsk(ask.confirmationId),
         data: { confirmationId: ask.confirmationId, requesterName: ask.requesterName },
       })
     } catch (error) {
@@ -553,4 +553,181 @@ export async function decideRequest(id: string, decision: Decision, now: Date): 
   const request = await getOwnerRequest(id, now)
   if (!request) return NOT_FOUND
   return { ok: true, request }
+}
+
+// ---- The cron's request deadlines (S11.2, architecture §6.2, ADRs 0094, 0095, 0097, 0098) --
+//
+// Every step is a conditional update or a keyed send, so two ticks, one after
+// the other or at once, move each request once and send each notice once; the
+// tick that loses a race counts it `skipped`. Nothing here decides admission:
+// a lapsed request goes to Yoyo or, if FILTERED, ends exactly as a decline.
+
+/** Requests moved per step per tick: a backlog drains over a few ticks, never in one long one. */
+const DEADLINE_BATCH = 50
+/** Cron declines whose text is still retried; ample for 3 attempts on a daily-only schedule. */
+const DECLINE_RETRY_MS = 7 * DAY
+/** Open asks re-checked per tick. */
+const ASK_BATCH = 100
+
+async function send(t: NoticeTally, what: string, id: string, sendIt: () => Promise<{ status: keyof NoticeTally }>) {
+  try {
+    tally(t, await sendIt())
+  } catch (error) {
+    t.failed += 1
+    console.error(`cron: ${what} failed`, id, error)
+  }
+}
+
+const declineText = (requesterId: string, requestId: string) =>
+  notify(requesterId, 'request_declined', { key: noticeKey.requestDeclined(requestId), data: {} })
+
+/**
+ * The `requestDeadlines` job:
+ * 1. re-sends a cron decline's text still owed (failed with attempts left, or
+ *    never claimed because a tick died between the decline and the send);
+ * 2. hands over a CONFIRMING request whose matched members have all answered,
+ *    when the answer's `after()` hand-over was lost (ADR 0094);
+ * 3. moves CONFIRMING past `deadlineAt` to WITH_OWNER, whoever did or did not
+ *    answer: no matched member, a lost hand-over, a member since removed;
+ * 4. declines FILTERED past `deadlineAt`, leaving `decidedAt` null (ADR 0097),
+ *    and sends the neutral decline text to a requester still PENDING;
+ * 5. builds and sends every card still owed (`buildMissingCards`, ADR 0095),
+ *    including the ones moved in 2 and 3.
+ * Step 1 runs before 4 so a text sent this tick is not counted twice.
+ */
+export async function runRequestDeadlines(
+  now: Date,
+  build: (requestId: string, now: Date) => Promise<BuildResult> = buildRequestCard,
+): Promise<NoticeTally> {
+  const t = emptyTally()
+
+  // 1. Only the cron's declines: Yoyo's (decidedAt set) are inline sends, tried once.
+  const declined = await prisma.joinRequest.findMany({
+    where: {
+      status: 'DECLINED',
+      decidedAt: null,
+      deadlineAt: { gt: new Date(now.getTime() - DECLINE_RETRY_MS), lte: now },
+      requester: { status: 'PENDING' },
+    },
+    select: { id: true, requesterId: true },
+    orderBy: { deadlineAt: 'asc' },
+  })
+  const owed = await owedKeys(declined.map((r) => noticeKey.requestDeclined(r.id)))
+  for (const r of declined) {
+    if (!owed.has(noticeKey.requestDeclined(r.id))) t.skipped += 1
+    else await send(t, 'decline text', r.id, () => declineText(r.requesterId, r.id))
+  }
+
+  // 2. Fully answered, but still CONFIRMING. createdAt ≤ now keeps a request
+  // from after `now` (the dev clock moved back) out of it.
+  const answered = await prisma.joinRequest.findMany({
+    where: {
+      status: 'CONFIRMING',
+      deadlineAt: { gt: now },
+      createdAt: { lte: now },
+      confirmations: {
+        some: { memberId: { not: null } },
+        none: { memberId: { not: null }, answer: null },
+      },
+    },
+    select: { id: true },
+    orderBy: { createdAt: 'asc' },
+    take: DEADLINE_BATCH,
+  })
+  // The card is left to step 5, so it is built once, by one path.
+  for (const r of answered) await maybeHandToOwner(r.id, now, async () => undefined)
+
+  // 3. Past the deadline: to Yoyo with whatever was said in time.
+  const lapsed = await prisma.joinRequest.findMany({
+    where: { status: 'CONFIRMING', deadlineAt: { lte: now } },
+    select: { id: true },
+    orderBy: { deadlineAt: 'asc' },
+    take: DEADLINE_BATCH,
+  })
+  for (const r of lapsed) {
+    const { count } = await prisma.joinRequest.updateMany({
+      where: { id: r.id, status: 'CONFIRMING', deadlineAt: { lte: now } },
+      data: { status: 'WITH_OWNER' },
+    })
+    if (count === 0) t.skipped += 1
+  }
+
+  // 4. FILTERED ends as a decline on the same clock (ADR 0037), but not as
+  // Yoyo's decision: decidedAt stays null, which keeps it out of her lists.
+  const filtered = await prisma.joinRequest.findMany({
+    where: { status: 'FILTERED', deadlineAt: { lte: now } },
+    select: { id: true, requesterId: true, requester: { select: { status: true } } },
+    orderBy: { deadlineAt: 'asc' },
+    take: DEADLINE_BATCH,
+  })
+  for (const r of filtered) {
+    const { count } = await prisma.joinRequest.updateMany({
+      where: { id: r.id, status: 'FILTERED', deadlineAt: { lte: now } },
+      data: { status: 'DECLINED' },
+    })
+    // "Not taking new clients" is only true for someone still outside (ADR 0097).
+    if (count === 0 || r.requester.status !== 'PENDING') t.skipped += 1
+    else await send(t, 'decline text', r.id, () => declineText(r.requesterId, r.id))
+  }
+
+  // 5. Every card still owed, this tick's and any earlier build that failed.
+  const cards = await buildMissingCards(now, async (id, at) => {
+    const result = await build(id, at)
+    // notify_skipped: the card is finished but another run (or no channel) sent it.
+    if (result === 'skipped' || result === 'notify_skipped') t.skipped += 1
+    return result
+  })
+  t.sent += cards.built
+  t.failed += cards.failed
+  return t
+}
+
+/**
+ * The `vouchAsks` job: sends any ask still owed on a live request (S7.1
+ * review): the submit's `after()` can be lost with its instance, and a failed
+ * ask is retried here while it has attempts left. Same key as the inline send,
+ * so a member is asked once whichever gets there first. Only ACTIVE members:
+ * one removed since the request is never asked.
+ */
+export async function resendMemberAsks(now: Date): Promise<NoticeTally> {
+  const t = emptyTally()
+  // Most open asks were sent long ago, so the batch limit applies to the asks
+  // still owed: page past the settled ones, or a run of old sent asks would
+  // starve a newer owed one for ever. Open asks are bounded by live requests.
+  let attempted = 0
+  let cursor: string | null = null
+  while (attempted < ASK_BATCH) {
+    const page: { id: string; memberId: string | null; request: { nameGiven: string } }[] =
+      await prisma.joinConfirmation.findMany({
+        where: {
+          answer: null,
+          memberId: { not: null },
+          createdAt: { lte: now },
+          member: { status: 'ACTIVE' },
+          request: liveRequest(now),
+        },
+        select: { id: true, memberId: true, request: { select: { nameGiven: true } } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: ASK_BATCH,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      })
+    const owed = await owedKeys(page.map((c) => noticeKey.vouchAsk(c.id)))
+    for (const c of page) {
+      if (!owed.has(noticeKey.vouchAsk(c.id))) {
+        t.skipped += 1
+        continue
+      }
+      if (attempted >= ASK_BATCH) break
+      attempted += 1
+      await send(t, 'vouch ask', c.id, () =>
+        notify(c.memberId!, 'member_confirmation_ask', {
+          key: noticeKey.vouchAsk(c.id),
+          data: { confirmationId: c.id, requesterName: c.request.nameGiven },
+        }),
+      )
+    }
+    if (page.length < ASK_BATCH) break
+    cursor = page[page.length - 1].id
+  }
+  return t
 }

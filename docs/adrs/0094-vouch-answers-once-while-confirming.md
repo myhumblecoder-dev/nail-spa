@@ -1,6 +1,6 @@
 # 0094. Vouch answers: only the matched member, once, while the request is confirming; the last answer hands it to Yoyo
 
-- Status: Accepted
+- Status: Accepted; the hand-over backstop amended by [0098](0098-cron-tick-jobs-and-request-deadlines.md)
 - Date: 2026-12-02
 - Deciders: Server engineer (S7.2), orchestrator
 - Related: [architecture §4](../architecture.md#getting-in), [architecture §5.4](../architecture.md#54-join-requests), [ux-design §4.3](../ux-design.md#43-member-confirmation-kara-lee-says-she-knows-you), [0003](0003-secret-phrase-request-door.md), [0037](0037-no-enumeration.md), [0070](0070-approved-requester-invited-by-first-confirmer.md), [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md)

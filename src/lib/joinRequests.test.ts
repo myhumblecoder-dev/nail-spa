@@ -20,6 +20,8 @@ import {
   getOwnerRequest,
   decideRequest,
   OWNER_VISIBLE,
+  runRequestDeadlines,
+  resendMemberAsks,
   type JoinRequestBody,
 } from './joinRequests'
 import { CONFIRMATION_SELECT } from './dto'
@@ -35,6 +37,7 @@ vi.mock('@/lib/db', () => ({
     account: { findMany: vi.fn() },
     blockedIdentity: { findMany: vi.fn() },
     rateLimit: { upsert: vi.fn() },
+    notice: { findMany: vi.fn() },
   },
 }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
@@ -984,5 +987,249 @@ describe('decideRequest', () => {
     expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
     expect(mockPrisma.joinRequest.updateMany).not.toHaveBeenCalled()
     expect(mockNotify).not.toHaveBeenCalled()
+  })
+})
+
+// ---- S11.2: the cron's request deadlines (ADRs 0094, 0095, 0097, 0098) ----------------
+
+type FindArgs = { where: Record<string, unknown> }
+
+/** Answers each of the deadline job's queries by what it asks for. */
+function deadlineRows(rows: {
+  declined?: { id: string; requesterId: string }[]
+  answered?: { id: string }[]
+  lapsed?: { id: string }[]
+  filtered?: { id: string; requesterId: string; requester: { status: string } }[]
+  missingCards?: { id: string }[]
+}) {
+  mockPrisma.joinRequest.findMany.mockImplementation((async ({ where }: FindArgs) => {
+    if (where.status === 'DECLINED') return rows.declined ?? []
+    if (where.status === 'FILTERED') return rows.filtered ?? []
+    if (where.status === 'WITH_OWNER') return rows.missingCards ?? []
+    if (where.status === 'CONFIRMING' && 'confirmations' in where) return rows.answered ?? []
+    if (where.status === 'CONFIRMING') return rows.lapsed ?? []
+    throw new Error(`unexpected query ${JSON.stringify(where)}`)
+  }) as never)
+}
+
+/** The query for `status`; `extra` picks the one with (or, prefixed `!`, without) that field. */
+const queryFor = (status: string, extra?: string) =>
+  (mockPrisma.joinRequest.findMany.mock.calls as unknown as [FindArgs][])
+    .map(([args]) => args)
+    .find(
+      (a) =>
+        a.where.status === status &&
+        (extra === undefined || (extra.startsWith('!') ? !(extra.slice(1) in a.where) : extra in a.where)),
+    )
+
+describe('runRequestDeadlines', () => {
+  const build = vi.fn()
+
+  beforeEach(() => {
+    mockPrisma.notice.findMany.mockResolvedValue([] as never)
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
+    build.mockResolvedValue('built')
+  })
+
+  it('CONFIRMING past its deadline: → WITH_OWNER by a conditional update on status and deadline', async () => {
+    deadlineRows({ lapsed: [{ id: 'req_priya' }] })
+    await runRequestDeadlines(NOW, build)
+
+    expect(queryFor('CONFIRMING', '!confirmations')!.where).toEqual({ status: 'CONFIRMING', deadlineAt: { lte: NOW } })
+    expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: 'req_priya', status: 'CONFIRMING', deadlineAt: { lte: NOW } },
+      data: { status: 'WITH_OWNER' },
+    })
+  })
+
+  it('the card is built by the ADR 0095 sweep, so a moved request and an old failed build are finished alike', async () => {
+    deadlineRows({ missingCards: [{ id: 'req_priya' }, { id: 'req_old' }] })
+    build.mockResolvedValueOnce('built').mockResolvedValueOnce('notify_failed')
+
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 1, skipped: 0, failed: 1 })
+    expect(queryFor('WITH_OWNER')!.where).toEqual({ status: 'WITH_OWNER', ownerNotifiedAt: null })
+    expect(build.mock.calls).toEqual([
+      ['req_priya', NOW],
+      ['req_old', NOW],
+    ])
+  })
+
+  it('the sweep runs after the moves, so a request moved this tick gets its card this tick', async () => {
+    deadlineRows({ lapsed: [{ id: 'req_priya' }], missingCards: [{ id: 'req_priya' }] })
+    await runRequestDeadlines(NOW, build)
+    expect(mockPrisma.joinRequest.updateMany.mock.invocationCallOrder[0]).toBeLessThan(build.mock.invocationCallOrder[0])
+  })
+
+  it('a move another tick won is counted skipped, and a card another builder won too', async () => {
+    deadlineRows({ lapsed: [{ id: 'req_priya' }], missingCards: [{ id: 'req_priya' }] })
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 0 } as never)
+    build.mockResolvedValue('skipped')
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 0, skipped: 2, failed: 0 })
+  })
+
+  it('every matched member answered but the hand-over never ran: handed over before the deadline', async () => {
+    deadlineRows({ answered: [{ id: 'req_lost' }] })
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue([{ answer: 'YES' }, { answer: 'NO' }] as never)
+    await runRequestDeadlines(NOW, build)
+
+    expect(queryFor('CONFIRMING', 'confirmations')!.where).toEqual({
+      status: 'CONFIRMING',
+      deadlineAt: { gt: NOW },
+      createdAt: { lte: NOW },
+      confirmations: {
+        some: { memberId: { not: null } },
+        none: { memberId: { not: null }, answer: null },
+      },
+    })
+    expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
+      where: { id: 'req_lost', status: 'CONFIRMING' },
+      data: { status: 'WITH_OWNER' },
+    })
+  })
+
+  it('FILTERED past its deadline: DECLINED with decidedAt left null (ADR 0097), and the neutral text', async () => {
+    deadlineRows({ filtered: [{ id: 'req_f', requesterId: 'u_f', requester: { status: 'PENDING' } }] })
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 1, skipped: 0, failed: 0 })
+
+    expect(queryFor('FILTERED')!.where).toEqual({ status: 'FILTERED', deadlineAt: { lte: NOW } })
+    const update = mockPrisma.joinRequest.updateMany.mock.calls[0][0] as { where: unknown; data: Record<string, unknown> }
+    expect(update).toEqual({
+      where: { id: 'req_f', status: 'FILTERED', deadlineAt: { lte: NOW } },
+      data: { status: 'DECLINED' },
+    })
+    expect(update.data).not.toHaveProperty('decidedAt')
+    expect(mockNotify).toHaveBeenCalledWith('u_f', 'request_declined', { key: 'request-declined:req_f', data: {} })
+  })
+
+  it('FILTERED declined by another tick first: no second text', async () => {
+    deadlineRows({ filtered: [{ id: 'req_f', requesterId: 'u_f', requester: { status: 'PENDING' } }] })
+    mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 0 } as never)
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 0, skipped: 1, failed: 0 })
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('a FILTERED requester who is no longer PENDING is declined but not texted (ADR 0097)', async () => {
+    deadlineRows({ filtered: [{ id: 'req_f', requesterId: 'u_f', requester: { status: 'REMOVED' } }] })
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 0, skipped: 1, failed: 0 })
+    expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalled()
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
+
+  it('a decline text that failed (or never went: the tick died) is retried while owed; a sent one is skipped', async () => {
+    deadlineRows({
+      declined: [
+        { id: 'req_a', requesterId: 'u_a' },
+        { id: 'req_b', requesterId: 'u_b' },
+      ],
+    })
+    mockPrisma.notice.findMany.mockResolvedValue([{ key: 'request-declined:req_b', status: 'sent', attempts: 1 }] as never)
+
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 1, skipped: 1, failed: 0 })
+    expect(queryFor('DECLINED')!.where).toEqual({
+      status: 'DECLINED',
+      // Only the cron's declines: Yoyo's own (decidedAt set) are inline sends.
+      decidedAt: null,
+      deadlineAt: { gt: new Date(NOW.getTime() - 7 * 24 * HOUR), lte: NOW },
+      requester: { status: 'PENDING' },
+    })
+    expect(mockNotify).toHaveBeenCalledTimes(1)
+    expect(mockNotify).toHaveBeenCalledWith('u_a', 'request_declined', { key: 'request-declined:req_a', data: {} })
+  })
+
+  it('a send that throws is counted failed and the rest still run', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    deadlineRows({
+      filtered: [
+        { id: 'req_f1', requesterId: 'u_1', requester: { status: 'PENDING' } },
+        { id: 'req_f2', requesterId: 'u_2', requester: { status: 'PENDING' } },
+      ],
+    })
+    mockNotify.mockRejectedValueOnce(new Error('twilio down'))
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 1, skipped: 0, failed: 1 })
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
+  it('a card whose owner notice another tick already sent is counted skipped, not sent', async () => {
+    deadlineRows({ missingCards: [{ id: 'req_priya' }] })
+    build.mockResolvedValue('notify_skipped')
+    expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 0, skipped: 1, failed: 0 })
+  })
+
+  it('uses requestCard.buildRequestCard by default', async () => {
+    deadlineRows({ missingCards: [{ id: 'req_priya' }] })
+    vi.mocked(buildRequestCard).mockResolvedValue('built')
+    await runRequestDeadlines(NOW)
+    expect(buildRequestCard).toHaveBeenCalledWith('req_priya', NOW)
+  })
+})
+
+describe('resendMemberAsks (an ask lost with its after() is sent by the cron)', () => {
+  const open = [
+    { id: 'jc_lost', memberId: 'persona_l1', request: { nameGiven: 'Priya Shah' } },
+    { id: 'jc_sent', memberId: 'persona_l2', request: { nameGiven: 'Priya Shah' } },
+  ]
+
+  beforeEach(() => {
+    mockPrisma.joinConfirmation.findMany.mockResolvedValue(open as never)
+    mockPrisma.notice.findMany.mockResolvedValue([{ key: 'vouch-ask:jc_sent', status: 'sent', attempts: 1 }] as never)
+  })
+
+  it('asks only open confirmations of ACTIVE members on live requests', async () => {
+    await resendMemberAsks(NOW)
+    expect(mockPrisma.joinConfirmation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          answer: null,
+          memberId: { not: null },
+          createdAt: { lte: NOW },
+          member: { status: 'ACTIVE' },
+          request: { is: { status: 'CONFIRMING', deadlineAt: { gt: NOW } } },
+        },
+      }),
+    )
+  })
+
+  it('sends the asks still owed under the same vouch-ask key, and skips the rest', async () => {
+    expect(await resendMemberAsks(NOW)).toEqual({ sent: 1, skipped: 1, failed: 0 })
+    expect(mockNotify).toHaveBeenCalledTimes(1)
+    expect(mockNotify).toHaveBeenCalledWith('persona_l1', 'member_confirmation_ask', {
+      key: 'vouch-ask:jc_lost',
+      data: { confirmationId: 'jc_lost', requesterName: 'Priya Shah' },
+    })
+  })
+
+  it('a failed or throwing send is counted failed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockPrisma.notice.findMany.mockResolvedValue([] as never)
+    mockNotify
+      .mockResolvedValueOnce({ status: 'failed', channels: ['sms'], delivered: [], error: 'x' })
+      .mockRejectedValueOnce(new Error('boom'))
+    expect(await resendMemberAsks(NOW)).toEqual({ sent: 0, skipped: 0, failed: 2 })
+    error.mockRestore()
+  })
+
+  it('100+ open asks already sent do not starve a newer one still owed: it pages past them', async () => {
+    const sent = Array.from({ length: 100 }, (_, i) => ({
+      id: `jc_sent_${i}`,
+      memberId: 'persona_l2',
+      request: { nameGiven: 'Old Request' },
+    }))
+    mockPrisma.joinConfirmation.findMany
+      .mockReset()
+      .mockResolvedValueOnce(sent as never)
+      .mockResolvedValueOnce([{ id: 'jc_new', memberId: 'persona_l1', request: { nameGiven: 'Priya Shah' } }] as never)
+    mockPrisma.notice.findMany.mockImplementation((async ({ where }: { where: { key: { in: string[] } } }) =>
+      where.key.in
+        .filter((k) => k.startsWith('vouch-ask:jc_sent_'))
+        .map((key) => ({ key, status: 'sent', attempts: 1 }))) as never)
+
+    expect(await resendMemberAsks(NOW)).toEqual({ sent: 1, skipped: 100, failed: 0 })
+    expect(mockNotify).toHaveBeenCalledTimes(1)
+    expect(mockNotify).toHaveBeenCalledWith('persona_l1', 'member_confirmation_ask', expect.objectContaining({ key: 'vouch-ask:jc_new' }))
+    // The second page starts after the last row of the first, in a stable order.
+    const calls = mockPrisma.joinConfirmation.findMany.mock.calls as unknown as [Record<string, unknown>][]
+    expect(calls[0][0]).toMatchObject({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 })
+    expect(calls[1][0]).toMatchObject({ cursor: { id: 'jc_sent_99' }, skip: 1, take: 100 })
   })
 })
