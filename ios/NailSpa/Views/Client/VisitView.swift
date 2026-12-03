@@ -5,6 +5,7 @@ import SwiftUI
 /// Cancel, or "No visit booked.", and past visits underneath.
 struct VisitView: View {
     @State private var store: VisitStore
+    @State private var vouches: VouchAsksStore
     @State private var sheet: BookSheet?
     @State private var confirmingCancel: Booking?
     @Environment(Router.self) private var router
@@ -13,6 +14,7 @@ struct VisitView: View {
 
     init(api: APIClient, onMessageYoyo: @escaping () -> Void) {
         _store = State(initialValue: VisitStore(api: api))
+        _vouches = State(initialValue: VouchAsksStore(api: api))
         self.onMessageYoyo = onMessageYoyo
     }
 
@@ -39,6 +41,11 @@ struct VisitView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                // Someone named her on a join request (ux §4.3): first, since
+                // the request waits on her answer.
+                ForEach(vouches.asks) { ask in
+                    VouchCardView(ask: ask) { router.open(.confirmation(id: ask.id)) }
+                }
                 if let paused = store.paused {
                     PausedNotice(message: paused, ownerName: store.ownerName, onMessage: onMessageYoyo)
                 }
@@ -62,7 +69,7 @@ struct VisitView: View {
             .padding(Theme.gutter)
         }
         .background(Theme.bg.ignoresSafeArea())
-        .refreshable { await store.refresh() }
+        .refreshable { await refresh() }
         .navigationTitle("My appointment")
         // A large title this long truncates at accessibility sizes.
         .navigationBarTitleDisplayMode(typeSize.isAccessibilitySize ? .inline : .automatic)
@@ -90,10 +97,19 @@ struct VisitView: View {
             }
             Button("Keep it", role: .cancel) {}
         }
-        .task { await store.refresh() }
+        // Runs again each time Visit reappears, e.g. back from answering.
+        .task { await refresh() }
         // A push or link about the booking (Yoyo moved or cancelled it) may
         // land while this is already showing (#108).
         .onChange(of: router.visitReloads) { Task { await store.refresh() } }
+        // A vouch ask arrived or was answered (S7.6; no polling, ADR 0012).
+        .onChange(of: router.vouchPings) { Task { await vouches.refresh() } }
+    }
+
+    private func refresh() async {
+        async let visit: Void = store.refresh()
+        async let asks: Void = vouches.refresh()
+        _ = await (visit, asks)
     }
 
     /// Visits the server says are owed, newest first: today's that has ended

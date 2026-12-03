@@ -217,7 +217,7 @@ The preview says only whether the link is usable, plus the inviter's first name 
 └───────────────────────────┘
 ```
 
-Rules: no autocomplete or suggestions on the name fields (no enumeration); no inline "phrase incorrect"; validation only for empty fields and the two names being the same. No visible lockout: over the server's rate limit the screen still says "Request sent" (the extra tries are quietly filtered).
+Rules: no autocomplete or suggestions on the name fields (no enumeration); no inline "phrase incorrect"; validation only for what the server checks of the body alone: empty fields, the two names being the same, a field over 60 characters, and your own name not being a plain name (letters only; ADR 0087, ADR 0101). No visible lockout: over the server's rate limit the screen still says "Request sent" (the extra tries are quietly filtered).
 
 ### 4.3 Member confirmation ("Kara Lee says she knows you…")
 
@@ -225,6 +225,8 @@ Rules: no autocomplete or suggestions on the name fields (no enumeration); no in
 2. Screen shows only the requester's name as typed. Never shows the other named member, the phrase, or match confidence.
 3. Yes / No, optional note "Anything Yoyo should know? (only Yoyo sees this)". Submit → "Thanks — that helps Yoyo a lot."
 4. Expired (48h passed or decided) → "Thanks — this one's already been sorted."
+5. Reopened after answering (the link again, another device) → "You've already answered this one." + "Thanks — that helps Yoyo a lot." No form; the note is never shown back ([ADR 0101](adrs/0101-ios-join-form-checks-body-rules-and-vouch-card-opens-confirmation.md)).
+6. iOS: the Visit card shows "Quick question", "{Name} says you know each other. Is that right?" and **Answer**, which opens this screen.
 
 ```
 ┌───────────────────────────┐

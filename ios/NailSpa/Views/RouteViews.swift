@@ -30,6 +30,14 @@ struct RouteDestinationView: View {
                 // the composer's and the bubbles' inside it.
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("route.\(identifier)")
+        case .confirmation(let id):
+            // S7.6: "Does Priya know you?", from a Visit card, the push
+            // (`/confirmations/<id>`) or the text's link (`/m/<id>`).
+            ConfirmationView(id: id)
+                .id(destination)
+                // A container, so the form's own identifiers survive.
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("route.\(identifier)")
         default:
             TabPlaceholder(title: title, detail: detail)
                 .accessibilityIdentifier("route.\(identifier)")

@@ -36,8 +36,7 @@ struct RootView: View {
             StepPlaceholderView(title: "Verify your phone", detail: "Your mobile number gets a 6-digit code.")
         case .terms:
             StepPlaceholderView(title: "Studio terms", detail: "Read and agree to Yoyo's studio terms.")
-        case .join:
-            StepPlaceholderView(title: "Request to join", detail: "Yoyo's is invite-only. If a friend gave you the secret phrase, ask here.")
+        case .join: JoinRequestView(name: appState.me?.name)
         case .requestSent: RequestSentView(name: appState.me?.name)
         case .closed: ClosedView()
         case .owner(let tabs): OwnerTabs(tabs: tabs, api: appState.api)

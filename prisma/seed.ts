@@ -8,7 +8,7 @@
  * Re-runnable without a reset. Every row has a fixed id; the seed upserts the
  * personas and the studio settings, and deletes and recreates everything the
  * personas own (bookings, invites, requests, messages, notes) plus the closed
- * days, all in one transaction. So a flow you exercised as Kara or Nina is
+ * days and every rate-limit window, all in one transaction. So a flow you exercised as Kara or Nina is
  * undone by re-seeding, and users who signed in for real are left alone.
  *
  * Dates are relative to the dev clock's studio today (`clock.now()`, so
@@ -132,6 +132,10 @@ async function main() {
           where: { key: { in: SEEDED_REQUESTS.map((id) => `request-card:${id}`) } },
         })
         await tx.closedDay.deleteMany({})
+        // Every limit starts from zero. Windows outlive a seed otherwise, so a
+        // few UI runs in ten minutes would hit phone/start's per-number limit
+        // (PR #123). Local only: the guard above refuses any other database.
+        await tx.rateLimit.deleteMany({})
 
         for (const s of SERVICES) {
           await tx.service.upsert({ where: { id: s.id }, create: { ...s, active: true }, update: { ...s, active: true } })
