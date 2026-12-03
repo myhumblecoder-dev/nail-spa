@@ -22,16 +22,22 @@ function stub(env: Record<string, string>) {
 }
 
 describe('register (server start)', () => {
-  it('refuses to start a production server without the Twilio variables', async () => {
+  it('a production server without the Twilio variables still starts, and says what is missing', async () => {
     stub({ NODE_ENV: 'production', SMS_PROVIDER: '' })
-    const { register } = await import('./instrumentation')
-    await expect(register()).rejects.toThrow(/needs TWILIO_ACCOUNT_SID/)
-  })
-
-  it('starts a production server that has them', async () => {
-    stub({ NODE_ENV: 'production', SMS_PROVIDER: '', ...TWILIO })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { register } = await import('./instrumentation')
     await expect(register()).resolves.toBeUndefined()
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/needs TWILIO_ACCOUNT_SID/))
+    warn.mockRestore()
+  })
+
+  it('a production server with them starts quietly', async () => {
+    stub({ NODE_ENV: 'production', SMS_PROVIDER: '', ...TWILIO })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { register } = await import('./instrumentation')
+    await expect(register()).resolves.toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
   })
 
   it('starts a dev server on the fakes with no Twilio variables', async () => {

@@ -47,15 +47,15 @@ export function selectProviders(env: Env): Providers {
 }
 
 /**
- * Server start (src/instrumentation.ts): the chosen real providers must have
- * their configuration, so a production missing a Twilio variable refuses to
- * start instead of failing the first person who asks for a code (ADR 0104).
- * Not run at module load: `next build` imports the routes, and a build needs
- * no secrets.
+ * What the chosen real providers are missing, for a warning at server start
+ * (src/instrumentation.ts). Never thrown: a missing Twilio variable must not
+ * take down routes that never text, which the live iOS app calls. The
+ * production build refuses it instead (scripts/vercel-build.mjs), and each
+ * send refuses it before any request (twilioConfig) (ADR 0104).
  */
-export function assertProviderConfig(env: Env): void {
+export function providerConfigWarnings(env: Env): string[] {
   const missing = selectProviders(env).sms === twilioSms ? missingTwilioEnv(env) : []
-  if (missing.length > 0) throw new Error(`SMS_PROVIDER=twilio needs ${missing.join(', ')}`)
+  return missing.length > 0 ? [`SMS_PROVIDER=twilio needs ${missing.join(', ')}`] : []
 }
 
 // Chosen once, when the module loads, so a bad production config throws at

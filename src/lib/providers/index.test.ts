@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { assertProviderConfig, selectProviders } from './index'
+import { providerConfigWarnings, selectProviders } from './index'
 import { fakeVerify } from './fake/verify'
 import { fakeSms } from './fake/sms'
 import { fakePush } from './fake/push'
@@ -86,33 +86,24 @@ const TWILIO = {
   TWILIO_MESSAGING_SERVICE_SID: 'MG00000000000000000000000000000000',
 }
 
-describe('assertProviderConfig (server start)', () => {
-  it('refuses to start Twilio without every TWILIO_* variable, naming the missing ones', () => {
-    expect(() => assertProviderConfig({ ...prod })).toThrow(
-      'SMS_PROVIDER=twilio needs TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID, TWILIO_MESSAGING_SERVICE_SID'
-    )
-    expect(() => assertProviderConfig({ ...prod, ...TWILIO, TWILIO_MESSAGING_SERVICE_SID: ' ' })).toThrow(
-      /needs TWILIO_MESSAGING_SERVICE_SID$/
-    )
+describe('providerConfigWarnings (server start, warn only)', () => {
+  // A missing variable must not take the whole server down (the live iOS app
+  // calls routes that never text): the production build refuses it instead
+  // (scripts/vercel-build.mjs), and each send refuses it (twilioConfig).
+  it('names every missing TWILIO_* variable when Twilio is selected, without throwing', () => {
+    expect(providerConfigWarnings({ ...prod })).toEqual([
+      'SMS_PROVIDER=twilio needs TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID, TWILIO_MESSAGING_SERVICE_SID',
+    ])
+    expect(providerConfigWarnings({ ...prod, ...TWILIO, TWILIO_MESSAGING_SERVICE_SID: ' ' })).toEqual([
+      'SMS_PROVIDER=twilio needs TWILIO_MESSAGING_SERVICE_SID',
+    ])
+    expect(providerConfigWarnings({ ...dev, SMS_PROVIDER: 'twilio' })).toHaveLength(1)
   })
 
-  it('applies to a local SMS_PROVIDER=twilio too', () => {
-    expect(() => assertProviderConfig({ ...dev, SMS_PROVIDER: 'twilio' })).toThrow(/TWILIO_AUTH_TOKEN/)
-  })
-
-  it('starts with every TWILIO_* variable set', () => {
-    expect(() => assertProviderConfig({ ...prod, ...TWILIO })).not.toThrow()
-    expect(() => assertProviderConfig({ ...dev, SMS_PROVIDER: 'twilio', ...TWILIO })).not.toThrow()
-  })
-
-  it('needs nothing from Twilio while the fakes are in use', () => {
-    expect(() => assertProviderConfig(dev)).not.toThrow()
-  })
-
-  it('still refuses a fake in production', () => {
-    expect(() => assertProviderConfig({ ...prod, ...TWILIO, SMS_PROVIDER: 'fake' })).toThrow(
-      'fake SMS provider is not allowed in production'
-    )
+  it('is empty when every variable is set, or the fakes are in use', () => {
+    expect(providerConfigWarnings({ ...prod, ...TWILIO })).toEqual([])
+    expect(providerConfigWarnings({ ...dev, SMS_PROVIDER: 'twilio', ...TWILIO })).toEqual([])
+    expect(providerConfigWarnings(dev)).toEqual([])
   })
 })
 

@@ -369,8 +369,8 @@ real domain, so they are checked on TestFlight; locally `nailspa://` stands in.
 
 `SMS_PROVIDER=twilio` needs all four of `TWILIO_ACCOUNT_SID`,
 `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID` and
-`TWILIO_MESSAGING_SERVICE_SID` in `.env.local`, or `pnpm dev` refuses to start
-(ADR 0104). Per Twilio's docs, its test credentials and magic numbers (`+15005550006`) work
+`TWILIO_MESSAGING_SERVICE_SID` in `.env.local`; without them `pnpm dev`
+warns at start and every code or text fails, naming what is missing (ADR 0104). Per Twilio's docs, its test credentials and magic numbers (`+15005550006`) work
 only for the Messages API, and only with a `From` number rather than a
 Messaging Service, so they cannot exercise these providers as configured;
 Verify has no test credentials at all. A real check therefore needs the

@@ -813,19 +813,26 @@ hourly cron at deploy time, so the fallback is never automatic: switching
   faster).
 - Every message names the studio and the sender ("Nail Spa: ...") and never
   contains the address except in the day-before reminder.
-- **In code** ([ADR 0104](adrs/0104-twilio-rest-providers-startup-check-and-stop-settles.md)):
+- **In code** ([ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md)):
   `src/lib/providers/twilioVerify.ts` and `twilioSms.ts` call the REST API with
   `fetch` and basic auth (no SDK); texts are sent with `MessagingServiceSid`.
-  Error codes map to ours: Verify 20404 → `code_expired`, 60202 →
-  `429 too_many_codes`, 21211/21614/60200/60205 → a logged `bad_number` (and
-  still `{sent: true}`), 60203 → a logged `too_many_codes`; a text's 21610 →
-  `smsOptedOutAt` set, the notice `sent` with `lastError "opted_out"`, later
-  texts skipped. Only the numeric code is ever logged or stored, since Twilio's
-  message text can repeat the number. Credentials errors, 5xx and timeouts
-  throw. A server whose selected provider is Twilio refuses to start without
-  `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID` and
-  `TWILIO_MESSAGING_SERVICE_SID` (checked in `src/instrumentation.ts`, not at
-  build).
+  Error codes map to ours: Verify check 20404 → `code_expired`, 60202 or
+  20429 → `429 too_many_codes`; Verify start 21211/21614/60200/60205 → a logged
+  `bad_number`, 60203 → a logged `too_many_codes`, any other refusal logged
+  (all still `{sent: true}`); a text's 21610 → `smsOptedOutAt` set, the notice
+  `sent` with `lastError "opted_out"`, later texts skipped. Only the numeric
+  code is ever logged or stored, since Twilio's message text can repeat the
+  number. A refusal is any 4xx, including a 403 (Geo permissions and Fraud
+  Guard can answer 403); wrong credentials (401 or 20003), 5xx, timeouts, and
+  a 20404 on *start* (only a wrong `TWILIO_VERIFY_SERVICE_SID` can cause it)
+  throw.
+- **Missing configuration.** A production build (`VERCEL_ENV=production`)
+  without `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`
+  and `TWILIO_MESSAGING_SERVICE_SID` fails in `scripts/vercel-build.mjs`,
+  before the schema push, so it is never promoted. A running server without
+  them (a preview, a local `SMS_PROVIDER=twilio`) only warns at start and
+  every route that doesn't text keeps working; each code or text then fails
+  before any request, naming what is missing.
 - **Twilio console settings, not code:** Verify max 5 check attempts per
   verification, a per-number send rate limit, Fraud Guard on, Geo permissions
   US only; Messaging Service with Advanced Opt-Out on.
@@ -947,7 +954,9 @@ Nothing secret is ever in the iOS binary: the app holds only its session token.
 `scripts/vercel-build.mjs` runs `prisma db push --accept-data-loss` **only when
 `VERCEL_ENV === 'production'`** and before `next build`, so code and schema move
 together (Roughly's 2026-08-26 incident). Keep that guard; it is what stops a
-PR preview from reshaping production. Schema changes must be additive; a drop
+PR preview from reshaping production. In the same branch, before the push, it
+fails the build unless all four `TWILIO_*` variables are set (§6.3,
+[ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md)). Schema changes must be additive; a drop
 or rename needs a written plan and the owner's OK.
 
 ---
@@ -1433,11 +1442,11 @@ In code: `getProviders()` from `src/lib/providers/index.ts` returns
 values are `twilio`, `apns` and `anthropic`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
-value refuses to start; it also calls `assertProviderConfig`, so a server whose
-SMS provider is Twilio refuses to start without every `TWILIO_*` variable
-([ADR 0104](adrs/0104-twilio-rest-providers-startup-check-and-stop-settles.md)).
-That check runs at server start only: `next build` imports the routes and
-needs no secrets. A lint rule (`no-restricted-imports` in
+value refuses to start. A real provider missing its variables only warns at
+start (`providerConfigWarnings`): refusing would take down every route,
+including the ones the live app calls that never text. The production build
+refuses it instead, and each send refuses it on its own
+([ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md), §6.3). A lint rule (`no-restricted-imports` in
 `eslint.config.mjs`) keeps `twilio`, `@anthropic-ai/sdk` and `node:http2` out of
 everything but `src/lib/providers/**` and `src/lib/push.ts`.
 

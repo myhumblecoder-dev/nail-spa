@@ -32,11 +32,16 @@ const TIMEOUT_MS = 10_000
 export type TwilioRefusal = { ok: false; status: number; code: number | null }
 export type TwilioAnswer = { ok: true; body: Record<string, unknown> } | TwilioRefusal
 
+/** Twilio's "authenticate" error: the account SID or auth token is wrong. */
+const BAD_CREDENTIALS = 20003
+
 /**
  * POSTs `params` form-encoded. A 4xx comes back as a refusal for the caller
- * to map; 401/403 (wrong credentials), 5xx and network errors throw, because
- * they are about our setup or Twilio, not the number, and must not read as
- * "wrong code" or "bad number".
+ * to map; wrong credentials (401, or 20003), 5xx and network errors throw,
+ * because they are about our setup or Twilio, not the number, and must not
+ * read as "wrong code" or "bad number". Other 403s are refusals: Geo
+ * permissions and Fraud Guard (60605, 60410) can answer 403 and depend on the
+ * number, so phone/start must still answer them like a send (ADR 0037).
  *
  * Twilio's error `message` often repeats the phone number, so it is never
  * passed on: callers report only the numeric code.
@@ -53,7 +58,7 @@ export async function twilioPost(url: string, params: Record<string, string>, co
   if (res.ok) return { ok: true, body: body ?? {} }
 
   const code = typeof body?.code === 'number' ? body.code : null
-  if (res.status === 401 || res.status === 403 || res.status >= 500) {
+  if (res.status === 401 || code === BAD_CREDENTIALS || res.status >= 500) {
     throw new Error(`Twilio ${res.status}${code ? ` (${code})` : ''}`)
   }
   return { ok: false, status: res.status, code }

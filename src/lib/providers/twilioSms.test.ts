@@ -66,6 +66,11 @@ describe('twilioSms.sendText', () => {
     await expect(twilioSms.sendText('+15005550006', 'Nail Spa: hi', 'k')).resolves.toEqual({ ok: false, error: 'twilio_30007' })
   })
 
+  it('a 403 that is not about credentials is a refusal mapped by code', async () => {
+    fetchMock.mockResolvedValue(twilioError(403, 21408))
+    await expect(twilioSms.sendText('+15005550006', 'Nail Spa: hi', 'k')).resolves.toEqual({ ok: false, error: 'twilio_21408' })
+  })
+
   it('throws on an outage; notify records it as a failed send', async () => {
     fetchMock.mockResolvedValue(new Response('upstream', { status: 502 }))
     await expect(twilioSms.sendText('+15005550006', 'Nail Spa: hi', 'k')).rejects.toThrow(/Twilio 502/)

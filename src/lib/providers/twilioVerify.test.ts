@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { twilioVerify } from './twilioVerify'
+import { TWILIO_ENV } from './twilio'
 
 // Fetch is mocked: no test here reaches Twilio. The SIDs and token are
 // made-up shapes, not credentials.
@@ -33,6 +34,10 @@ function sent() {
   const headers = new Headers(init?.headers)
   return { url: String(url), init: init!, headers, params: new URLSearchParams(String(init?.body)) }
 }
+
+it('needs exactly the four variables scripts/vercel-build.mjs checks (and its test lists)', () => {
+  expect([...TWILIO_ENV]).toEqual(Object.keys(ENV))
+})
 
 describe('twilioVerify.startVerification', () => {
   it('asks the Verify service named by TWILIO_VERIFY_SERVICE_SID to text a code', async () => {
@@ -74,6 +79,24 @@ describe('twilioVerify.startVerification', () => {
     await expect(twilioVerify.startVerification('+15005550006')).rejects.toThrow(/Twilio 503/)
   })
 
+  it.each([
+    [403, 60605],
+    [403, 60410],
+  ])('a %i refusal (%i: Geo permission, Fraud Guard) is mapped, not thrown, so the route still answers sent', async (status, code) => {
+    fetchMock.mockResolvedValue(twilioError(status, code))
+    await expect(twilioVerify.startVerification('+15005550006')).resolves.toEqual({ ok: false, error: `twilio_${code}` })
+  })
+
+  it('a 403 with the credentials code 20003 throws', async () => {
+    fetchMock.mockResolvedValue(twilioError(403, 20003))
+    await expect(twilioVerify.startVerification('+15005550006')).rejects.toThrow(/Twilio 403 \(20003\)/)
+  })
+
+  it('20404 on start can only mean TWILIO_VERIFY_SERVICE_SID is wrong: throws rather than refusing quietly', async () => {
+    fetchMock.mockResolvedValue(twilioError(404, 20404))
+    await expect(twilioVerify.startVerification('+15005550006')).rejects.toThrow(/TWILIO_VERIFY_SERVICE_SID/)
+  })
+
   it('refuses to send without its env, before any request', async () => {
     vi.stubEnv('TWILIO_VERIFY_SERVICE_SID', '')
     await expect(twilioVerify.startVerification('+15005550006')).rejects.toThrow(/TWILIO_VERIFY_SERVICE_SID/)
@@ -107,6 +130,14 @@ describe('twilioVerify.checkVerification', () => {
 
   it('60202 (max check attempts) → tooManyAttempts, so the route answers too_many_codes', async () => {
     fetchMock.mockResolvedValue(twilioError(429, 60202))
+    await expect(twilioVerify.checkVerification('+15005550006', '123456')).resolves.toEqual({
+      approved: false,
+      tooManyAttempts: true,
+    })
+  })
+
+  it('20429 (Twilio rate limit) → tooManyAttempts, not a wrong code', async () => {
+    fetchMock.mockResolvedValue(twilioError(429, 20429))
     await expect(twilioVerify.checkVerification('+15005550006', '123456')).resolves.toEqual({
       approved: false,
       tooManyAttempts: true,
