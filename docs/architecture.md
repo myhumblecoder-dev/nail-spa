@@ -1055,6 +1055,10 @@ first. Session token in the Keychain,
   tab waits and reloads when it appears again. A tap on a message route
   bumps the ping too, since re-selecting the thread already on screen
   changes nothing SwiftUI can see (S10.3, ADR 0012).
+  A `/confirmations/<id>` route for an active client, arriving or tapped,
+  bumps `vouchPings`, and so does an answer on the confirmation screen: the
+  "Quick question" cards on Visit reload
+  ([ADR 0101](adrs/0101-ios-join-form-checks-body-rules-and-vouch-card-opens-confirmation.md)).
 - **Rule:** a detail story that builds an API path from a routed id
   percent-encodes it, even though the Router already restricts ids.
 - If the app is not installed, the same URL is a landing page that says what

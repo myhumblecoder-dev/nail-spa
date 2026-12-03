@@ -209,3 +209,121 @@ struct NewBooking: Encodable, Equatable {
     let date: String
     let startMinute: Int
 }
+
+// MARK: - Request to join and vouching (architecture §4, S7.1/S7.2)
+
+/// `POST /api/v1/join-request`. Built only by `JoinForm.validated()`, which
+/// checks what the server checks of the body alone.
+struct JoinRequestBody: Encodable, Equatable {
+    let phrase: String
+    let name: String
+    let knownMembers: [String]
+}
+
+/// The `202` reply. Always `request_pending` from needs_door, whatever
+/// matched (ADR 0037); the app reloads `/me` rather than relying on it.
+struct JoinRequestReply: Decodable {
+    let stage: Stage
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        stage = try c.decodeIfPresent(Stage.self, forKey: .stage) ?? .unknown
+    }
+
+    private enum CodingKeys: String, CodingKey { case stage }
+}
+
+/// One of my unanswered vouch asks (`confirmationAskDto`). Only the name the
+/// requester typed: never the other named member, the phrase or a match score.
+struct ConfirmationAsk: Decodable, Equatable, Identifiable {
+    let id: String
+    let requesterName: String
+    /// An ISO instant. Not shown; the server already sends the oldest first.
+    let askedAt: String
+
+    init(id: String, requesterName: String, askedAt: String) {
+        self.id = id
+        self.requesterName = requesterName
+        self.askedAt = askedAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, requesterName, askedAt }
+
+    // Without an id there is nothing to answer, and without a name there is
+    // no question to ask: such a row is skipped (`Lossy`), not the list.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        requesterName = try c.decode(String.self, forKey: .requesterName)
+        askedAt = try c.decodeIfPresent(String.self, forKey: .askedAt) ?? ""
+    }
+}
+
+struct ConfirmationAskList: Decodable {
+    let confirmations: [ConfirmationAsk]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        confirmations = try c.decodeIfPresent(Lossy<ConfirmationAsk>.self, forKey: .confirmations)?.items ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey { case confirmations }
+}
+
+/// `answered` outranks `closed` outranks `open` on the server (ADR 0094).
+/// `unknown` for a state added later: shown as sorted, never as a form.
+enum ConfirmationState: String, Decodable, Equatable {
+    case open
+    case answered
+    case closed
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ConfirmationState(rawValue: raw) ?? .unknown
+    }
+}
+
+/// `confirmationDto`. Deliberately no note: the member's own note is for
+/// Yoyo only and never comes back (ADR 0094).
+struct Confirmation: Decodable, Equatable {
+    let id: String
+    let requesterName: String
+    let state: ConfirmationState
+
+    init(id: String, requesterName: String, state: ConfirmationState) {
+        self.id = id
+        self.requesterName = requesterName
+        self.state = state
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, requesterName, state }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        requesterName = try c.decodeIfPresent(String.self, forKey: .requesterName) ?? ""
+        // No state: treated as sorted (VouchPhase), so no form is offered.
+        state = try c.decodeIfPresent(ConfirmationState.self, forKey: .state) ?? .unknown
+    }
+}
+
+/// `POST /api/v1/confirmations/<id>`: `{answer, note?}`.
+struct ConfirmationAnswer: Encodable, Equatable {
+    enum Choice: String, Encodable, Equatable {
+        case yes = "YES"
+        case no = "NO"
+    }
+
+    let answer: Choice
+    /// Already trimmed and checked by `VouchNote`; nil is left out of the body.
+    let note: String?
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(answer, forKey: .answer)
+        try c.encodeIfPresent(note, forKey: .note)
+    }
+
+    private enum CodingKeys: String, CodingKey { case answer, note }
+}
