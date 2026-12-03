@@ -1,6 +1,6 @@
 # 0068. The studio address is never shown in-app; only in the day-before text
 
-- Status: Accepted
+- Status: Accepted; reminder push wording amended by [0100](0100-reminder-and-unpaid-nudge-jobs.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [PRD §3](../PRD.md#3-goals-and-non-goals), [PRD §10](../PRD.md#10-privacy-and-safety), [ux-design §6.1](../ux-design.md#61-sms-twilio--keep-under-160-chars-where-possible-always-start-with-the-studio-name-so-its-recognisable), [ux-design §8](../ux-design.md#8-decisions-made-here-engineersowner-should-know), [architecture §3](../architecture.md#3-authorization), [0036](0036-owner-only-data-location-shape-scope.md)

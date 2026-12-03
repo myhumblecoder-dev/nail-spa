@@ -412,6 +412,33 @@ describe('notify: owner alerts', () => {
     expect(list({ to: '+15555550100' })[0].body).toMatch(/^Nail Spa: New request/)
   })
 
+  it('texts the owner the unpaid nudge only when she has no device (S11.3)', async () => {
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [] }) as never)
+
+    const result = await notify('persona_owner', 'owner_unpaid_nudge', {
+      key: 'unpaid:2026-12-04',
+      data: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
+    })
+
+    expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
+    expect(list({ to: '+15555550100' })[0].body).toBe('Nail Spa: did Kara pay today? If so, mark it paid in the app.')
+  })
+
+  it('pushes the owner the unpaid nudge, with no text, when she has a device', async () => {
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [device] }) as never)
+
+    const result = await notify('persona_owner', 'owner_unpaid_nudge', {
+      key: 'unpaid:2026-12-04',
+      data: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
+    })
+
+    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
+    expect(list({ to: '+15555550100' })).toEqual([])
+    expect(list({ to: 'tok-kara' })[0]).toMatchObject({ route: '/owner/today' })
+  })
+
   it('does not text the owner a new-booking alert when she has no device', async () => {
     db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
       args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [] }) as never)
@@ -428,8 +455,118 @@ describe('notify: owner alerts', () => {
     db.user.findFirst.mockResolvedValue(null)
 
     await expect(
-      notifyOwner('owner_unpaid_nudge', { key: 'unpaid:2026-12-04', data: { clientId: 'persona_l1', clientName: 'Kara' } })
+      notifyOwner('owner_unpaid_nudge', { key: 'unpaid:2026-12-04', data: { clientId: 'persona_l1', clientName: 'Kara', count: 1 } })
     ).resolves.toEqual({ status: 'skipped', reason: 'no_recipient' })
+  })
+})
+
+describe('notify: the reminder push is worded after the text attempt (ADR 0100, prep for the opted-out case)', () => {
+  const data = { bookingId: 'b1', startMinute: 630, serviceName: 'Gel manicure' }
+  const key = 'reminder:b1:2026-12-04'
+  // Both wordings are built before the claim; which one is pushed is what matters.
+  const pushed = () => list({ to: 'tok-kara' })[0]?.body
+  const WITH = 'T: text delivered'
+  const WITHOUT = 'T: no text'
+
+  beforeEach(() => {
+    vi.spyOn(EVENTS.reminder, 'pushCopy').mockImplementation((_s, _d, ctx) => ({
+      title: 'T',
+      body: ctx.textDelivered ? 'text delivered' : 'no text',
+    }))
+  })
+
+  it('text delivered on this send → textDelivered: true, and the text goes before the push', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(pushed()).toBe(WITH)
+    expect(sendText.mock.invocationCallOrder[0]).toBeLessThan(sendPush.mock.invocationCallOrder[0])
+  })
+
+  it('text failed on this send → textDelivered: false', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    sendText.mockResolvedValue({ ok: false, error: 'boom' })
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(pushed()).toBe(WITHOUT)
+  })
+
+  describe('the words (owner decision, ADR 0100)', () => {
+    beforeEach(() => vi.mocked(EVENTS.reminder.pushCopy!).mockRestore())
+    const pushedEntry = () => list({ to: 'tok-kara' })[0]
+    const noAddress = (body: string) => {
+      expect(body).not.toContain(settings.address)
+      expect(body).not.toContain(settings.addressNote)
+    }
+
+    it('text delivered: "The address is in your texts."', async () => {
+      db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+      await notify('persona_l1', 'reminder', { key, data })
+
+      expect(pushedEntry()).toMatchObject({
+        body: 'See you tomorrow: 10:30am · Gel manicure. The address is in your texts.',
+        route: '/bookings/b1',
+      })
+      noAddress(pushedEntry().body)
+    })
+
+    it.each([
+      ['opted out of texts', { smsOptedOutAt: new Date() }, undefined],
+      ['no phone', { phone: null }, undefined],
+      ['the text failed', {}, { ok: false, error: 'Twilio 30003' }],
+      ['Twilio reports 21610 (STOP) on this send', {}, { ok: false, optedOut: true, error: '21610' }],
+    ])('%s: "Message Yoyo for the address.", same route, no address', async (_label, user, smsResult) => {
+      db.user.findUnique.mockResolvedValue({ ...kara, ...user, deviceTokens: [device] } as never)
+      if (smsResult) sendText.mockResolvedValue(smsResult as never)
+
+      await notify('persona_l1', 'reminder', { key, data })
+
+      expect(pushedEntry()).toMatchObject({
+        body: 'See you tomorrow: 10:30am · Gel manicure. Message Yoyo for the address.',
+        route: '/bookings/b1',
+      })
+      noAddress(pushedEntry().body)
+    })
+
+    it("uses the owner's name from Settings", async () => {
+      vi.mocked(getSettings).mockResolvedValue({ ...settings, ownerName: 'Mai' } as never)
+      db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
+
+      await notify('persona_l1', 'reminder', { key, data })
+
+      expect(pushedEntry().body).toBe('See you tomorrow: 10:30am · Gel manicure. Message Mai for the address.')
+    })
+  })
+
+  it('opted out of texts → textDelivered: false', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(sendText).not.toHaveBeenCalled()
+    expect(pushed()).toBe(WITHOUT)
+  })
+
+  it('a retry owing only the push, for a client who can be texted → the text went out earlier: textDelivered: true', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed(key, 'push'), channel: 'push', attempts: 1 } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(sendText).not.toHaveBeenCalled()
+    expect(pushed()).toBe(WITH)
+  })
+
+  it('a retry owing only the push, for a client now opted out → no proof of a text: textDelivered: false', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed(key, 'push'), channel: 'push', attempts: 1 } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(pushed()).toBe(WITHOUT)
   })
 })
 
@@ -507,7 +644,7 @@ const samples: { [E in NotifyEvent]: EventData[E] } = {
   owner_booking_cancelled: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-04' },
   owner_new_message: { clientId: 'persona_l1', clientName: 'Kara Lee', text: 'Running late' },
   owner_briefing: { date: '2026-12-04', visit: null, notes: 0 },
-  owner_unpaid_nudge: { clientId: 'persona_l1', clientName: 'Kara Lee' },
+  owner_unpaid_nudge: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
   sign_in_added: {},
   owner_sign_in_added: {},
 }

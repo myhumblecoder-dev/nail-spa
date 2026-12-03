@@ -36,6 +36,7 @@ const sms: Record<string, string> = {
   bookingPaused: copy.bookingPausedText(studio),
   signInAdded: copy.signInAddedText(studio),
   messageReply: copy.messageReplyText(studio, { link: 'nailspa://messages' }),
+  unpaidNudge: copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 1 }),
 }
 
 const push: Record<string, copy.PushCopy> = {
@@ -45,8 +46,9 @@ const push: Record<string, copy.PushCopy> = {
   ownerCancellation: copy.ownerCancellationPush({ clientName: 'Jamie Ortiz', date: '2026-12-04' }),
   ownerMessage: copy.ownerMessagePush({ clientName: 'Jamie Ortiz', text: 'Running 5 min late' }),
   briefing: copy.briefingPush({ visit: { clientName: 'Jamie Ortiz', startMinute: 630, serviceName: 'Gel manicure' }, notes: 1 }),
-  unpaidNudge: copy.unpaidNudgePush({ clientName: 'Jamie Ortiz' }),
-  reminder: copy.reminderPush({ startMinute: 630, serviceName: 'Gel manicure' }),
+  unpaidNudge: copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 1 }),
+  reminder: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure', textDelivered: true }),
+  reminderNoText: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure', textDelivered: false }),
   messageFromOwner: copy.messageFromOwnerPush(studio, { text: 'See you soon' }),
   memberAsk: copy.memberAskPush({ requesterName: 'Kara Lee' }),
   cancelledByOwner: copy.cancelledByOwnerPush(studio, { date: '2026-12-04' }),
@@ -106,6 +108,20 @@ describe('SMS copy (ux-design §6.1)', () => {
     )
   })
 
+  it("the owner's unpaid-nudge text is worded for a text, not a push: nothing to tap (ADR 0100)", () => {
+    expect(sms.unpaidNudge).toBe("Yoyo's: did Jamie pay today? If so, mark it paid in the app.")
+    expect(copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 2 })).toBe(
+      "Yoyo's: did Jamie and 1 other pay today? If so, mark them paid in the app."
+    )
+    expect(copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 3 })).toBe(
+      "Yoyo's: did Jamie and 2 others pay today? If so, mark them paid in the app."
+    )
+  })
+
+  it('no text tells the reader to tap: a text has nothing to tap but a link', () => {
+    for (const text of Object.values(sms)) expect(text).not.toMatch(/\btap\b/i)
+  })
+
   it('uses the studio and owner names from Settings, not hard-coded ones', () => {
     const other = { studioName: 'Nail Spa', ownerName: 'Mai' }
     expect(copy.requestDeclinedText(other)).toBe(
@@ -156,6 +172,7 @@ describe('push copy (ux-design §6.2)', () => {
     expect(push.briefing).toEqual({ title: 'Tomorrow', body: 'Jamie at 10:30am — Gel manicure. 1 note.' })
     expect(push.unpaidNudge).toEqual({ title: 'Payment', body: 'Did Jamie pay today? Tap to mark it.' })
     expect(push.reminder).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. The address is in your texts.' })
+    expect(push.reminderNoText).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. Message Yoyo for the address.' })
     expect(push.messageFromOwner).toEqual({ title: 'Yoyo', body: 'See you soon' })
     expect(push.memberAsk).toEqual({ title: 'Quick question', body: 'Does Kara Lee know you? Tap to answer.' })
     expect(push.cancelledByOwner).toEqual({
@@ -172,6 +189,16 @@ describe('push copy (ux-design §6.2)', () => {
     expect(
       copy.briefingPush({ visit: { clientName: 'Jamie', startMinute: 600, serviceName: 'Spa pedicure' }, notes: 0 }).body
     ).toBe('Jamie at 10:00am — Spa pedicure.')
+  })
+
+  it('unpaid nudge: more than one visit names the first and counts the rest', () => {
+    expect(copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 2 })).toEqual({
+      title: 'Payment',
+      body: 'Did Jamie and 1 other pay today? Tap to mark them.',
+    })
+    expect(copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 3 }).body).toBe(
+      'Did Jamie and 2 others pay today? Tap to mark them.'
+    )
   })
 
   it('message previews are the first 100 characters', () => {

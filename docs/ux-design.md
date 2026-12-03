@@ -429,8 +429,9 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Booking paused (after 2nd no-show) | `Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out.` |
 | New sign-in linked by phone (ADR 0086) | `Yoyo's: a new sign-in was added to your Yoyo's account. If this wasn't you, message Yoyo.` |
 | Yoyo replied, client has no device for a push (ADR 0093) | `Yoyo's: Yoyo replied to your message. {link}` (never the reply itself) |
+| Unpaid nudge to Yoyo when she has no device for the push (ADR 0100) | `Yoyo's: did {Jamie} pay today? If so, mark it paid in the app.` |
 
-Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens.
+Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens. A client the reminder text did not reach is told by push to message Yoyo for the address (§6.2, ADR 0100).
 
 ### 6.2 Push
 
@@ -445,6 +446,7 @@ Address appears **only** in the day-before reminder. Never in confirmations, cal
 | Unpaid nudge (owner, 6pm) | Payment | `Did Jamie pay today? Tap to mark it.` |
 | New sign-in linked by phone (owner, ADR 0086) | New sign-in | `A new sign-in was added to your Yoyo's account.` |
 | Reminder (client) | See you tomorrow | `10:30am · Gel manicure. The address is in your texts.` |
+| Reminder (client) when the reminder text was not delivered (opted out, no phone, send failed; ADR 0100) | See you tomorrow | `10:30am · Gel manicure. Message Yoyo for the address.` |
 | Message from Yoyo (client) | Yoyo | first 100 chars |
 | Member ask (client) | Quick question | `Does Kara Lee know you? Tap to answer.` |
 
@@ -496,7 +498,7 @@ Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing
 2. **Client home is "My appointment"** (Visit tab). Booking is a flow from it, not its own tab — with one upcoming booking at a time, a separate Book tab would mostly show "already booked".
 3. **Invite tab is hidden, not disabled,** for level-2 clients.
 4. **Booking order follows the PRD** (day → time → service). Times shown fit the shortest service; longer services are disabled per time with a reason.
-5. **Address is never shown in-app** to clients — only the day-before SMS. If a booking is made after the reminder would have gone out (e.g. tomorrow, booked at 8pm), the reminder is sent immediately after confirmation.
+5. **Address is never shown in-app** to clients — only the day-before SMS. If a booking is made or moved onto tomorrow after the reminder would have gone out (e.g. booked at 8pm), the reminder is sent immediately after the confirmation or "changed" text (ADR 0100).
 6. **Request response is identical** for every phrase/name outcome, including over the rate limit; there is no visible lockout.
 7. **Member-confirmation wording** avoids pronouns: "Kara Lee says you know each other."
 8. **Declined, removed and blocked people see the same neutral screen and text.**

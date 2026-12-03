@@ -4,6 +4,8 @@ import { studioDateAndMinute } from '@/lib/studioTime'
 import { resendMemberAsks, runRequestDeadlines } from '@/lib/joinRequests'
 import { expireWindows } from '@/lib/rateLimit'
 import { emptyTally, type NoticeTally } from '@/lib/notices'
+import { REMINDER_HOUR, sendReminders } from '@/lib/jobs/reminders'
+import { sendUnpaidNudge } from '@/lib/jobs/unpaidNudge'
 
 // The scheduled jobs behind GET /api/cron/tick (architecture §6.2, ADRs 0054,
 // 0055, 0098). One hourly tick runs every job that is due and not yet done:
@@ -28,7 +30,7 @@ export const anyTick = (): boolean => true
 /**
  * Due from `hour`:00 studio time until midnight: "hour ≥ X", never "hour ==
  * X", so a missed or late tick still runs it and DST cannot skip it (ADR 0054).
- * For the evening jobs (reminder 17, unpaid 18, briefing 19; S11.3/S11.4).
+ * For the evening jobs (reminders 17, unpaid nudge 18; briefing 19 in S11.4).
  */
 export const fromHour =
   (hour: number) =>
@@ -46,6 +48,10 @@ export const JOBS: Job[] = [
       return emptyTally()
     },
   },
+  // The evening jobs (S11.3): due from their hour until midnight, done once
+  // per key, so a late tick or a booking made after the hour still gets them.
+  { name: 'reminders', dueAt: fromHour(REMINDER_HOUR), run: (now) => sendReminders(now) },
+  { name: 'unpaidNudge', dueAt: fromHour(18), run: (now) => sendUnpaidNudge(now) },
 ]
 
 /**
