@@ -32,13 +32,25 @@ count with nowhere to go.
 - **Notes**: `composeBriefing(narration, notes)` appends "Your notes on
   {first name}:" and each of her notes on that client, oldest first, exactly as
   written, after the narration. Code only; the notes never enter a model call.
-- **Stored and rebuilt when read**: `Briefing` gains `facts` (the fact lines),
-  `narration`, `source` (`ai` | `template`) and `generatedAt`, all additive.
-  `buildBriefing(date, now)` recomputes the facts and notes every time: the same
-  fact lines as the stored row reuse its narration with no model call; changed
-  lines are narrated again; the notes are always appended as they are now. The
-  row is written only when the body changes, and `generatedAt` says when.
-  Two builds at once may both narrate; the upsert keeps one and both are true.
+- **Stored and rebuilt when read, from today on**: `Briefing` gains `facts`
+  (the fact lines), `narration`, `source` (`ai` | `template`) and
+  `generatedAt`, all additive. For today or later, `buildBriefing(date, now)`
+  recomputes the facts and notes every time: the same fact lines as the stored
+  row reuse its narration with no model call; changed lines are narrated
+  again; the notes are always appended as they are now. The row is written
+  only when the body changes, and `generatedAt` says when. Two builds at once
+  may both narrate; the upsert keeps one and both are true.
+- **The past is frozen**: the request and unpaid counts are "as of now", so a
+  past date re-narrated today would be rewritten with today's counts. For a
+  date before today (studio time) the stored narration, `source` and
+  `generatedAt` are returned as they are, with her notes appended as they are
+  now. With no stored row, the template over the day itself (visits, closed;
+  without the counts) is returned. A past date never calls the model and never
+  writes a row.
+- **The future is bounded by the booking window**: the API refuses a date more
+  than `Settings.bookingWindowDays` (default 28) after today with
+  `400 invalid_date`. Nothing can be booked beyond the window, and the bound
+  stops arbitrary dates from creating rows.
 - **Job** `eveningBriefing` (`src/lib/jobs/eveningBriefing.ts`), due with
   `fromHour(19)`: one send per studio day under `briefing:<tomorrow>`. A settled
   key is `skipped` before anything is built, so later ticks make no model call.
@@ -54,10 +66,13 @@ count with nowhere to go.
   briefing and 1 note are in the app." / "… Your briefing is in the app." /
   "{Studio}: no one booked tomorrow." The request card keeps 0075's push words.
 - **API**: `GET /api/v1/owner/briefing?date` (owner-only, `requireOwner`;
-  default tomorrow in studio time) → `{date, body, generatedAt, source}`,
-  built through `buildBriefing`, so it exists on demand and is current.
-  `source` is additive, so the app can label the model's prose as a summary
-  ([0004](0004-ai-informs-never-decides.md)).
+  default tomorrow in studio time) → `{date, body, generatedAt, source,
+  narration, notes: [{clientName, notes: string[]}]}`, built through
+  `buildBriefing`, so it exists on demand. `narration` is the only model or
+  template text: the app labels it as a summary when `source` is `ai`
+  ([0004](0004-ai-informs-never-decides.md)), and shows `notes` as Yoyo's own,
+  never labelled AI. Clients must not split `body` on the "Your notes on"
+  heading. `body` (narration then notes) stays for compatibility.
 
 ## Consequences
 
@@ -67,12 +82,13 @@ count with nowhere to go.
 - Positive: every fallback (ceiling, error, bad output, a phone-like fact)
   still shows the same facts with the notes.
 - Negative: opening the briefing does a few reads each time, and a changed day
-  costs one more model call. The push sent at 19:00 says what was true then;
-  the screen says what is true now.
-- Negative: the body carries both the narration and the notes, so a client
-  that wants to label only the model's part must use `source` and the
-  "Your notes on" heading; a structured field can be added later if the app
-  needs it.
+  (today or later) costs one more model call. The push sent at 19:00 says what
+  was true then; the screen says what is true now until the day has passed,
+  then what was last written.
+- Negative: a past day that was never briefed shows only the template, with
+  no request or unpaid counts.
+- Negative: the response carries the narration and notes twice (`body` and
+  the structured fields) until no reader needs `body`.
 - Follow-ups: the iOS Today preview and `/owner/briefing/<date>` screen
   (S11.5) read this route.
 
@@ -83,6 +99,12 @@ count with nowhere to go.
   and facts must be accurate ([0053](0053-facts-in-code-model-narrates.md)).
 - **Rebuild and narrate on every read:** a model call each time Yoyo opens
   Today.
+- **Rebuild past dates too:** today's request and unpaid counts would
+  overwrite what that evening's briefing said.
+- **Only `body`, and let the app split it on the heading:** fragile, and a
+  note that contains the heading would be mislabelled as AI text.
+- **Any future date, or a fixed 14 days:** the booking window is the furthest
+  anything can be booked, and it follows Yoyo's own setting.
 - **Keep 0075's push words as the text:** "1 note." in a text says nothing
   about where the note is.
 - **Send the notes or the narration in the push or text:** notes are private

@@ -41,7 +41,7 @@ export async function sendEveningBriefing(now: Date): Promise<NoticeTally> {
   }
   try {
     const briefing = await buildBriefing(date, now)
-    tally(t, await notifyOwner('owner_briefing', { key, data: { date, visit: briefing.visit, notes: briefing.notes } }))
+    tally(t, await notifyOwner('owner_briefing', { key, data: { date, visit: briefing.visit, notes: briefing.noteCount } }))
   } catch (error) {
     t.failed += 1
     console.error('cron: briefing failed', date, error)

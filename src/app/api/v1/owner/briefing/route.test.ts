@@ -8,7 +8,10 @@ import { buildBriefing } from '@/lib/briefing'
 vi.mock('@/lib/db', () => ({ prisma: { settings: { upsert: vi.fn() } } }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
-vi.mock('@/lib/briefing', () => ({ buildBriefing: vi.fn() }))
+vi.mock('@/lib/briefing', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/briefing')>()),
+  buildBriefing: vi.fn(),
+}))
 
 const db = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
@@ -18,7 +21,7 @@ const admitted = { status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00
 const yoyo = { id: 'persona_owner', role: 'OWNER', ...admitted }
 const kara = { id: 'persona_l1', role: 'CLIENT', ...admitted }
 const ADDRESS = '12 Hidden Lane, Springfield'
-const settings = { timezone: 'America/New_York', termsVersion: 1, address: ADDRESS, addressNote: 'Gate 4471' }
+const settings = { timezone: 'America/New_York', bookingWindowDays: 28, termsVersion: 1, address: ADDRESS, addressNote: 'Gate 4471' }
 
 // 19:05 EST on Thu 3 Dec 2026 (00:05Z on the 4th): tomorrow is Fri 4 Dec.
 const NOW = new Date('2026-12-04T00:05:00Z')
@@ -38,8 +41,10 @@ beforeEach(() => {
     body: BODY,
     generatedAt: new Date('2026-12-04T00:05:00Z'),
     source: 'ai',
+    narration: 'Kara comes in at 10am.',
+    notes: [{ clientName: 'Kara', notes: ['Allergic to acetone.'] }],
     visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' },
-    notes: 1,
+    noteCount: 1,
   }))
 })
 
@@ -58,7 +63,7 @@ describe('GET /api/v1/owner/briefing', () => {
     expect(mockBuild).not.toHaveBeenCalled()
   })
 
-  it('answers {date, body, generatedAt, source} for the date, built (or reused) as of the clock', async () => {
+  it('answers {date, body, generatedAt, source, narration, notes} for the date, built (or reused) as of the clock', async () => {
     const res = await get(`?date=${TOMORROW}`)
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('private, no-store')
@@ -67,6 +72,9 @@ describe('GET /api/v1/owner/briefing', () => {
       body: BODY,
       generatedAt: '2026-12-04T00:05:00.000Z',
       source: 'ai',
+      // Separate, so the app labels only the narration as AI (ADR 0004) and never her notes.
+      narration: 'Kara comes in at 10am.',
+      notes: [{ clientName: 'Kara', notes: ['Allergic to acetone.'] }],
     })
     expect(mockBuild).toHaveBeenCalledWith(TOMORROW, NOW)
   })
@@ -78,6 +86,21 @@ describe('GET /api/v1/owner/briefing', () => {
 
   it('never carries the studio address', async () => {
     expect(JSON.stringify(await (await get()).json())).not.toContain(ADDRESS)
+  })
+
+  it('a past date is answered (frozen by buildBriefing); up to the booking window ahead too', async () => {
+    expect((await get('?date=2026-11-01')).status).toBe(200)
+    expect((await get('?date=2026-12-31')).status).toBe(200) // today 3 Dec + 28
+    expect(mockBuild).toHaveBeenCalledWith('2026-11-01', NOW)
+  })
+
+  it('400 invalid_date beyond the booking window, so arbitrary future dates create no rows', async () => {
+    for (const far of ['2027-01-01', '2099-06-01']) {
+      const res = await get(`?date=${far}`)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({ error: 'invalid_date' })
+    }
+    expect(mockBuild).not.toHaveBeenCalled()
   })
 
   it('400 invalid_date for a date that is not a real YYYY-MM-DD', async () => {

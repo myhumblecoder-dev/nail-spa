@@ -27,6 +27,7 @@ const { studioInstant } = await import('@/lib/studioTime')
 const { addDays, dayHoldFor } = await import('@/lib/booking')
 const { getProviders } = await import('@/lib/providers')
 const outbox = await import('@/lib/outbox')
+const { buildBriefing } = await import('@/lib/briefing')
 
 const RUN = `dbtest-brief-${process.pid}-${Date.now()}`
 const PID4 = String(process.pid).slice(-4).padStart(4, '0')
@@ -170,6 +171,26 @@ describe('the evening briefing (Postgres)', () => {
     expect(sent[0].route).toBe(`/owner/briefing/${tomorrow}`)
     const notice = await prisma.notice.findUniqueOrThrow({ where: { key: `briefing:${tomorrow}` } })
     expect(notice).toMatchObject({ status: 'sent', attempts: 1 })
+  })
+
+  it('reopened days later, once it is past: the stored narration, unchanged; no model call, no write', async () => {
+    const complete = vi.spyOn(getProviders().llm, 'complete')
+    const date = addDays(day, 1)
+    const before = await prisma.briefing.findUniqueOrThrow({ where: { date } })
+    // Kara's visit is now over and unpaid: today's counts differ from that evening's.
+    const built = await buildBriefing(date, at(addDays(day, 3), 12))
+
+    expect(complete).not.toHaveBeenCalled()
+    expect(built).toMatchObject({ narration: before.narration, source: before.source, generatedAt: before.generatedAt })
+    expect(built.notes).toEqual([{ clientName: 'Kara', notes: [NOTE, NOTE_2] }])
+    expect(await prisma.briefing.findUniqueOrThrow({ where: { date } })).toEqual(before)
+  })
+
+  it('a past date never briefed: the template over the day, and no row is written', async () => {
+    const date = addDays(day, 9)
+    const built = await buildBriefing(date, at(addDays(day, 10), 12))
+    expect(built.source).toBe('template')
+    expect(await prisma.briefing.findUnique({ where: { date } })).toBeNull()
   })
 
   it('a second tick that evening: skipped, no push and no model call', async () => {

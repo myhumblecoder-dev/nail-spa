@@ -456,7 +456,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply}]}`: one row per client with messages (not the demo account), unread first, then the latest; `lastMessage` is a 100-character preview, `unread` a count, `canReply` false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `GET owner/threads/[clientId]?before=<id>` | `{client: {id, name, canReply}, messages: [{id, body, fromOwner, createdAt, readAt}], hasMore}`, 50 a page, newest last; marks the client's messages read. Not a client → `404 not_found`; `400 invalid_before` |
 | `POST owner/threads/[clientId]` | `{body}` (1–2000) → `201 {message}`; pushes the client "Yoyo" with route `/messages`, or texts `messageReplyText` when they have no device (`message:<id>`). Removed or deleted client → `409 client_inactive`; `404 not_found`; `400 invalid_body` |
-| `GET owner/briefing?date` | `{date, body, generatedAt, source}`: the evening briefing for `date` (default tomorrow, studio time); `body` is the narration then Yoyo's notes verbatim, `source` `ai` \| `template`. Built on demand and brought up to date when the day's facts or notes changed (stored in `Briefing`; no model call unless the facts changed). `400 invalid_date` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
+| `GET owner/briefing?date` | `{date, body, generatedAt, source, narration, notes: [{clientName, notes: string[]}]}`: the evening briefing for `date` (default tomorrow, studio time). `narration` is the only model or template text (label it a summary when `source` is `ai`); `notes` are Yoyo's own, verbatim, never labelled AI; `body` (narration then notes) is kept for compatibility, so don't split it. From today on it is built on demand and brought up to date when the day's facts or notes changed (stored in `Briefing`; no model call unless the facts changed). A past date is frozen: the stored narration as written, or the template with no counts if never briefed, with no model call and no write; the current notes are appended either way. A real date more than `bookingWindowDays` ahead, or a malformed one, gets `400 invalid_date` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
 | `GET owner/ai-usage` | Calendar-month-to-date (studio time) AI spend vs ceiling |
 
 ### Cron and well-known
@@ -846,8 +846,9 @@ hourly cron at deploy time, so the fallback is never automatic: switching
   her notes **verbatim** after the narration ("Your notes on Kara:"). Tests
   assert the provider's input holds no note text, phone, email or address.
   The `Briefing` row stores the fact lines, narration and `source`; a read
-  with the same facts reuses the narration (no call), changed facts are
-  narrated again, and the notes are appended as they are now. As a
+  from today on with the same facts reuses the narration (no call), changed
+  facts are narrated again, a past date is frozen (never narrated or
+  written), and the notes are appended as they are now. As a
   backstop, a fact line that looks like a phone number or an email (a member
   can type one into her note) means no call and the template.
 - **Cost ceiling:** studio-wide, `AI_MONTHLY_CEILING_USD` (default $5), per

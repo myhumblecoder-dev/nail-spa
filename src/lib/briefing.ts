@@ -14,7 +14,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { getSettings } from '@/lib/settings'
-import { formatStudioDate, formatTime, todayInStudio, studioDateAndMinute } from '@/lib/studioTime'
+import { addDays, formatStudioDate, formatTime, todayInStudio, studioDateAndMinute } from '@/lib/studioTime'
 import { owesPayment } from '@/lib/dto'
 import { personName } from '@/lib/personName'
 import { writeBriefing, type Narration, type SummarySource } from '@/lib/ai'
@@ -119,25 +119,40 @@ export function narrate(f: BriefingFacts, now: Date): Promise<Narration> {
   return writeBriefing(lines, lines.join(' '), now)
 }
 
-export type ClientNotes = { name: string; notes: string[] }
+export type ClientNotes = { clientName: string; notes: string[] }
 
 /** The narration, then each client's notes under her name, exactly as Yoyo wrote them. Code only. */
 export function composeBriefing(narration: string, notes: ClientNotes[]): string {
   const sections = notes
     .filter((c) => c.notes.length > 0)
-    .map((c) => `Your notes on ${c.name}:\n${c.notes.join('\n\n')}`)
+    .map((c) => `Your notes on ${c.clientName}:\n${c.notes.join('\n\n')}`)
   return [narration, ...sections].join('\n\n')
 }
 
 export type BuiltBriefing = {
   date: string
+  /** The narration then the notes, as one text (kept for older readers). */
   body: string
   generatedAt: Date
+  /** Which path wrote `narration`; the notes are always Yoyo's own. */
   source: SummarySource
+  /** The model's or the template's text alone: the only part to label as AI (ADR 0004). */
+  narration: string
+  /** Her notes per client, verbatim; never model text. */
+  notes: ClientNotes[]
   /** The first visit, for the push (ux-design §6.2); null when no one is booked. */
   visit: BriefingVisit | null
-  /** How many notes the body carries. */
-  notes: number
+  /** How many notes the briefing carries. */
+  noteCount: number
+}
+
+/**
+ * Dates a briefing may be asked for: any past date (frozen, never written),
+ * today, and up to the booking window ahead. Nothing can be booked beyond the
+ * window, so a later date has no facts worth a row (ADR 0102).
+ */
+export function briefingDateAllowed(date: string, today: string, windowDays: number): boolean {
+  return date <= addDays(today, windowDays)
 }
 
 async function notesFor(visits: BriefingVisitFact[]): Promise<ClientNotes[]> {
@@ -150,43 +165,66 @@ async function notesFor(visits: BriefingVisitFact[]): Promise<ClientNotes[]> {
   const seen = new Set<string>()
   return visits
     .filter((v) => !seen.has(v.clientId) && seen.add(v.clientId))
-    .map((v) => ({ name: v.firstName, notes: rows.filter((r) => r.clientId === v.clientId).map((r) => r.body) }))
+    .map((v) => ({ clientName: v.firstName, notes: rows.filter((r) => r.clientId === v.clientId).map((r) => r.body) }))
 }
 
 const sameLines = (stored: Prisma.JsonValue | null, lines: string[]) =>
   stored !== null && JSON.stringify(stored) === JSON.stringify(lines)
 
+const storedSource = (source: string | null): SummarySource => (source === 'ai' ? 'ai' : 'template')
+
 /**
- * The briefing for `date`, stored in `Briefing`. Facts are recomputed every
- * time: the same fact lines as the stored row reuse its narration (no model
- * call); changed facts (a cancellation, a payment) are narrated again, so the
- * briefing never reports a visit that is no longer coming. Notes are read and
- * appended every time, so a note added after 19:00 is in it too (ADR 0102).
- * Two builds at once may both narrate; the upsert keeps one, and both are true.
+ * The briefing for `date`, stored in `Briefing` (ADR 0102).
+ *
+ * Today and later: facts are recomputed every time. The same fact lines as the
+ * stored row reuse its narration (no model call); changed facts (a
+ * cancellation, a payment) are narrated again, so the briefing never reports
+ * a visit that is no longer coming. Two builds at once may both narrate; the
+ * upsert keeps one, and both are true.
+ *
+ * A past date is frozen: its request and unpaid counts were "as of then", and
+ * re-narrating with today's would rewrite it. The stored narration is returned
+ * as it is; with no row, the template over the day itself (visits, closed)
+ * without those counts. Never a model call or a write.
+ *
+ * Either way her notes are read and appended as they are now.
  */
 export async function buildBriefing(date: string, now: Date): Promise<BuiltBriefing> {
+  const today = todayInStudio(now, (await getSettings()).timezone)
   const facts = await briefingFacts(date, now)
-  const lines = factLines(facts)
   const [notes, existing] = await Promise.all([notesFor(facts.visits), prisma.briefing.findUnique({ where: { date } })])
 
-  const reuse = existing !== null && existing.narration !== null && sameLines(existing.facts, lines)
-  const narration: Narration = reuse
-    ? { text: existing.narration!, source: existing.source === 'ai' ? 'ai' : 'template' }
-    : await narrate(facts, now)
-  const body = composeBriefing(narration.text, notes)
-
   const first = facts.visits[0]
-  const summary = {
+  const built = (narration: Narration, generatedAt: Date): BuiltBriefing => ({
     date,
-    body,
+    body: composeBriefing(narration.text, notes),
+    generatedAt,
     source: narration.source,
+    narration: narration.text,
+    notes,
     visit: first ? { clientName: first.firstName, startMinute: first.startMinute, serviceName: first.serviceName } : null,
-    notes: notes.reduce((n, c) => n + c.notes.length, 0),
+    noteCount: notes.reduce((n, c) => n + c.notes.length, 0),
+  })
+
+  if (date < today) {
+    if (existing) {
+      // A row from before `narration` existed has only its body to show.
+      return built({ text: existing.narration ?? existing.body, source: storedSource(existing.source) }, existing.generatedAt)
+    }
+    const dayOnly = factLines({ ...facts, pendingRequests: 0, unpaid: 0 })
+    return built({ text: dayOnly.join(' '), source: 'template' }, now)
   }
 
-  if (reuse && existing.body === body) return { ...summary, generatedAt: existing.generatedAt }
+  const lines = factLines(facts)
+  const reuse = existing !== null && existing.narration !== null && sameLines(existing.facts, lines)
+  const narration: Narration = reuse
+    ? { text: existing.narration!, source: storedSource(existing.source) }
+    : await narrate(facts, now)
 
-  const row = { date, body, facts: lines, narration: narration.text, source: narration.source, generatedAt: now }
+  const result = built(narration, now)
+  if (reuse && existing.body === result.body) return { ...result, generatedAt: existing.generatedAt }
+
+  const row = { date, body: result.body, facts: lines, narration: narration.text, source: narration.source, generatedAt: now }
   await prisma.briefing.upsert({ where: { date }, create: row, update: row })
-  return { ...summary, generatedAt: now }
+  return result
 }

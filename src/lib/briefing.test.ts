@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prisma } from '@/lib/db'
 import { getProviders } from '@/lib/providers'
 import {
+  briefingDateAllowed,
   briefingFacts,
   buildBriefing,
   composeBriefing,
@@ -40,6 +41,7 @@ const NOTE = 'Allergic to acetone. Prefers almond shape; her number is 555-201-3
 const NOTE_2 = 'Bring the  long file.\nAsk about the wedding.'
 const settings = {
   timezone: 'America/New_York',
+  bookingWindowDays: 28,
   studioName: "Yoyo's",
   ownerName: 'Yoyo',
   address: ADDRESS,
@@ -205,14 +207,14 @@ describe('narrate: the model narrates the facts, or the template does', () => {
 
 describe('composeBriefing: notes appended verbatim, in code', () => {
   it('the narration, then each client’s notes under her name, exactly as written', () => {
-    expect(composeBriefing('Kara at 10.', [{ name: 'Kara', notes: [NOTE, NOTE_2] }])).toBe(
+    expect(composeBriefing('Kara at 10.', [{ clientName: 'Kara', notes: [NOTE, NOTE_2] }])).toBe(
       `Kara at 10.\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`,
     )
   })
 
   it('no notes: just the narration', () => {
     expect(composeBriefing('No one tomorrow.', [])).toBe('No one tomorrow.')
-    expect(composeBriefing('Kara at 10.', [{ name: 'Kara', notes: [] }])).toBe('Kara at 10.')
+    expect(composeBriefing('Kara at 10.', [{ clientName: 'Kara', notes: [] }])).toBe('Kara at 10.')
   })
 })
 
@@ -226,8 +228,10 @@ describe('buildBriefing: one Briefing row per date', () => {
       body,
       generatedAt: NOW,
       source: 'ai',
+      narration: 'Tomorrow Kara comes in at 10am for a gel manicure.',
+      notes: [{ clientName: 'Kara', notes: [NOTE, NOTE_2] }],
       visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' },
-      notes: 2,
+      noteCount: 2,
     })
     const stored = {
       date: TOMORROW,
@@ -271,7 +275,7 @@ describe('buildBriefing: one Briefing row per date', () => {
     bookings([])
     const built = await buildBriefing(TOMORROW, NOW)
 
-    expect(built).toMatchObject({ visit: null, notes: 0 })
+    expect(built).toMatchObject({ visit: null, noteCount: 0, notes: [] })
     expect(db.clientNote.findMany).not.toHaveBeenCalled()
     expect(db.briefing.upsert).toHaveBeenCalled()
   })
@@ -344,5 +348,67 @@ describe('buildBriefing: one Briefing row per date', () => {
     } as never)
     await buildBriefing(TOMORROW, NOW)
     expect(complete).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('buildBriefing for a past date: frozen, never re-narrated with today\'s counts (ADR 0102)', () => {
+  // 19:05 EST on Thu 3 Dec; 1 Dec is in the past.
+  const PAST = '2026-12-01'
+  const at = new Date('2026-12-01T00:05:00Z')
+  const stored = {
+    date: PAST,
+    body: 'Kara at 10. 1 visit is still unpaid.',
+    facts: ['The day: Tue 1 Dec.', 'Kara is booked at 10:00am for Gel manicure (60 minutes).', '1 visit is still unpaid.'],
+    narration: 'Kara at 10. 1 visit is still unpaid.',
+    source: 'ai',
+    generatedAt: at,
+    createdAt: at,
+  }
+
+  it('a stored row: its narration as written then, with her notes as they are now; no model call, no write', async () => {
+    db.briefing.findUnique.mockResolvedValue(stored as never)
+    db.joinRequest.count.mockResolvedValue(5)
+
+    const built = await buildBriefing(PAST, NOW)
+
+    expect(complete).not.toHaveBeenCalled()
+    expect(db.briefing.upsert).not.toHaveBeenCalled()
+    expect(built).toMatchObject({
+      date: PAST,
+      narration: stored.narration,
+      source: 'ai',
+      generatedAt: at,
+      notes: [{ clientName: 'Kara', notes: [NOTE, NOTE_2] }],
+    })
+    expect(built.body).toBe(`${stored.narration}\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`)
+  })
+
+  it('no stored row: the template over the day itself (no "as of now" counts); no model call, no row written', async () => {
+    db.joinRequest.count.mockResolvedValue(5)
+    bookings([kara], [{ date: TODAY, startMinute: 600, durationMinutes: 60, status: 'COMPLETED', paidAt: null }])
+
+    const built = await buildBriefing(PAST, NOW)
+
+    expect(complete).not.toHaveBeenCalled()
+    expect(db.briefing.upsert).not.toHaveBeenCalled()
+    expect(built).toMatchObject({ source: 'template', generatedAt: NOW })
+    expect(built.narration).toBe('The day: Tue 1 Dec. Kara is booked at 10:00am for Gel manicure (60 minutes).')
+    expect(built.narration).not.toMatch(/unpaid|request/)
+  })
+
+  it('today itself is still live: narrated over the current facts', async () => {
+    await buildBriefing(TODAY, NOW)
+    expect(complete).toHaveBeenCalledTimes(1)
+    expect(db.briefing.upsert).toHaveBeenCalled()
+  })
+})
+
+describe('briefingDateAllowed: bounded by the booking window, so arbitrary future dates make no rows', () => {
+  it('any past date, today, and up to the window ahead; not beyond', () => {
+    expect(briefingDateAllowed('2025-01-01', TODAY, 28)).toBe(true)
+    expect(briefingDateAllowed(TODAY, TODAY, 28)).toBe(true)
+    expect(briefingDateAllowed('2026-12-31', TODAY, 28)).toBe(true)
+    expect(briefingDateAllowed('2027-01-01', TODAY, 28)).toBe(false)
+    expect(briefingDateAllowed('2099-01-01', TODAY, 28)).toBe(false)
   })
 })

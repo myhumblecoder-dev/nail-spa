@@ -28,8 +28,10 @@ const built = (over: Record<string, unknown> = {}) => ({
   body: `Kara at 10.\n\nYour notes on Kara:\n${NOTE}`,
   generatedAt: NOW,
   source: 'ai' as const,
+  narration: 'Kara at 10.',
+  notes: [{ clientName: 'Kara', notes: [NOTE] }],
   visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' },
-  notes: 1,
+  noteCount: 1,
   ...over,
 })
 
@@ -82,7 +84,7 @@ describe('sendEveningBriefing (the `eveningBriefing` job)', () => {
   })
 
   it('nobody booked tomorrow: still one push, with no visit', async () => {
-    mockBuild.mockResolvedValue(built({ visit: null, notes: 0, body: 'No one is booked.' }))
+    mockBuild.mockResolvedValue(built({ visit: null, noteCount: 0, notes: [], narration: 'No one is booked.', body: 'No one is booked.' }))
     await sendEveningBriefing(NOW)
     expect(mockNotifyOwner).toHaveBeenCalledWith('owner_briefing', {
       key: `briefing:${TOMORROW}`,
