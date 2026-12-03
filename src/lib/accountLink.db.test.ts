@@ -8,7 +8,8 @@
  * The database is shared with whatever else is running, so every row this
  * file creates carries a per-run prefix or random number and is removed at
  * the end. The bootstrap test demotes the seeded owner for its duration and
- * puts her back.
+ * puts her back; it counts owners across the whole database, so it relies on
+ * `pnpm test:db` holding its run lock (vitest.db.setup.ts, issue #105).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dirname, join } from 'node:path'
@@ -212,6 +213,9 @@ describe('claimVerifiedPhone (database)', () => {
     const owners = await prisma.user.findMany({ where: { role: 'OWNER' }, select: { id: true } })
     await prisma.user.updateMany({ where: { id: { in: owners.map((o) => o.id) } }, data: { role: 'CLIENT' } })
     try {
+      // The race needs a database with no owner. If this fails, something
+      // outside this file made one: another run on the same database (#105).
+      expect(await prisma.user.findMany({ where: { role: 'OWNER' }, select: { id: true, name: true } })).toEqual([])
       const ownerPhone = freshPhone()
       const racers = await Promise.all(
         Array.from({ length: RACERS }, (_, i) =>
@@ -223,10 +227,13 @@ describe('claimVerifiedPhone (database)', () => {
         racers.map((userId) => claimVerifiedPhone({ userId, phone: ownerPhone, name: 'Yoyo', now: NOW, ownerPhone }))
       )
 
-      expect(results.filter((r) => r.kind === 'verified')).toHaveLength(1)
+      const winners = results.flatMap((r) => (r.kind === 'verified' ? [r.userId] : []))
+      expect(winners).toHaveLength(1)
+      expect(racers).toContain(winners[0])
       expect(results.filter((r) => r.kind === 'in_use')).toHaveLength(RACERS - 1)
       const bootstrapped = await prisma.user.findMany({ where: { role: 'OWNER' } })
-      expect(bootstrapped).toHaveLength(1)
+      // By id, so a failure names the extra owner instead of printing { …(21) }.
+      expect(bootstrapped.map((o) => o.id)).toEqual(winners)
       expect(bootstrapped[0]).toMatchObject({
         status: 'ACTIVE',
         depth: 0,
