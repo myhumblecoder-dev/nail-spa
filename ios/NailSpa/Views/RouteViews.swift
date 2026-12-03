@@ -1,14 +1,23 @@
 import SwiftUI
 
-/// The screen a route pushes. Each detail screen arrives with its story (the
-/// request card in S7.7, the day in the calendar stories, …); until then a
-/// placeholder names what was asked for, so a tap visibly lands.
+/// The screen a route pushes. Each detail screen arrives with its story;
+/// until then a placeholder names what was asked for, so a tap visibly lands.
 struct RouteDestinationView: View {
     let destination: Destination
     @Environment(AppState.self) private var appState
 
     var body: some View {
         switch destination {
+        case .request(let id), .decidedRequest(let id):
+            // S7.7: a card from a push (`/owner/requests/<id>`) or a Requests list.
+            RequestCardView(destination: destination, id: id)
+                // A route can swap the card on screen for another (or the
+                // same card from Decided for one to decide) at the same
+                // place in the stack; without a new identity SwiftUI keeps
+                // the old state and never reloads.
+                .id(destination)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("route.\(identifier)")
         case .day(let date):
             // S9.6: the day pushed by the Calendar and by `/owner/calendar/<date>`.
             DayDetailView(date: date)
@@ -29,7 +38,7 @@ struct RouteDestinationView: View {
 
     private var title: String {
         switch destination {
-        case .request: "Request"
+        case .request, .decidedRequest: "Request"
         case .day: "Day"
         case .thread: "Thread"
         case .briefing: "Briefing"
@@ -40,7 +49,7 @@ struct RouteDestinationView: View {
 
     private var detail: String {
         switch destination {
-        case .request(let id): "Request card \(id)"
+        case .request(let id), .decidedRequest(let id): "Request card \(id)"
         case .day(let date): "Calendar day \(date)"
         case .thread(let clientId): "Thread with \(clientId)"
         case .briefing(let date): "Briefing for \(date)"
@@ -51,7 +60,8 @@ struct RouteDestinationView: View {
 
     private var identifier: String {
         switch destination {
-        case .request(let id): "request.\(id)"
+        // One identifier for both: it is the same card.
+        case .request(let id), .decidedRequest(let id): "request.\(id)"
         case .day(let date): "day.\(date)"
         case .thread(let clientId): "thread.\(clientId)"
         case .briefing(let date): "briefing.\(date)"

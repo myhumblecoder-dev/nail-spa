@@ -515,4 +515,96 @@ final class RouterTests: XCTestCase {
         XCTAssertNil(NotificationDelegate.route(from: ["aps": [:]]))
         XCTAssertNil(NotificationDelegate.route(from: ["route": 42]))
     }
+
+    // MARK: - People › Requests (S7.7, ux-design §3.4, §4.6)
+
+    func testARequestRouteOpensPeopleOnRequests() {
+        let r = router()
+        r.update(screen: owner)
+        XCTAssertEqual(r.peopleSection, .clients)
+        r.open(path: "/owner/requests/r1")
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.peopleSection, .requests)
+        XCTAssertEqual(r.ownerPaths[.people], [.request(id: "r1")])
+    }
+
+    /// "Push for a decided request": back to Requests, not Clients, with the banner.
+    func testADecidedRequestGoesBackToRequestsWithTheBanner() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+        r.peopleSection = .clients
+        r.targetMissing(.request(id: "r1"))
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.peopleSection, .requests)
+        XCTAssertEqual(r.ownerPaths[.people], [])
+        XCTAssertEqual(r.banner, "That request has already been decided.")
+    }
+
+    /// Today's "Needs you" requests row leads to the cards waiting for her.
+    func testShowRequestsOpensTheReadyList() {
+        let r = router()
+        r.update(screen: owner)
+        r.ownerPaths[.people] = [.decidedRequest(id: "old")]
+        r.requestsFilter = .decided
+        r.showRequests()
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.peopleSection, .requests)
+        XCTAssertEqual(r.requestsFilter, .ready)
+        XCTAssertEqual(r.ownerPaths[.people], [])
+    }
+
+    /// "The card moves to Decided".
+    func testADecisionShowsTheDecidedList() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+        r.requestDecided()
+
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.peopleSection, .requests)
+        XCTAssertEqual(r.requestsFilter, .decided)
+        XCTAssertEqual(r.ownerPaths[.people], [])
+        XCTAssertNil(r.banner)
+    }
+
+    func testLeavingOwnerModeForgetsThePeopleState() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+        r.requestDecided()
+        r.update(screen: .signIn)
+
+        XCTAssertEqual(r.peopleSection, .clients)
+        XCTAssertEqual(r.requestsFilter, .ready)
+    }
+
+    /// A card arriving while the app is open updates the People badge
+    /// without moving her.
+    func testARequestPushWhileOpenPingsWithoutNavigating() {
+        let r = router()
+        r.update(screen: owner)
+        r.received(path: "/owner/requests/r1")
+
+        XCTAssertEqual(r.requestPings, 1)
+        XCTAssertEqual(r.ownerTab, .today)
+        XCTAssertEqual(r.ownerPaths[.people] ?? [], [])
+
+        r.open(path: "/owner/requests/r1")
+        XCTAssertEqual(r.requestPings, 2)
+    }
+
+    func testARequestRouteMeansNothingToAClient() {
+        let r = router()
+        r.update(screen: kara)
+        r.received(path: "/owner/requests/r1")
+        r.open(path: "/owner/requests/r1")
+
+        XCTAssertEqual(r.requestPings, 0)
+        XCTAssertEqual(r.clientTab, .visit)
+        XCTAssertEqual(r.peopleSection, .clients)
+    }
 }

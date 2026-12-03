@@ -31,6 +31,34 @@ extension APIClient {
         let _: ClosedDayReply = try await send("/api/v1/owner/closed-days/\(date)", method: "DELETE")
     }
 
+    // MARK: - Join requests (S7.4, ADR 0097)
+
+    /// Ready (`with_owner`, oldest first), confirming, or decided in the
+    /// last 30 days (latest first): the server's order, kept as it is.
+    func ownerRequests(_ filter: RequestFilter) async throws -> [OwnerRequestSummary] {
+        let reply: OwnerRequestList = try await send("/api/v1/owner/requests?status=\(filter.rawValue)")
+        return reply.requests
+    }
+
+    /// `404 not_found` when it doesn't exist or isn't hers to see.
+    func ownerRequest(_ id: String) async throws -> OwnerRequest {
+        let reply: OwnerRequestReply = try await send("/api/v1/owner/requests/\(Self.encoded(id))")
+        return reply.request
+    }
+
+    /// Only from `WITH_OWNER`; a double tap gets `409 already_decided`
+    /// and sends no second text. Refusals: `DecisionFailure`.
+    func decideRequest(_ id: String, _ decision: RequestDecision) async throws -> OwnerRequest {
+        let reply: OwnerRequestReply = try await send(
+            "/api/v1/owner/requests/\(Self.encoded(id))/decision", method: "POST", body: DecisionBody(decision: decision)
+        )
+        return reply.request
+    }
+
+    private struct DecisionBody: Encodable {
+        let decision: RequestDecision
+    }
+
     private struct ActionBody: Encodable {
         let action: OwnerAction
     }

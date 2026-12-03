@@ -82,11 +82,13 @@ struct TodayView: View {
             if needs.requests > 0 {
                 row {
                     Button {
-                        router.ownerTab = .people
+                        // People › Requests › Ready, not wherever People was left.
+                        router.showRequests()
                     } label: {
                         Label(needs.requests == 1 ? "1 request ready" : "\(needs.requests) requests ready", systemImage: "person.badge.clock")
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }
+                    .accessibilityIdentifier("needsYou.requests")
                 }
             }
             ForEach(needs.unpaid) { item in

@@ -30,10 +30,13 @@ enum AppRoute: Hashable {
 }
 
 /// A screen pushed onto a tab's `NavigationStack`. The detail screens arrive
-/// with their stories (the request card in S7.7, and so on); until then each
-/// shows a placeholder.
+/// with their stories; until then each shows a placeholder.
 enum Destination: Hashable {
+    /// A request card to decide: from a push or link, or the Ready and
+    /// Confirming lists. Already decided when it loads means gone (ux §4.10).
     case request(id: String)
+    /// The same card from the Decided list: read-only, never "gone".
+    case decidedRequest(id: String)
     case day(date: String)
     case thread(clientId: String)
     case briefing(date: String)
@@ -42,14 +45,36 @@ enum Destination: Hashable {
     /// until Client detail (S8.2) replaces it.
     case client(id: String)
 
+    var isRequest: Bool {
+        switch self {
+        case .request, .decidedRequest: true
+        default: false
+        }
+    }
+
     /// The one-line banner when the target no longer exists (ux-design §4.10).
     var goneMessage: String {
         switch self {
         case .request: "That request has already been decided."
+        case .decidedRequest: "That request is no longer available."
         case .confirmation: "That question has already been answered."
         case .thread: "That conversation is no longer available."
         case .client: "That client is no longer available."
         case .day, .briefing: "That day is no longer available."
+        }
+    }
+}
+
+/// People's two segments (ux-design §3.4, ADR 0065). Kept in the Router
+/// because a request route, Today's "Needs you" row and a decided card's
+/// banner all land on Requests.
+enum PeopleSection: String, CaseIterable, Hashable {
+    case clients, requests
+
+    var title: String {
+        switch self {
+        case .clients: "Clients"
+        case .requests: "Requests"
         }
     }
 }
