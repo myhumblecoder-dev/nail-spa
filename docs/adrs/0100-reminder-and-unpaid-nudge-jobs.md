@@ -43,8 +43,12 @@ with no device would never get the nudge at all.
   the text before the push and builds the push with
   `{textDelivered}`: true when the text went out on this send, or on an earlier
   attempt (a re-claimed row that no longer owes the text, for a number that
-  can still be texted). The words do not depend on it yet; what an opted-out
-  client's push says is the owner's call (pending).
+  can still be texted). **Owner decision:** when the text was delivered the
+  push reads "See you tomorrow: {time} · {service}. The address is in your
+  texts."; when it was not (opted out, no phone, a STOP reply reported on this
+  send, or the send failed) it reads "See you tomorrow: {time} · {service}.
+  Message {owner} for the address." Same route (`/bookings/<id>`); neither
+  ever carries the address.
 - **`unpaidNudge`** (`src/lib/jobs/unpaidNudge.ts`), due with `fromHour(18)`:
   today's visits of non-demo clients that `owesPayment` (the rule Today's
   "Needs you" and the client's Pay button use: `COMPLETED` and unpaid, or
@@ -79,13 +83,14 @@ with no device would never get the nudge at all.
   all missed after 17:00, is not retried after midnight: the next morning the
   visit is "today" and the job asks about tomorrow. Each needs a failure on
   the evening's last tick, and the failure is visible in the ledger.
+- Positive: a client whose reminder text did not arrive is never told the
+  address is in their texts; the push tells them to message the owner.
 - Negative: a client who opted out of texts and has no device gets no
-  reminder, and one with only a device gets a push that points at a text that
-  never came (pending the owner's decision, above).
+  reminder at all. One whose text failed is told to message the owner even if
+  the next tick's retry then delivers the text.
 - Negative: an unpaid visit Yoyo has not dealt with by midnight is nudged only
   that evening; afterwards it is on Today's list only.
-- Follow-ups: S11.4 registers the briefing with `fromHour(19)`. The owner
-  decides what the reminder push says when no text was delivered.
+- Follow-ups: S11.4 registers the briefing with `fromHour(19)`.
 
 ## Alternatives considered
 
@@ -94,6 +99,10 @@ with no device would never get the nudge at all.
   already fall back to a text.
 - **One nudge per unpaid visit (`unpaid:<bookingId>`):** with one client a day
   it is the same message, and it would re-nudge old visits every evening.
+- **Opted-out client: the same push plus an owner alert ("Kara has texts off
+  and needs the address")**, or **leave the push as it is**: the owner chose
+  the client-facing wording instead; the first adds an alert Yoyo must act on,
+  the second points at a text that never came.
 - **Leave a late booking to the next tick** (this ADR as first drafted):
   after the evening's last tick, there is no next tick that reminds it.
 - **Let the tick also remind today's visits in the small hours:** the text

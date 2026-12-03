@@ -47,7 +47,8 @@ const push: Record<string, copy.PushCopy> = {
   ownerMessage: copy.ownerMessagePush({ clientName: 'Jamie Ortiz', text: 'Running 5 min late' }),
   briefing: copy.briefingPush({ visit: { clientName: 'Jamie Ortiz', startMinute: 630, serviceName: 'Gel manicure' }, notes: 1 }),
   unpaidNudge: copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 1 }),
-  reminder: copy.reminderPush({ startMinute: 630, serviceName: 'Gel manicure' }),
+  reminder: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure', textDelivered: true }),
+  reminderNoText: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure', textDelivered: false }),
   messageFromOwner: copy.messageFromOwnerPush(studio, { text: 'See you soon' }),
   memberAsk: copy.memberAskPush({ requesterName: 'Kara Lee' }),
   cancelledByOwner: copy.cancelledByOwnerPush(studio, { date: '2026-12-04' }),
@@ -171,6 +172,7 @@ describe('push copy (ux-design §6.2)', () => {
     expect(push.briefing).toEqual({ title: 'Tomorrow', body: 'Jamie at 10:30am — Gel manicure. 1 note.' })
     expect(push.unpaidNudge).toEqual({ title: 'Payment', body: 'Did Jamie pay today? Tap to mark it.' })
     expect(push.reminder).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. The address is in your texts.' })
+    expect(push.reminderNoText).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. Message Yoyo for the address.' })
     expect(push.messageFromOwner).toEqual({ title: 'Yoyo', body: 'See you soon' })
     expect(push.memberAsk).toEqual({ title: 'Quick question', body: 'Does Kara Lee know you? Tap to answer.' })
     expect(push.cancelledByOwner).toEqual({

@@ -201,8 +201,17 @@ export function ownerSignInAddedPush(studio: StudioNames): PushCopy {
   return { title: 'New sign-in', body: `A new sign-in was added to your ${studio.studioName} account.` }
 }
 
-export function reminderPush(v: { startMinute: number; serviceName: string }): PushCopy {
-  return { title: 'See you tomorrow', body: `${formatTime(v.startMinute)} · ${v.serviceName}. The address is in your texts.` }
+/**
+ * Never the address (lock screen). When the reminder text did not reach the
+ * client (opted out, no phone, the send failed) the push cannot point at it,
+ * so it sends them to the owner instead (owner decision, ADR 0100).
+ */
+export function reminderPush(
+  studio: StudioNames,
+  v: { startMinute: number; serviceName: string; textDelivered: boolean }
+): PushCopy {
+  const where = v.textDelivered ? 'The address is in your texts.' : `Message ${studio.ownerName} for the address.`
+  return { title: 'See you tomorrow', body: `${formatTime(v.startMinute)} · ${v.serviceName}. ${where}` }
 }
 
 export function messageFromOwnerPush(studio: StudioNames, v: { text: string }): PushCopy {

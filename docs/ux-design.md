@@ -429,7 +429,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Yoyo replied, client has no device for a push (ADR 0093) | `Yoyo's: Yoyo replied to your message. {link}` (never the reply itself) |
 | Unpaid nudge to Yoyo when she has no device for the push (ADR 0100) | `Yoyo's: did {Jamie} pay today? If so, mark it paid in the app.` |
 
-Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens.
+Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens. A client the reminder text did not reach is told by push to message Yoyo for the address (§6.2, ADR 0100).
 
 ### 6.2 Push
 
@@ -444,6 +444,7 @@ Address appears **only** in the day-before reminder. Never in confirmations, cal
 | Unpaid nudge (owner, 6pm) | Payment | `Did Jamie pay today? Tap to mark it.` |
 | New sign-in linked by phone (owner, ADR 0086) | New sign-in | `A new sign-in was added to your Yoyo's account.` |
 | Reminder (client) | See you tomorrow | `10:30am · Gel manicure. The address is in your texts.` |
+| Reminder (client) when the reminder text was not delivered (opted out, no phone, send failed; ADR 0100) | See you tomorrow | `10:30am · Gel manicure. Message Yoyo for the address.` |
 | Message from Yoyo (client) | Yoyo | first 100 chars |
 | Member ask (client) | Quick question | `Does Kara Lee know you? Tap to answer.` |
 
