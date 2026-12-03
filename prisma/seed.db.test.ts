@@ -224,6 +224,21 @@ describe('seed', () => {
     }
   }, 60_000)
 
+  // Rate-limit windows outlive a seed otherwise, so a few `ios-test.sh ui`
+  // runs in ten minutes hit phone/start's 3-per-number limit (PR #123 review).
+  it('clears every rate-limit window, so a re-seed starts every limit from zero', async () => {
+    await prisma.rateLimit.createMany({
+      data: [
+        { key: 'phone-start:user:persona_newcomer', windowStart: new Date(), count: 5 },
+        { key: 'join-request:ip:127.0.0.1', windowStart: new Date(), count: 20 },
+      ],
+      skipDuplicates: true,
+    })
+    expect(await prisma.rateLimit.count()).toBeGreaterThan(0)
+    seed(NOW)
+    expect(await prisma.rateLimit.count()).toBe(0)
+  }, 60_000)
+
   it('is idempotent: a second run leaves every count unchanged', async () => {
     const before = await counts()
     seed(NOW)

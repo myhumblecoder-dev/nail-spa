@@ -118,6 +118,22 @@ final class JoinFormValidationTests: XCTestCase {
         }
     }
 
+    /// ICU's `$` also matches before a final line terminator; the server's JS
+    /// regex does not. NEL is not JS whitespace, so trim leaves it in place
+    /// and the server refuses the name (PR #123 review).
+    func testATrailingLineTerminatorTheServerKeepsIsRefused() {
+        for name in ["Nina\u{0085}", "Nina Park\u{0085}", "Ni\u{0085}na"] {
+            XCTAssertEqual(problem(form(name: name)), .badName, name.debugDescription)
+        }
+    }
+
+    /// The terminators JavaScript's trim removes are fine at the end.
+    func testATrailingLineTerminatorTheServerTrimsIsFine() {
+        for name in ["Nina\n", "Nina\r\n", "Nina\u{2028}", "Nina\u{2029}"] {
+            XCTAssertNil(problem(form(name: name)), name.debugDescription)
+        }
+    }
+
     func testTheNameIsTwoToSixtyCharacters() {
         XCTAssertEqual(problem(form(name: "N")), .badName)
         XCTAssertNil(problem(form(name: String(repeating: "a", count: 60))))

@@ -72,7 +72,9 @@ enum PersonName {
     }
 
     private static let spacesAndTabs = regex("[ \\t]+")
-    private static let allowed = regex("^[\\p{L}\\p{M}'’\\-. ]+$")
+    // `\A…\z`, not `^…$`: ICU's `$` also matches before a final line
+    // terminator, so "Nina\u{0085}" would pass here and fail on the server.
+    private static let allowed = regex("\\A[\\p{L}\\p{M}'’\\-. ]+\\z")
     /// A period between two words reads as a domain ("evil.example", "x.co").
     private static let domainLike = regex("\\p{L}{2}\\.\\p{L}|\\.\\p{L}{2}")
     /// Fillers Unicode counts as letters or marks, which `allowed` lets through.

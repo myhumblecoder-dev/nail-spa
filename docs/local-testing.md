@@ -346,6 +346,22 @@ checkout's) it stops before seeding; run
 `NAILSPA_UI_PORT=3100 scripts/ios-test.sh ui`. It stops only the server it started
 ([ADR 0076](adrs/0076-ui-tests-seed-without-reset.md)).
 
+**The UI tests spend one-shot seed state, so every `ui` run needs its fresh
+seed** (the script seeds before it runs; the seed also empties `RateLimit`, so
+phone/start's per-number limit never carries over between runs):
+
+- `RequestPendingUITests` takes Nina through phone and terms on the API and
+  sends her one request ever (`JoinRequest.requesterId` is unique).
+- `VouchUITests` answers Kara's one ask (`conf_priya_kara`), which is final and
+  hands Priya's request to Yoyo.
+- They depend on XCTest running classes in name order (the default; the scheme
+  does not randomise): `PersonaLaunchUITests` checks Nina still at "Verify your
+  phone" before `RequestPendingUITests` moves her on, and `OwnerApprovesUITests`
+  and `PushRouteUITests` read `req_priya` before `VouchUITests` answers it.
+  Running one of those classes alone, or the suite twice without re-seeding,
+  fails for that reason, not because of a bug. Re-run `pnpm db:seed` (or
+  `scripts/ios-test.sh ui`) first.
+
 You can launch the app as a persona by hand too: add
 `-UITestPersona persona_l1` to the scheme's launch arguments (Debug only).
 

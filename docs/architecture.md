@@ -1340,7 +1340,8 @@ host is `localhost` or `127.0.0.1`.** Idempotent: every row has a fixed id. In
 one transaction it upserts the settings row, the menu and the personas (every
 column reset, so a persona that went through a flow starts over), and deletes
 and recreates what the personas own (bookings, invites, requests, messages,
-notes) and the closed days; it clears block-list rows for every seeded phone
+notes) and the closed days; it empties `RateLimit` (so repeated test runs
+never hit a window left from the last one); it clears block-list rows for every seeded phone
 and email except Rae's, and turns off any service not in its menu. Users who
 signed in for real are left alone; if one of their bookings holds a day the
 seed needs, the seed stops and names the booking and date, changing nothing. All
