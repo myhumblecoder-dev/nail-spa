@@ -197,7 +197,9 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
   owner_briefing: ownerPush(
     (_s, d) => copy.briefingPush(d),
     (d) => appRoute.ownerBriefing(d.date),
-    { smsFallback: true }
+    // A text has nothing to open: its own words say the briefing is in the
+    // app, rather than the push's bare "1 note." (ADR 0102).
+    { smsFallback: (s, d) => copy.briefingText(s, d) }
   ),
   owner_unpaid_nudge: ownerPush(
     (_s, d) => copy.unpaidNudgePush(d),

@@ -37,6 +37,11 @@ const sms: Record<string, string> = {
   signInAdded: copy.signInAddedText(studio),
   messageReply: copy.messageReplyText(studio, { link: 'nailspa://messages' }),
   unpaidNudge: copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 1 }),
+  briefing: copy.briefingText(studio, {
+    visit: { clientName: 'Jamie Ortiz', startMinute: 630, serviceName: 'Gel manicure' },
+    notes: 1,
+  }),
+  briefingNobody: copy.briefingText(studio, { visit: null, notes: 0 }),
 }
 
 const push: Record<string, copy.PushCopy> = {
@@ -115,6 +120,18 @@ describe('SMS copy (ux-design §6.1)', () => {
     )
     expect(copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 3 })).toBe(
       "Yoyo's: did Jamie and 2 others pay today? If so, mark them paid in the app."
+    )
+  })
+
+  it("the owner's briefing text is worded for a text: where to read it, never the notes themselves (ADR 0102)", () => {
+    expect(sms.briefing).toBe("Yoyo's: tomorrow, Jamie at 10:30am — Gel manicure. Your briefing and 1 note are in the app.")
+    expect(sms.briefingNobody).toBe("Yoyo's: no one booked tomorrow.")
+    const visit = { clientName: 'Jamie', startMinute: 600, serviceName: 'Spa pedicure' }
+    expect(copy.briefingText(studio, { visit, notes: 0 })).toBe(
+      "Yoyo's: tomorrow, Jamie at 10:00am — Spa pedicure. Your briefing is in the app."
+    )
+    expect(copy.briefingText(studio, { visit, notes: 3 })).toBe(
+      "Yoyo's: tomorrow, Jamie at 10:00am — Spa pedicure. Your briefing and 3 notes are in the app."
     )
   })
 
