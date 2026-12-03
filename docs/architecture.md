@@ -1012,10 +1012,14 @@ first. Session token in the Keychain,
   and dates must be real calendar dates, or the route is unknown.
 - A push that arrives while the app is open goes to `Router.received(path:)`
   (from `willPresent`): it navigates nowhere, but a `/messages` or
-  `/owner/threads/<id>` route bumps `messagePings`, and the open thread
-  (if it is that thread) and Yoyo's inbox and Messages badge reload. A tap
-  on a message route bumps it too, since re-selecting the thread already on
-  screen changes nothing SwiftUI can see (S10.3, ADR 0012).
+  `/owner/threads/<id>` route (the latter for the owner only) bumps
+  `messagePings`, and Yoyo's inbox and Messages badge reload. A thread
+  reloads on a ping only if it is the one the ping is about **and** the top
+  of the selected tab (`Router.reloadsOnPing`): reading a thread marks the
+  other side's messages read (ADR 0093), so a thread left open in another
+  tab waits and reloads when it appears again. A tap on a message route
+  bumps the ping too, since re-selecting the thread already on screen
+  changes nothing SwiftUI can see (S10.3, ADR 0012).
 - **Rule:** a detail story that builds an API path from a routed id
   percent-encodes it, even though the Router already restricts ids.
 - If the app is not installed, the same URL is a landing page that says what
