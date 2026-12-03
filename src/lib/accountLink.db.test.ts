@@ -209,6 +209,40 @@ describe('claimVerifiedPhone (database)', () => {
     expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'ACTIVE', phone: mine })
   })
 
+  // The unique phone index can't settle this one: nobody writes a phone, and
+  // every racer is the same user. Only CLAIM_LOCK makes the second claim see
+  // that the first already merged the caller away (issue #129). Without it the
+  // later racers read a caller that is about to vanish, decide to link too,
+  // and fail deleting a row that is already gone: a 500 instead of signed_out.
+  it(`merges an empty user into the member once when the same claim arrives ${RACERS} times at once`, async () => {
+    const phone = freshPhone()
+    const member = await makeUser({ status: 'ACTIVE', phone, phoneVerifiedAt: NOW, depth: 1, joinedVia: 'INVITE' })
+    const empty = await makeUser({
+      status: 'PENDING',
+      accounts: { create: { provider: 'apple', providerAccountId: `${RUN}-double-submit` } },
+    })
+    noticeKeys.push(`sign-in-added:${empty}`)
+
+    const settled = await Promise.allSettled(
+      Array.from({ length: RACERS }, () => claimVerifiedPhone({ userId: empty, phone, name: 'Twice', now: NOW, ownerPhone: null }))
+    )
+
+    // Every racer answers; none throws.
+    const errors = settled.flatMap((s) => (s.status === 'rejected' ? [String(s.reason)] : []))
+    expect(errors).toEqual([])
+    const kinds = settled.map((s) => (s.status === 'fulfilled' ? s.value.kind : 'rejected')).sort()
+    expect(kinds).toEqual(['linked', ...Array<string>(RACERS - 1).fill('signed_out')])
+
+    expect(await prisma.user.findUnique({ where: { id: empty } })).toBeNull()
+    const account = await prisma.account.findUniqueOrThrow({
+      where: { provider_providerAccountId: { provider: 'apple', providerAccountId: `${RUN}-double-submit` } },
+    })
+    expect(account.userId).toBe(member)
+    // One link, one new session, one text.
+    expect(await prisma.session.count({ where: { userId: member } })).toBe(1)
+    expect(outbox({ to: phone }).filter((e) => e.kind === 'sms')).toHaveLength(1)
+  })
+
   it(`bootstraps exactly one owner when ${RACERS} people verify OWNER_PHONE at once`, async () => {
     const owners = await prisma.user.findMany({ where: { role: 'OWNER' }, select: { id: true } })
     await prisma.user.updateMany({ where: { id: { in: owners.map((o) => o.id) } }, data: { role: 'CLIENT' } })
