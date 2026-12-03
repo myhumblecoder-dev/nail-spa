@@ -4,6 +4,7 @@ import { runRequestDeadlines, resendMemberAsks } from '@/lib/joinRequests'
 import { expireWindows } from '@/lib/rateLimit'
 import { sendReminders } from '@/lib/jobs/reminders'
 import { sendUnpaidNudge } from '@/lib/jobs/unpaidNudge'
+import { sendEveningBriefing } from '@/lib/jobs/eveningBriefing'
 import { anyTick, fromHour, isCronRequest, JOBS, runDueJobs, type Job } from './jobs'
 
 vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
@@ -11,6 +12,7 @@ vi.mock('@/lib/joinRequests', () => ({ runRequestDeadlines: vi.fn(), resendMembe
 vi.mock('@/lib/rateLimit', () => ({ expireWindows: vi.fn() }))
 vi.mock('@/lib/jobs/reminders', () => ({ REMINDER_HOUR: 17, sendReminders: vi.fn() }))
 vi.mock('@/lib/jobs/unpaidNudge', () => ({ sendUnpaidNudge: vi.fn() }))
+vi.mock('@/lib/jobs/eveningBriefing', () => ({ BRIEFING_HOUR: 19, sendEveningBriefing: vi.fn() }))
 
 const NY = { timezone: 'America/New_York' }
 const zero = { sent: 0, skipped: 0, failed: 0 }
@@ -112,8 +114,8 @@ describe('daily fallback at 01:00 UTC runs every evening job (ADR 0054, both DST
 describe('JOBS', () => {
   const anyTickJobs = ['requestDeadlines', 'vouchAsks', 'rateLimitCleanup']
 
-  it('registers the any-tick jobs, then the evening reminder (17:00) and unpaid nudge (18:00)', () => {
-    expect(JOBS.map((j) => j.name)).toEqual([...anyTickJobs, 'reminders', 'unpaidNudge'])
+  it('registers the any-tick jobs, then the evening reminder (17:00), unpaid nudge (18:00) and briefing (19:00)', () => {
+    expect(JOBS.map((j) => j.name)).toEqual([...anyTickJobs, 'reminders', 'unpaidNudge', 'eveningBriefing'])
     for (const j of JOBS.filter((j) => anyTickJobs.includes(j.name))) {
       expect(j.dueAt({ date: '2026-12-01', minute: 0 }, NY as never)).toBe(true)
     }
@@ -122,6 +124,7 @@ describe('JOBS', () => {
   it.each([
     ['reminders', 17],
     ['unpaidNudge', 18],
+    ['eveningBriefing', 19],
   ])('%s is due from %i:00 studio time until midnight', (name, hour) => {
     const j = JOBS.find((x) => x.name === name)!
     expect(j.dueAt({ date: '2026-12-01', minute: hour * 60 - 1 }, NY as never)).toBe(false)
@@ -145,6 +148,7 @@ describe('JOBS', () => {
     expect(expireWindows).toHaveBeenCalledWith(at)
     expect(sendReminders).not.toHaveBeenCalled()
     expect(sendUnpaidNudge).not.toHaveBeenCalled()
+    expect(sendEveningBriefing).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -153,9 +157,15 @@ describe('JOBS', () => {
     ['2026-07-02T21:05:00Z', ['reminders']],
     ['2026-12-02T23:05:00Z', ['reminders', 'unpaidNudge']],
     ['2026-07-02T22:05:00Z', ['reminders', 'unpaidNudge']],
+    // 19:05 studio time: the briefing too, in both offsets.
+    ['2026-12-03T00:05:00Z', ['reminders', 'unpaidNudge', 'eveningBriefing']],
+    ['2026-07-02T23:05:00Z', ['reminders', 'unpaidNudge', 'eveningBriefing']],
+    // The daily fallback (01:00 UTC) runs all three on the studio's evening.
+    ['2026-12-02T01:00:00Z', ['reminders', 'unpaidNudge', 'eveningBriefing']],
+    ['2026-07-02T01:00:00Z', ['reminders', 'unpaidNudge', 'eveningBriefing']],
   ])('a tick at %s runs %j with now', async (utc, evening) => {
     const at = new Date(utc)
-    for (const fn of [runRequestDeadlines, resendMemberAsks, sendReminders, sendUnpaidNudge]) {
+    for (const fn of [runRequestDeadlines, resendMemberAsks, sendReminders, sendUnpaidNudge, sendEveningBriefing]) {
       vi.mocked(fn).mockResolvedValue({ sent: 1, skipped: 0, failed: 0 })
     }
 
@@ -165,6 +175,8 @@ describe('JOBS', () => {
     if (evening.includes('reminders')) expect(sendReminders).toHaveBeenCalledWith(at)
     if (evening.includes('unpaidNudge')) expect(sendUnpaidNudge).toHaveBeenCalledWith(at)
     else expect(sendUnpaidNudge).not.toHaveBeenCalled()
+    if (evening.includes('eveningBriefing')) expect(sendEveningBriefing).toHaveBeenCalledWith(at)
+    else expect(sendEveningBriefing).not.toHaveBeenCalled()
   })
 })
 

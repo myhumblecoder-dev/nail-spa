@@ -44,6 +44,8 @@ const touchedDates: string[] = []
 
 const at = (date: string, hour: number, minute = 5) => studioInstant(date, hour * 60 + minute, tz)
 const keyed = (key: string) => outbox.list().filter((e) => e.key === key)
+/** Every date an evening tick here may have briefed: the run's span and the day after it. */
+const briefingDates = () => (day ? Array.from({ length: 13 }, (_, i) => addDays(day, i)) : [])
 const toKara = () => outbox.list({ to: PHONE })
 const pushes = () => outbox.list({ to: TOKEN })
 
@@ -113,8 +115,14 @@ afterAll(async () => {
       OR: [
         ...ids.flatMap((id) => [{ key: { endsWith: `:${id}` } }, { key: { contains: `:${id}:` } }]),
         { key: { in: touchedDates.map((d) => `unpaid:${d}`) } },
+        { key: { in: briefingDates().map((d) => `briefing:${d}`) } },
       ],
     },
+  })
+  // Ticks from 19:00 also build Yoyo's briefing for the day after (S11.4).
+  await prisma.briefing.deleteMany({ where: { date: { in: briefingDates() } } })
+  await prisma.aiUsage.deleteMany({
+    where: { purpose: 'briefing', createdAt: { gte: at(day, 0, 0), lt: at(addDays(day, 13), 0, 0) } },
   })
   await prisma.booking.deleteMany({ where: mine })
   await prisma.deviceToken.deleteMany({ where: { token: TOKEN } })
@@ -158,11 +166,12 @@ describe('day-before reminders (Postgres)', () => {
     expect(outbox.list({ to: OTHER_PHONE })).toEqual([])
   })
 
-  it('a second tick that evening reports it skipped and sends nothing', async () => {
-    const before = outbox.list().length
+  it('a second tick that evening reports it skipped and sends Kara nothing', async () => {
+    // Only Kara's: from 19:00 the same tick also sends Yoyo her briefing (S11.4).
+    const before = toKara().length + pushes().length
     const result = await runDueJobs(at(day, 21, 0))
     expect(result.jobs.reminders).toEqual({ sent: 0, skipped: 1, failed: 0 })
-    expect(outbox.list().length).toBe(before)
+    expect(toKara().length + pushes().length).toBe(before)
   })
 
   it('moved after its reminder: reminded again, with the address, for the new date', async () => {

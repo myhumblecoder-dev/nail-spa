@@ -456,7 +456,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply}]}`: one row per client with messages (not the demo account), unread first, then the latest; `lastMessage` is a 100-character preview, `unread` a count, `canReply` false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `GET owner/threads/[clientId]?before=<id>` | `{client: {id, name, canReply}, messages: [{id, body, fromOwner, createdAt, readAt}], hasMore}`, 50 a page, newest last; marks the client's messages read. Not a client → `404 not_found`; `400 invalid_before` |
 | `POST owner/threads/[clientId]` | `{body}` (1–2000) → `201 {message}`; pushes the client "Yoyo" with route `/messages`, or texts `messageReplyText` when they have no device (`message:<id>`). Removed or deleted client → `409 client_inactive`; `404 not_found`; `400 invalid_body` |
-| `GET owner/briefing?date` | The evening briefing (cached in `Briefing`) |
+| `GET owner/briefing?date` | `{date, body, generatedAt, source, narration, notes: [{clientName, notes: string[]}]}`: the evening briefing for `date` (default tomorrow, studio time). `narration` is the only model or template text (label it a summary when `source` is `ai`); `notes` are Yoyo's own, verbatim, never labelled AI; `body` (narration then notes) is kept for compatibility, so don't split it. From today on it is built on demand and brought up to date when the day's facts or notes changed (stored in `Briefing`; no model call unless the facts changed). A past date is frozen: the stored narration as written, or the template with no counts if never briefed, with no model call and no write; the current notes are appended either way. A real date more than `bookingWindowDays` ahead, or a malformed one, gets `400 invalid_date` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
 | `GET owner/ai-usage` | Calendar-month-to-date (studio time) AI spend vs ceiling |
 
 ### Cron and well-known
@@ -752,7 +752,7 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 | Job | Due when (studio-local) | Notice key |
 |---|---|---|
 | `reminders`: day-before reminder to each `ACTIVE`, non-demo client with a `BOOKED` booking tomorrow (text with address + push without it) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date; [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
-| Owner evening briefing (push, `Briefing` row) | hour ≥ 19 | `briefing:<tomorrow>` |
+| `eveningBriefing`: build tomorrow's `Briefing` (facts narrated, notes appended) and push Yoyo the first visit and note count (ux-design §6.2), even when no one is booked; a text in its own words only if she has no device | hour ≥ 19 | `briefing:<tomorrow>` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
 | `unpaidNudge`: end-of-day nudge to the owner about today's unpaid visits (`COMPLETED` & unpaid, or still `BOOKED` past its end), naming the first and the count; push, text only if she has no device | hour ≥ 18 | `unpaid:<today>` ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
 | `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral text to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
 | `vouchAsks`: re-send each member ask still owed on a live request (the submit's `after()` was lost, or the send failed), to `ACTIVE` members only | any tick | `vouch-ask:<confirmationId>` |
@@ -761,7 +761,7 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 Every move is a conditional update and every send a `Notice` key, so a second
 or overlapping tick moves and sends nothing twice; what another run already
 did is counted `skipped` ([ADR 0098](adrs/0098-cron-tick-jobs-and-request-deadlines.md)).
-The evening jobs register with `fromHour`: `reminders` (17) and `unpaidNudge` (18) in S11.3, the briefing (19) in S11.4.
+The evening jobs register with `fromHour`: `reminders` (17) and `unpaidNudge` (18) in S11.3, `eveningBriefing` (19) in S11.4.
 
 "Hour ≥ X and not yet done" (rather than "hour == X") means a missed or late
 tick catches up, and DST changes the UTC hour it fires at without changing the
@@ -837,9 +837,18 @@ hourly cron at deploy time, so the fallback is never automatic: switching
 - **Data minimisation:** names and answers, never phone, email, address or
   Yoyo's private notes. **Notes never go to the model**
   ([ADR 0010](adrs/0010-private-notes-never-sent-to-model.md)). The briefing is
-  assembled in code: the model narrates the schedule facts (tomorrow's client
-  first name, time, service), and code appends her notes **verbatim** after the
-  model's text. A test asserts no note text appears in any prompt. As a
+  assembled in code (`src/lib/briefing.ts`,
+  [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)):
+  `briefingFacts` computes the day's facts (each visit's client first name,
+  start, service and length; closed or not; requests waiting for Yoyo; unpaid
+  visits), selecting no phone, email, address or note column; `factLines` is
+  the model's whole input and, joined, the template; `composeBriefing` appends
+  her notes **verbatim** after the narration ("Your notes on Kara:"). Tests
+  assert the provider's input holds no note text, phone, email or address.
+  The `Briefing` row stores the fact lines, narration and `source`; a read
+  from today on with the same facts reuses the narration (no call), changed
+  facts are narrated again, a past date is frozen (never narrated or
+  written), and the notes are appended as they are now. As a
   backstop, a fact line that looks like a phone number or an email (a member
   can type one into her note) means no call and the template.
 - **Cost ceiling:** studio-wide, `AI_MONTHLY_CEILING_USD` (default $5), per
@@ -933,7 +942,7 @@ or rename needs a written plan and the owner's OK.
   `notify(userId | {phone}, event, {key, data})` → push to each device token
   (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
   null. Owner alerts are push (and text only for the request card, the
-  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)), and none is sent about the demo account.
+  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md); the nudge and the briefing texts have their own words, [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)), and none is sent about the demo account.
   Yoyo's message reply is a push, or a short "replied to your message" text
   when the client has no device ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)); the
   demo account itself is never texted. The

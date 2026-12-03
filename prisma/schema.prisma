@@ -436,12 +436,23 @@ model Notice {
   @@index([status])
 }
 
-/// The evening briefing for a studio-local date, so re-opening it costs no
-/// model call and tonight's push and tomorrow's screen say the same thing.
+/// The evening briefing for a studio-local date (src/lib/briefing.ts, ADR
+/// 0102), so re-opening it costs no model call. Rebuilt when read: the same
+/// fact lines reuse the stored narration; changed facts are narrated again,
+/// and the owner's notes are always appended as they are now.
 model Briefing {
-  date      String   @id
-  body      String
-  createdAt DateTime @default(now())
+  date        String   @id
+  /// The narration followed by the owner's notes, verbatim.
+  body        String
+  /// The fact lines the narration was written over (what the model saw).
+  facts       Json?
+  /// The narration alone, without the notes (never sent to the model).
+  narration   String?
+  /// "ai" | "template": which path wrote the narration.
+  source      String?
+  /// When `body` last changed.
+  generatedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
 }
 
 /// Fixed-window counters for rate limits (phrase attempts, code sends,
