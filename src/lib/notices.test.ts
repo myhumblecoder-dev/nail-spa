@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Prisma } from '@prisma/client'
-import { claim, markFailed, markSent, noticeKey, retryable, MAX_ATTEMPTS } from './notices'
+import { claim, emptyTally, markFailed, markSent, noticeKey, owedKeys, retryable, tally, MAX_ATTEMPTS } from './notices'
 import { prisma } from '@/lib/db'
 
 vi.mock('@/lib/db', () => ({
@@ -109,6 +109,7 @@ describe('noticeKey', () => {
     expect(noticeKey.unpaid('2026-12-04')).toBe('unpaid:2026-12-04')
     expect(noticeKey.requestCard('r1')).toBe('request-card:r1')
     expect(noticeKey.requestDeclined('r1')).toBe('request-declined:r1')
+    expect(noticeKey.vouchAsk('jc_1')).toBe('vouch-ask:jc_1')
   })
 
   it('a message is sent once, whichever side wrote it (ADR 0093)', () => {
@@ -130,5 +131,40 @@ describe('noticeKey', () => {
     expect(noticeKey.ownerNewBooking('b1')).toBe('owner-new-booking:b1')
     expect(noticeKey.ownerBookingMoved('b1', 1)).toBe('owner-booking-moved:b1:1')
     expect(noticeKey.ownerBookingCancelled('b1')).toBe('owner-booking-cancelled:b1')
+  })
+})
+
+describe('owedKeys (S11.2: which keys a job still owes a send)', () => {
+  it('owes a key with no row and one that failed with attempts left; not a sent, claimed or spent one', async () => {
+    db.notice.findMany.mockResolvedValue([
+      { key: 'k-sent', status: 'sent', attempts: 1 },
+      { key: 'k-claimed', status: 'claimed', attempts: 0 },
+      { key: 'k-failed', status: 'failed', attempts: 2 },
+      { key: 'k-spent', status: 'failed', attempts: 3 },
+    ] as never)
+
+    const owed = await owedKeys(['k-new', 'k-sent', 'k-claimed', 'k-failed', 'k-spent'])
+
+    expect([...owed].sort()).toEqual(['k-failed', 'k-new'])
+    expect(db.notice.findMany).toHaveBeenCalledWith({
+      where: { key: { in: ['k-new', 'k-sent', 'k-claimed', 'k-failed', 'k-spent'] } },
+      select: { key: true, status: true, attempts: true },
+    })
+  })
+
+  it('asks nothing for no keys', async () => {
+    expect((await owedKeys([])).size).toBe(0)
+    expect(db.notice.findMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('tally', () => {
+  it('counts each notify outcome once', () => {
+    const t = emptyTally()
+    tally(t, { status: 'sent' })
+    tally(t, { status: 'sent' })
+    tally(t, { status: 'skipped' })
+    tally(t, { status: 'failed' })
+    expect(t).toEqual({ sent: 2, skipped: 1, failed: 1 })
   })
 })

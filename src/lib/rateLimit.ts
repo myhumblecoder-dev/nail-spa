@@ -26,6 +26,21 @@ export const JOIN_REQUEST_LIMIT = { limit: 20, windowMs: 24 * HOUR, key: (ip: st
  */
 export const INVITE_PREVIEW_LIMIT = { limit: 30, windowMs: HOUR, key: (ip: string) => `invite-preview:ip:${ip}` }
 
+/** No limit's window is longer than a day, so a window that started a day ago is over. */
+export const LONGEST_WINDOW_MS = 24 * HOUR
+
+/**
+ * The cron's `rateLimitCleanup` (architecture §6.2): drops every window that
+ * started more than LONGEST_WINDOW_MS ago, all of which are over, so no live
+ * count is ever reset. One delete; safe to run twice or at once.
+ */
+export async function expireWindows(now: Date): Promise<number> {
+  const { count } = await prisma.rateLimit.deleteMany({
+    where: { windowStart: { lt: new Date(now.getTime() - LONGEST_WINDOW_MS) } },
+  })
+  return count
+}
+
 export function windowStart(now: Date, windowMs: number): Date {
   return new Date(Math.floor(now.getTime() / windowMs) * windowMs)
 }
@@ -37,6 +52,8 @@ export function windowStart(now: Date, windowMs: number): Date {
  * INSERT … ON CONFLICT, so concurrent hits never lose a count.
  */
 export async function hit(key: string, limit: number, windowMs: number, now: Date) {
+  // The cron deletes windows older than this; a longer one would be reset mid-window.
+  if (windowMs > LONGEST_WINDOW_MS) throw new Error(`rate limit window ${windowMs}ms is longer than the cleanup keeps`)
   const start = windowStart(now, windowMs)
   const { count } = await prisma.rateLimit.upsert({
     where: { key_windowStart: { key, windowStart: start } },

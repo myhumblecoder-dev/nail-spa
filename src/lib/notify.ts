@@ -37,9 +37,10 @@
 // Retries (ADR 0075): a notice is `sent` only when every channel it owes got
 // through. Otherwise it is `failed` and its channel narrowed to what is still
 // owed, so calling notify again with the same key sends only that. Inline
-// sends (confirmation, invite, member ask, request approved/declined) are
-// attempted once and a failure stays visible in the ledger; scheduled jobs
-// retry by re-running their due job.
+// sends (confirmation, invite, Yoyo's approve/decline text) are attempted once
+// and a failure stays visible in the ledger; scheduled jobs retry by
+// re-running their due job. The member ask and the cron's decline text are
+// also re-sent by the tick while still owed (jobs.ts, ADR 0098).
 
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'

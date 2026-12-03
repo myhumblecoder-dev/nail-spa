@@ -39,7 +39,19 @@ export const noticeKey = {
   ownerSignInAdded: (linkId: string) => `owner-sign-in-added:${linkId}`,
   /** One per message, whichever side wrote it: ids are unique across the table (ADR 0093). */
   message: (messageId: string) => `message:${messageId}`,
+  /** "X says she knows you": one ask per confirmation, inline or from the cron (ADR 0098). */
+  vouchAsk: (confirmationId: string) => `vouch-ask:${confirmationId}`,
 } as const
+
+/** What a scheduled job did with its sends: the cron tick reports one per job. */
+export type NoticeTally = { sent: number; skipped: number; failed: number }
+
+export const emptyTally = (): NoticeTally => ({ sent: 0, skipped: 0, failed: 0 })
+
+/** Counts one notify outcome (or a job's own skip, such as a race another tick won). */
+export function tally(t: NoticeTally, result: { status: keyof NoticeTally }): void {
+  t[result.status] += 1
+}
 
 function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
@@ -101,6 +113,24 @@ export async function markFailed(id: string, error: string, owed?: NoticeChannel
  * so it cannot be resent from here; scheduled jobs retry by re-running their
  * due job, which calls notify() with the same key (ADR 0075).
  */
+/**
+ * Of `keys`, the ones a job still owes a send: no row yet (the send was lost
+ * before its claim, e.g. with an `after()` or a crashed tick), or `failed`
+ * with attempts left. A `sent`, `claimed` or spent row is not owed, the same
+ * rule `claim` applies, so a job can skip those without a notify call each.
+ */
+export async function owedKeys(keys: string[]): Promise<Set<string>> {
+  if (keys.length === 0) return new Set()
+  const rows = await prisma.notice.findMany({
+    where: { key: { in: keys } },
+    select: { key: true, status: true, attempts: true },
+  })
+  const settled = new Set(
+    rows.filter((r) => !(r.status === 'failed' && r.attempts < MAX_ATTEMPTS)).map((r) => r.key),
+  )
+  return new Set(keys.filter((k) => !settled.has(k)))
+}
+
 export function retryable(): Promise<Notice[]> {
   return prisma.notice.findMany({
     where: { status: 'failed', attempts: { lt: MAX_ATTEMPTS } },

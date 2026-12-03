@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { hit, windowStart, clientIp, SIGNIN_LIMIT } from './rateLimit'
+import { hit, windowStart, clientIp, expireWindows, SIGNIN_LIMIT, LONGEST_WINDOW_MS, JOIN_REQUEST_LIMIT, INVITE_PREVIEW_LIMIT } from './rateLimit'
+import { INVITE_CREATE_LIMIT } from './invites'
 import { prisma } from '@/lib/db'
 
 vi.mock('@/lib/db', () => ({
-  prisma: { rateLimit: { upsert: vi.fn() } },
+  prisma: { rateLimit: { upsert: vi.fn(), deleteMany: vi.fn() } },
 }))
 
 const mockPrisma = vi.mocked(prisma, true)
@@ -80,5 +81,29 @@ describe('SIGNIN_LIMIT', () => {
   it('is 30 an hour per IP (architecture §8.1)', () => {
     expect(SIGNIN_LIMIT).toMatchObject({ limit: 30, windowMs: HOUR })
     expect(SIGNIN_LIMIT.key('1.2.3.4')).toBe('signin:ip:1.2.3.4')
+  })
+})
+
+describe('expireWindows (S11.2 rateLimitCleanup)', () => {
+  it('deletes only windows that started more than the longest window ago, so no live count resets', async () => {
+    mockPrisma.rateLimit.deleteMany.mockResolvedValue({ count: 4 } as never)
+    const now = new Date('2026-12-02T10:00:00Z')
+
+    expect(await expireWindows(now)).toBe(4)
+    expect(mockPrisma.rateLimit.deleteMany).toHaveBeenCalledWith({
+      where: { windowStart: { lt: new Date('2026-12-01T10:00:00Z') } },
+    })
+    expect(LONGEST_WINDOW_MS).toBe(24 * HOUR)
+  })
+
+  it('every named limit fits inside what the cleanup keeps', () => {
+    for (const l of [SIGNIN_LIMIT, JOIN_REQUEST_LIMIT, INVITE_PREVIEW_LIMIT, INVITE_CREATE_LIMIT]) {
+      expect(l.windowMs).toBeLessThanOrEqual(LONGEST_WINDOW_MS)
+    }
+  })
+
+  it('hit refuses a window longer than the cleanup keeps: the cron would reset it mid-window', async () => {
+    await expect(hit('k', 1, LONGEST_WINDOW_MS + 1, new Date())).rejects.toThrow(/window/)
+    expect(mockPrisma.rateLimit.upsert).not.toHaveBeenCalled()
   })
 })
