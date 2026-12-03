@@ -60,6 +60,10 @@ describe('RATES and rates()', () => {
     expect(rates(DEFAULT_MODEL)).toBe(RATES[DEFAULT_MODEL])
   })
 
+  it('prices claude-haiku-5-5 at its published rate: $0.10 in, $0.50 out per million tokens', () => {
+    expect(RATES['claude-haiku-5-5']).toEqual({ inputPerMTok: 0.1, outputPerMTok: 0.5 })
+  })
+
   it('the fallback is the dearest rate, so an unknown model trips the ceiling early', () => {
     for (const rate of Object.values(RATES)) {
       expect(FALLBACK_RATE.inputPerMTok).toBeGreaterThanOrEqual(rate.inputPerMTok)
@@ -147,7 +151,7 @@ describe('withinCeiling', () => {
   })
 
   it('false once the spend reaches it', async () => {
-    vi.stubEnv('AI_MONTHLY_CEILING_USD', '1')
+    vi.stubEnv('AI_MONTHLY_CEILING_USD', '0.5')
     db.aiUsage.findMany.mockResolvedValue([
       { model: DEFAULT_MODEL, inputTokens: 1_000_000, outputTokens: 1_000_000 },
     ] as never)

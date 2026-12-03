@@ -21,9 +21,10 @@ export type Rate = { inputPerMTok: number; outputPerMTok: number }
  * spend. Adding a model means adding it here in the same change (ADR 0052).
  */
 export const RATES: Record<string, Rate> = {
-  [DEFAULT_MODEL]: { inputPerMTok: 1, outputPerMTok: 5 },
+  // Published rate for prompts up to 100K tokens; card and briefing prompts are a few hundred.
+  [DEFAULT_MODEL]: { inputPerMTok: 0.1, outputPerMTok: 0.5 },
   // The local fake, priced like the default so local ceilings behave as in production.
-  fake: { inputPerMTok: 1, outputPerMTok: 5 },
+  fake: { inputPerMTok: 0.1, outputPerMTok: 0.5 },
 }
 
 /** Dearer than anything in RATES: an unpriced model trips the ceiling early, never spends unnoticed. */
