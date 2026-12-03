@@ -3,7 +3,9 @@
 // carries the studio's address, and a push without it. Registered in
 // src/lib/jobs.ts with fromHour(17), so a late tick still sends it that
 // evening and a visit booked for tomorrow after 17:00 is reminded on the next
-// tick.
+// tick. A visit booked or moved onto tomorrow after 17:00 is also reminded
+// inline by the booking service (reminderDueNow), since the evening's last
+// tick may already have run.
 //
 // This job never reads the address: notify() hands Settings to reminderText,
 // the only builder that prints it. Nothing here logs or returns message words.
@@ -15,9 +17,32 @@ import { todayInStudio } from '@/lib/studioTime'
 import { notify } from '@/lib/notify'
 import { emptyTally, noticeKey, owedKeys, tally, type NoticeTally } from '@/lib/notices'
 
+/** Reminders go out from this studio hour the evening before (ADR 0068). */
+export const REMINDER_HOUR = 17
+
 /** The studio date whose visits are reminded at `now`: tomorrow, in studio time. */
 export function reminderDate(now: Date, tz: string): string {
   return addDays(todayInStudio(now, tz), 1)
+}
+
+/**
+ * Whether a visit on `date`, booked or moved at studio time `at`, must be
+ * reminded right away: it is tomorrow and the reminder hour has passed. The
+ * tick cannot be relied on then: its last run of the evening may be over, and
+ * from 17:00 the next day it asks about the day after (ADR 0100).
+ */
+export function reminderDueNow(date: string, at: { today: string; minute: number }): boolean {
+  return date === addDays(at.today, 1) && at.minute >= REMINDER_HOUR * 60
+}
+
+export type RemindedVisit = { id: string; clientId: string; date: string; startMinute: number; serviceName: string }
+
+/** The one reminder send, from the tick or inline after a late booking: one key, so either reports the other `skipped`. */
+export function sendReminder(b: RemindedVisit) {
+  return notify(b.clientId, 'reminder', {
+    key: noticeKey.reminder(b.id, b.date),
+    data: { bookingId: b.id, startMinute: b.startMinute, serviceName: b.serviceName },
+  })
 }
 
 /**
@@ -49,13 +74,7 @@ export async function sendReminders(now: Date): Promise<NoticeTally> {
       continue
     }
     try {
-      tally(
-        t,
-        await notify(b.clientId, 'reminder', {
-          key,
-          data: { bookingId: b.id, startMinute: b.startMinute, serviceName: b.serviceName },
-        }),
-      )
+      tally(t, await sendReminder(b))
     } catch (error) {
       t.failed += 1
       console.error('cron: reminder failed', b.id, error)

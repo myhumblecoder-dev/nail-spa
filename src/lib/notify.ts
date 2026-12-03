@@ -78,12 +78,16 @@ export type EventData = {
 
 export type NotifyEvent = keyof EventData
 
+/** What the push's words may depend on: whether the client has this notice's text. */
+export type PushContext = { textDelivered: boolean }
+
 type EventSpec<D> = {
   /** true: always (unless opted out). 'fallback': only when there is no device to push to. */
   sms: boolean | 'fallback'
   push: boolean
   text?: (studio: StudioWithAddress, data: D) => string
-  pushCopy?: (studio: StudioWithAddress, data: D) => PushCopy
+  /** Built after the text attempt, so it can say whether the text arrived (the reminder's "address is in your texts"). */
+  pushCopy?: (studio: StudioWithAddress, data: D, ctx: PushContext) => PushCopy
   route?: (data: D) => string
   /** The client an owner alert is about, for the demo-account skip. */
   aboutClient?: (data: D) => string
@@ -92,14 +96,23 @@ type EventSpec<D> = {
 const ownerPush = <D>(
   pushCopy: (studio: StudioWithAddress, data: D) => PushCopy,
   route: (data: D) => string,
-  opts: { smsFallback?: boolean; aboutClient?: (data: D) => string } = {}
+  opts: {
+    /** Text Yoyo when she has no device: `true` reuses the push's words; a builder gives the text its own. */
+    smsFallback?: boolean | ((studio: StudioWithAddress, data: D) => string)
+    aboutClient?: (data: D) => string
+  } = {}
 ): EventSpec<D> => ({
   sms: opts.smsFallback ? 'fallback' : false,
   push: true,
   pushCopy,
   route,
   aboutClient: opts.aboutClient,
-  text: opts.smsFallback ? (studio, data) => copy.ownerFallbackText(studio, pushCopy(studio, data)) : undefined,
+  text:
+    typeof opts.smsFallback === 'function'
+      ? opts.smsFallback
+      : opts.smsFallback
+        ? (studio, data) => copy.ownerFallbackText(studio, pushCopy(studio, data))
+        : undefined,
 })
 
 const textOnly = <D>(text: (studio: StudioWithAddress, data: D) => string): EventSpec<D> => ({
@@ -189,8 +202,9 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
   owner_unpaid_nudge: ownerPush(
     (_s, d) => copy.unpaidNudgePush(d),
     () => appRoute.ownerToday,
-    // Without a device Yoyo would never hear about it (ADR 0100).
-    { smsFallback: true, aboutClient: (d) => d.clientId }
+    // Without a device Yoyo would never hear about it; the push's "Tap to
+    // mark it" makes no sense in a text, so it has its own words (ADR 0100).
+    { smsFallback: (s, d) => copy.unpaidNudgeText(s, d), aboutClient: (d) => d.clientId }
   ),
   sign_in_added: textOnly((s) => copy.signInAddedText(s)),
   owner_sign_in_added: ownerPush(
@@ -291,9 +305,12 @@ export async function notify<E extends NotifyEvent>(
   // stranding a claimed key that would block the real send.
   const studio = await getSettings()
   const body = text ? spec.text!(studio, data) : null
-  const pushMessage = push ? { ...spec.pushCopy!(studio, data), route: spec.route!(data) } : null
-  if (pushMessage && !isAppRoute(pushMessage.route)) {
-    throw new Error(`${event}: push route ${pushMessage.route} is not in the route table`)
+  // Both wordings of the push are built (and checked) now; which one goes is
+  // decided after the text attempt below.
+  const pushFor = (ctx: PushContext): PushMessage => ({ ...spec.pushCopy!(studio, data, ctx), route: spec.route!(data) })
+  const pushMessages = push ? { withText: pushFor({ textDelivered: true }), withoutText: pushFor({ textDelivered: false }) } : null
+  for (const m of pushMessages ? [pushMessages.withText, pushMessages.withoutText] : []) {
+    if (!isAppRoute(m.route)) throw new Error(`${event}: push route ${m.route} is not in the route table`)
   }
 
   const notice = await claim(key, channels.join('+') as NoticeChannel)
@@ -302,7 +319,8 @@ export async function notify<E extends NotifyEvent>(
   // A fresh claim owes every channel above. A re-claimed failed row owes only
   // the channels that did not get through last time (ADR 0075), so a retry
   // never repeats the one that worked.
-  const owed = notice.channel.split('+') as Channel[]
+  // The text always goes first, so the push can be worded knowing whether it arrived.
+  const owed = (notice.channel.split('+') as Channel[]).sort((a, b) => (a === b ? 0 : a === 'sms' ? -1 : 1))
   const errors: string[] = []
   const delivered: Channel[] = []
   const undelivered: Channel[] = []
@@ -315,7 +333,18 @@ export async function notify<E extends NotifyEvent>(
       undelivered.push(channel)
       continue
     }
-    const ok = channel === 'sms' ? await sendSms(target, body!, key, errors) : await sendPushes(target, pushMessage!, errors)
+    if (channel === 'sms') {
+      const ok = await sendSms(target, body!, key, errors)
+      ;(ok ? delivered : undelivered).push(channel)
+      continue
+    }
+    // The client has this notice's text if it went out just now, or on an
+    // earlier attempt: a re-claimed row that no longer owes the text, for a
+    // number that can still be texted. (One that opted out since is not
+    // assumed to have it.)
+    const textDelivered = delivered.includes('sms') || (notice.attempts > 0 && canText && !owed.includes('sms'))
+    const message = textDelivered ? pushMessages!.withText : pushMessages!.withoutText
+    const ok = await sendPushes(target, message, errors)
     ;(ok ? delivered : undelivered).push(channel)
   }
 

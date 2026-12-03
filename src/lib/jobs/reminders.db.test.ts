@@ -26,6 +26,8 @@ const { getSettings } = await import('@/lib/settings')
 const { studioInstant } = await import('@/lib/studioTime')
 const { addDays, dayHoldFor } = await import('@/lib/booking')
 const outbox = await import('@/lib/outbox')
+const { setNow, resetNow } = await import('@/lib/clock')
+const { createBooking, changeBooking } = await import('@/lib/bookingService')
 
 const RUN = `dbtest-remind-${process.pid}-${Date.now()}`
 const PHONE = `+1997${String(process.pid).slice(-4).padStart(4, '0')}001`
@@ -102,16 +104,19 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  const ids = (await prisma.booking.findMany({ where: { id: { startsWith: RUN } }, select: { id: true } })).map((b) => b.id)
+  resetNow()
+  // The booking service's rows have their own ids: find them by client.
+  const mine = { OR: [{ id: { startsWith: RUN } }, { clientId: { startsWith: RUN } }] }
+  const ids = (await prisma.booking.findMany({ where: mine, select: { id: true } })).map((b) => b.id)
   await prisma.notice.deleteMany({
     where: {
       OR: [
-        ...ids.map((id) => ({ key: { startsWith: `reminder:${id}:` } })),
+        ...ids.flatMap((id) => [{ key: { endsWith: `:${id}` } }, { key: { contains: `:${id}:` } }]),
         { key: { in: touchedDates.map((d) => `unpaid:${d}`) } },
       ],
     },
   })
-  await prisma.booking.deleteMany({ where: { id: { startsWith: RUN } } })
+  await prisma.booking.deleteMany({ where: mine })
   await prisma.deviceToken.deleteMany({ where: { token: TOKEN } })
   await prisma.user.deleteMany({ where: { id: { startsWith: RUN } } })
   await prisma.$disconnect()
@@ -185,6 +190,54 @@ describe('day-before reminders (Postgres)', () => {
     const skipped = results.reduce((n, r) => n + r.jobs.reminders.skipped, 0)
     expect({ sent, skipped }).toEqual({ sent: 1, skipped: 1 })
     expect(keyed(`reminder:${late.id}:${addDays(evening, 1)}`)).toHaveLength(1)
+  })
+})
+
+describe('a visit booked or moved onto tomorrow after 17:00 is reminded inline (ADR 0100)', () => {
+  // The bug the review found: booked at 23:30 for tomorrow, after the
+  // evening's last tick; from 17:00 tomorrow the tick asks about the day after.
+  it('booked at 23:30 for tomorrow: reminded at once; the next ticks report it skipped', async () => {
+    const evening = addDays(day, 2)
+    const visit = addDays(evening, 1)
+    touchedDates.push(visit)
+    const late = await client(`${RUN}-late`, `+1997${String(process.pid).slice(-4).padStart(4, '0')}004`)
+    setNow(at(evening, 23, 30))
+
+    const result = await createBooking(late.id, { serviceId: 'svc_gel', date: visit, startMinute: 600 })
+    expect(result).toMatchObject({ ok: true })
+    const id = (result as { booking: { id: string } }).booking.id
+    const key = `reminder:${id}:${visit}`
+
+    const texts = outbox.list({ to: late.phone! }).reverse()
+    expect(texts.map((e) => e.key)).toEqual([`booking-confirm:${id}`, key])
+    expect(texts[1].body).toContain(address)
+
+    // The 23:30 send would otherwise have been the 00:00 tick's: a later
+    // evening tick for that date finds it done.
+    const tick = await runDueJobs(at(evening, 23, 45))
+    expect(tick.jobs.reminders).toEqual({ sent: 0, skipped: 1, failed: 0 })
+    expect(keyed(key)).toHaveLength(1)
+  })
+
+  it('moved from a later date onto tomorrow at 18:00: reminded for the new date; a tick then skips it', async () => {
+    const evening = addDays(day, 3)
+    const visit = addDays(evening, 1)
+    touchedDates.push(visit, addDays(day, 9))
+    const mover = await client(`${RUN}-mover`, `+1997${String(process.pid).slice(-4).padStart(4, '0')}005`)
+    setNow(at(evening, 12, 0))
+    const booked = await createBooking(mover.id, { serviceId: 'svc_gel', date: addDays(day, 9), startMinute: 600 })
+    const id = (booked as { booking: { id: string } }).booking.id
+    expect(outbox.list({ to: mover.phone! }).filter((e) => e.key?.startsWith('reminder:'))).toEqual([])
+
+    setNow(at(evening, 18, 0))
+    expect(await changeBooking(mover.id, id, { date: visit })).toMatchObject({ ok: true })
+
+    const [reminder] = keyed(`reminder:${id}:${visit}`)
+    expect(reminder.body).toContain(address)
+    const tick = await runDueJobs(at(evening, 18, 30))
+    expect(tick.jobs.reminders).toEqual({ sent: 0, skipped: 1, failed: 0 })
+    expect(keyed(`reminder:${id}:${visit}`)).toHaveLength(1)
+    resetNow()
   })
 })
 

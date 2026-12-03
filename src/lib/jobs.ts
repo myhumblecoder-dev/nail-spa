@@ -4,7 +4,7 @@ import { studioDateAndMinute } from '@/lib/studioTime'
 import { resendMemberAsks, runRequestDeadlines } from '@/lib/joinRequests'
 import { expireWindows } from '@/lib/rateLimit'
 import { emptyTally, type NoticeTally } from '@/lib/notices'
-import { sendReminders } from '@/lib/jobs/reminders'
+import { REMINDER_HOUR, sendReminders } from '@/lib/jobs/reminders'
 import { sendUnpaidNudge } from '@/lib/jobs/unpaidNudge'
 
 // The scheduled jobs behind GET /api/cron/tick (architecture §6.2, ADRs 0054,
@@ -50,7 +50,7 @@ export const JOBS: Job[] = [
   },
   // The evening jobs (S11.3): due from their hour until midnight, done once
   // per key, so a late tick or a booking made after the hour still gets them.
-  { name: 'reminders', dueAt: fromHour(17), run: (now) => sendReminders(now) },
+  { name: 'reminders', dueAt: fromHour(REMINDER_HOUR), run: (now) => sendReminders(now) },
   { name: 'unpaidNudge', dueAt: fromHour(18), run: (now) => sendUnpaidNudge(now) },
 ]
 

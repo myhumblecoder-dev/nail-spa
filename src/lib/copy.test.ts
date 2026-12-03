@@ -36,6 +36,7 @@ const sms: Record<string, string> = {
   bookingPaused: copy.bookingPausedText(studio),
   signInAdded: copy.signInAddedText(studio),
   messageReply: copy.messageReplyText(studio, { link: 'nailspa://messages' }),
+  unpaidNudge: copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 1 }),
 }
 
 const push: Record<string, copy.PushCopy> = {
@@ -104,6 +105,20 @@ describe('SMS copy (ux-design §6.1)', () => {
     expect(sms.bookingPaused).toBe(
       "Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out."
     )
+  })
+
+  it("the owner's unpaid-nudge text is worded for a text, not a push: nothing to tap (ADR 0100)", () => {
+    expect(sms.unpaidNudge).toBe("Yoyo's: did Jamie pay today? If so, mark it paid in the app.")
+    expect(copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 2 })).toBe(
+      "Yoyo's: did Jamie and 1 other pay today? If so, mark them paid in the app."
+    )
+    expect(copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 3 })).toBe(
+      "Yoyo's: did Jamie and 2 others pay today? If so, mark them paid in the app."
+    )
+  })
+
+  it('no text tells the reader to tap: a text has nothing to tap but a link', () => {
+    for (const text of Object.values(sms)) expect(text).not.toMatch(/\btap\b/i)
   })
 
   it('uses the studio and owner names from Settings, not hard-coded ones', () => {

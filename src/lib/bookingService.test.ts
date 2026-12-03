@@ -833,3 +833,112 @@ describe('cancelForRemoval', () => {
     expect(notifyOwner).not.toHaveBeenCalled()
   })
 })
+
+describe('the day-before reminder for a visit booked or moved onto tomorrow after 17:00 (ADR 0100)', () => {
+  // 23:30 EST on Tue 1 Dec: the evening's last tick (23:00) has already run,
+  // and from 17:00 tomorrow the job asks for the day after, so only this
+  // inline send can remind the visit.
+  const LATE = new Date('2026-12-02T04:30:00Z')
+  const EVENING = new Date('2026-12-01T23:00:00Z') // 18:00 EST
+  const reminderCalls = () => vi.mocked(notify).mock.calls.filter(([, event]) => event === 'reminder')
+
+  it('booked at 23:30 for tomorrow: the reminder goes out inline, under the same key the tick uses, after the confirmation', async () => {
+    vi.mocked(now).mockReturnValue(LATE)
+
+    await book({ date: TOMORROW, startMinute: 600 })
+
+    expect(notify).toHaveBeenCalledWith('persona_l1', 'reminder', {
+      key: `reminder:bk_new:${TOMORROW}`,
+      data: { bookingId: 'bk_new', startMinute: 600, serviceName: 'Gel manicure' },
+    })
+    const order = vi.mocked(notify).mock.calls.map(([, event]) => event)
+    expect(order.indexOf('booking_confirmed')).toBeLessThan(order.indexOf('reminder'))
+    expect(sentBeforeCommit).toBe(false)
+  })
+
+  it('booked at 17:00 sharp for tomorrow: inline too', async () => {
+    vi.mocked(now).mockReturnValue(new Date('2026-12-01T22:00:00Z'))
+    await book({ date: TOMORROW })
+    expect(reminderCalls()).toHaveLength(1)
+  })
+
+  it('booked for tomorrow before 17:00: left to the 17:00 tick', async () => {
+    vi.mocked(now).mockReturnValue(new Date('2026-12-01T21:59:00Z')) // 16:59 EST
+    await book({ date: TOMORROW })
+    expect(reminderCalls()).toEqual([])
+  })
+
+  it('booked after 17:00 for a later date: no reminder now', async () => {
+    vi.mocked(now).mockReturnValue(LATE)
+    await book({ date: PLUS3 })
+    expect(reminderCalls()).toEqual([])
+  })
+
+  it('the App Review account is never reminded', async () => {
+    vi.mocked(now).mockReturnValue(LATE)
+    db.user.findUniqueOrThrow.mockResolvedValue({ ...kara, isDemo: true } as never)
+    await book({ date: TOMORROW })
+    expect(reminderCalls()).toEqual([])
+  })
+
+  it('not when the booking was cancelled or removed before the sends ran', async () => {
+    vi.mocked(now).mockReturnValue(LATE)
+    latestStatus = 'CANCELLED'
+    await book({ date: TOMORROW })
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('a reminder send that throws still answers booked', async () => {
+    vi.mocked(now).mockReturnValue(LATE)
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(notify).mockImplementation((async (_to: string, event: string) => {
+      if (event === 'reminder') throw new Error('db down')
+      return { status: 'sent', channels: ['sms'] }
+    }) as never)
+
+    expect(await book({ date: TOMORROW })).toMatchObject({ ok: true })
+    expect(reminderCalls()).toHaveLength(1)
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
+
+  describe('changeBooking', () => {
+    beforeEach(() => {
+      db.booking.findFirst.mockResolvedValue({ ...karaTomorrow, date: PLUS5 } as never)
+      db.booking.count.mockResolvedValue(1)
+      db.booking.findUnique.mockImplementation((async (args: { select?: { changeCount?: boolean } }) =>
+        args.select?.changeCount ? { changeCount: latestChangeCount, status: latestStatus } : null) as never)
+    })
+
+    it('moved from +5 onto tomorrow at 18:00: reminded for the new date, after the "changed" text', async () => {
+      vi.mocked(now).mockReturnValue(EVENING)
+
+      await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: TOMORROW })
+
+      expect(notify).toHaveBeenCalledWith('persona_l1', 'reminder', {
+        key: `reminder:bk_kara_tomorrow:${TOMORROW}`,
+        data: { bookingId: 'bk_kara_tomorrow', startMinute: 600, serviceName: 'Gel manicure' },
+      })
+      const order = vi.mocked(notify).mock.calls.map(([, event]) => event)
+      expect(order.indexOf('booking_changed')).toBeLessThan(order.indexOf('reminder'))
+    })
+
+    it('moved onto tomorrow before 17:00: left to the tick', async () => {
+      await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: TOMORROW }) // 09:00
+      expect(reminderCalls()).toEqual([])
+    })
+
+    it('moved to a later date after 17:00: no reminder now', async () => {
+      vi.mocked(now).mockReturnValue(EVENING)
+      await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: PLUS3 })
+      expect(reminderCalls()).toEqual([])
+    })
+
+    it('a change a later one has overtaken sends no reminder of its own', async () => {
+      vi.mocked(now).mockReturnValue(EVENING)
+      latestChangeCount = 2
+      await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: TOMORROW })
+      expect(notify).not.toHaveBeenCalled()
+    })
+  })
+})

@@ -765,8 +765,11 @@ The evening jobs register with `fromHour`: `reminders` (17) and `unpaidNudge` (1
 
 "Hour ≥ X and not yet done" (rather than "hour == X") means a missed or late
 tick catches up, and DST changes the UTC hour it fires at without changing the
-local one. Booking a slot for tomorrow *after* 17:00 sends its reminder right
-after the confirmation (or on the next tick at the latest).
+local one. Booking or moving a visit onto tomorrow *after* 17:00 sends its
+reminder from the booking service right after the confirmation or "changed"
+text, under the same key, so the tick then reports it `skipped`: the evening's
+last tick may already have run, and from 17:00 the next day the job asks about
+the day after ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)).
 
 **Idempotency:** a send first inserts `Notice{key, status: "claimed"}`. A unique
 violation means another run owns it: skip. After sending: `sent`, or `failed`

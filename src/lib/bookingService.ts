@@ -52,6 +52,7 @@ import {
 } from '@/lib/dto'
 import { notify, notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
+import { reminderDueNow, sendReminder } from '@/lib/jobs/reminders'
 import type { MemberStatus } from '@/lib/membership'
 
 export type BookingInput = { serviceId: string; date: string; startMinute: number }
@@ -223,6 +224,19 @@ async function announce(sends: (() => Promise<unknown>)[]): Promise<void> {
 
 const clientName = (client: Client) => client.name ?? 'A client'
 
+/**
+ * A visit booked or moved onto tomorrow once the reminder hour has passed
+ * gets its day-before reminder now, after the confirmation or "changed" text
+ * so the address arrives second. The evening's last tick may already have run
+ * (a 23:30 booking), and from 17:00 tomorrow the tick asks about the day
+ * after, so waiting would mean no reminder at all (ADR 0100). Same key as the
+ * tick's, so whichever claims it first sends and the other is `skipped`.
+ */
+async function remindIfLate(client: Client, booking: BookingRow, clock: Clock): Promise<void> {
+  if (client.isDemo || !reminderDueNow(booking.date, clock)) return
+  await announce([() => sendReminder({ ...booking, clientId: client.id })])
+}
+
 // ---- The three writes ------------------------------------------------------------
 
 export async function createBooking(clientId: string, input: BookingInput): Promise<Booked | Refused> {
@@ -260,8 +274,6 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
   // between: its own text tells the story, and "you're booked" must not follow
   // "your account has been closed" (ADR 0088). Same check as isLatestChange.
   if (!(await stillBooked(booking.id))) return { ok: true, booking: bookingDto(booking, clock) }
-  // A booking for tomorrow made after 17:00 gets its reminder from the next
-  // cron tick, which sends every due reminder not yet sent (architecture §6.2).
   await announce([
     () =>
       notify(client.id, 'booking_confirmed', {
@@ -286,6 +298,7 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
         },
       }),
   ])
+  await remindIfLate(client, booking, clock)
   return { ok: true, booking: bookingDto(booking, clock) }
 }
 
@@ -358,6 +371,7 @@ export async function changeBooking(
           data: { clientId: client.id, clientName: clientName(client), date: booking.date, startMinute: booking.startMinute },
         }),
     ])
+    await remindIfLate(client, booking, clock)
   }
   return { ok: true, booking: bookingDto(booking, clock) }
 }

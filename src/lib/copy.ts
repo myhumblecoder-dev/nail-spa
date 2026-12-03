@@ -128,6 +128,15 @@ export function messageReplyText(studio: StudioNames, v: { link: string }): stri
   return say(studio, `${studio.ownerName} replied to your message. ${v.link}`)
 }
 
+/**
+ * Yoyo's text when she has no device for the 18:00 push (ADR 0100). Worded
+ * for a text: there is nothing to tap, and it says where to mark it.
+ */
+export function unpaidNudgeText(studio: StudioNames, v: { clientName: string; count: number }): string {
+  const { who, it } = unpaidWho(v)
+  return say(studio, `did ${who} pay today? If so, mark ${it} paid in the app.`)
+}
+
 export function ownerFallbackText(studio: StudioNames, push: PushCopy): string {
   return say(studio, `${push.title}. ${push.body}`)
 }
@@ -172,14 +181,19 @@ export function briefingPush(v: { visit: BriefingVisit | null; notes: number }):
 }
 
 /**
- * ux-design §6.2 words one visit. A one-chair day has one (dayHold), but the
- * count is what was found, so two or more name the first and count the rest.
+ * "Kara", or "Kara and 2 others" with `it`/`them`. ux-design §6.2 words one
+ * visit; a one-chair day has one (dayHold), but the count is what was found.
  */
-export function unpaidNudgePush(v: { clientName: string; count: number }): PushCopy {
+function unpaidWho(v: { clientName: string; count: number }): { who: string; it: string } {
   const name = firstName(v.clientName)
-  if (v.count <= 1) return { title: 'Payment', body: `Did ${name} pay today? Tap to mark it.` }
+  if (v.count <= 1) return { who: name, it: 'it' }
   const others = v.count - 1
-  return { title: 'Payment', body: `Did ${name} and ${others} other${others === 1 ? '' : 's'} pay today? Tap to mark them.` }
+  return { who: `${name} and ${others} other${others === 1 ? '' : 's'}`, it: 'them' }
+}
+
+export function unpaidNudgePush(v: { clientName: string; count: number }): PushCopy {
+  const { who, it } = unpaidWho(v)
+  return { title: 'Payment', body: `Did ${who} pay today? Tap to mark ${it}.` }
 }
 
 /** The owner's own devices hear about a sign-in added to her account (ADR 0086). */

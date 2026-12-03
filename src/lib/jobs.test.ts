@@ -9,7 +9,7 @@ import { anyTick, fromHour, isCronRequest, JOBS, runDueJobs, type Job } from './
 vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
 vi.mock('@/lib/joinRequests', () => ({ runRequestDeadlines: vi.fn(), resendMemberAsks: vi.fn() }))
 vi.mock('@/lib/rateLimit', () => ({ expireWindows: vi.fn() }))
-vi.mock('@/lib/jobs/reminders', () => ({ sendReminders: vi.fn() }))
+vi.mock('@/lib/jobs/reminders', () => ({ REMINDER_HOUR: 17, sendReminders: vi.fn() }))
 vi.mock('@/lib/jobs/unpaidNudge', () => ({ sendUnpaidNudge: vi.fn() }))
 
 const NY = { timezone: 'America/New_York' }

@@ -422,7 +422,7 @@ describe('notify: owner alerts', () => {
     })
 
     expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
-    expect(list({ to: '+15555550100' })[0].body).toBe('Nail Spa: Payment. Did Kara pay today? Tap to mark it.')
+    expect(list({ to: '+15555550100' })[0].body).toBe('Nail Spa: did Kara pay today? If so, mark it paid in the app.')
   })
 
   it('pushes the owner the unpaid nudge, with no text, when she has a device', async () => {
@@ -457,6 +457,77 @@ describe('notify: owner alerts', () => {
     await expect(
       notifyOwner('owner_unpaid_nudge', { key: 'unpaid:2026-12-04', data: { clientId: 'persona_l1', clientName: 'Kara', count: 1 } })
     ).resolves.toEqual({ status: 'skipped', reason: 'no_recipient' })
+  })
+})
+
+describe('notify: the reminder push is worded after the text attempt (ADR 0100, prep for the opted-out case)', () => {
+  const data = { bookingId: 'b1', startMinute: 630, serviceName: 'Gel manicure' }
+  const key = 'reminder:b1:2026-12-04'
+  // Both wordings are built before the claim; which one is pushed is what matters.
+  const pushed = () => list({ to: 'tok-kara' })[0]?.body
+  const WITH = 'T: text delivered'
+  const WITHOUT = 'T: no text'
+
+  beforeEach(() => {
+    vi.spyOn(EVENTS.reminder, 'pushCopy').mockImplementation((_s, _d, ctx) => ({
+      title: 'T',
+      body: ctx.textDelivered ? 'text delivered' : 'no text',
+    }))
+  })
+
+  it('text delivered on this send → textDelivered: true, and the text goes before the push', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(pushed()).toBe(WITH)
+    expect(sendText.mock.invocationCallOrder[0]).toBeLessThan(sendPush.mock.invocationCallOrder[0])
+  })
+
+  it('text failed on this send → textDelivered: false', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    sendText.mockResolvedValue({ ok: false, error: 'boom' })
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(pushed()).toBe(WITHOUT)
+  })
+
+  it('the words are unchanged for now either way, pending the owner\'s decision on the opted-out case', async () => {
+    vi.mocked(EVENTS.reminder.pushCopy!).mockRestore()
+    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(pushed()).toBe('See you tomorrow: 10:30am · Gel manicure. The address is in your texts.')
+  })
+
+  it('opted out of texts → textDelivered: false', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(sendText).not.toHaveBeenCalled()
+    expect(pushed()).toBe(WITHOUT)
+  })
+
+  it('a retry owing only the push, for a client who can be texted → the text went out earlier: textDelivered: true', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed(key, 'push'), channel: 'push', attempts: 1 } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(sendText).not.toHaveBeenCalled()
+    expect(pushed()).toBe(WITH)
+  })
+
+  it('a retry owing only the push, for a client now opted out → no proof of a text: textDelivered: false', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed(key, 'push'), channel: 'push', attempts: 1 } as never)
+
+    await notify('persona_l1', 'reminder', { key, data })
+
+    expect(pushed()).toBe(WITHOUT)
   })
 })
 
