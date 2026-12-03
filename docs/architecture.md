@@ -988,6 +988,12 @@ first. Session token in the Keychain,
   calls `Router.detailFetchFailed`, which pops to the tab root with the
   ux-design §4.10 banner. Ids in routes must match `[A-Za-z0-9_-]{1,64}`
   and dates must be real calendar dates, or the route is unknown.
+- A push that arrives while the app is open goes to `Router.received(path:)`
+  (from `willPresent`): it navigates nowhere, but a `/messages` or
+  `/owner/threads/<id>` route bumps `messagePings`, and the open thread
+  (if it is that thread) and Yoyo's inbox and Messages badge reload. A tap
+  on a message route bumps it too, since re-selecting the thread already on
+  screen changes nothing SwiftUI can see (S10.3, ADR 0012).
 - **Rule:** a detail story that builds an API path from a routed id
   percent-encodes it, even though the Router already restricts ids.
 - If the app is not installed, the same URL is a landing page that says what

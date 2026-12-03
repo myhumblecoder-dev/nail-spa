@@ -41,6 +41,11 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        // A message push refreshes its thread now, not only when tapped
+        // (ADR 0012: iOS refreshes on open and on push).
+        let route = Self.route(from: notification.request.content.userInfo) ?? ""
+        let router = router
+        Task { @MainActor in router.received(path: route) }
         completionHandler([.banner, .list, .sound])
     }
 }

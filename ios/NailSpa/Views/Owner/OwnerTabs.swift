@@ -6,6 +6,14 @@ import SwiftUI
 struct OwnerTabs: View {
     let tabs: [OwnerTab]
     @Environment(Router.self) private var router
+    /// Here rather than in the Messages tab, because the tab's badge (unread
+    /// threads, ux-design §3.4) shows whichever tab is selected.
+    @State private var inbox: InboxStore
+
+    init(tabs: [OwnerTab], api: APIClient) {
+        self.tabs = tabs
+        _inbox = State(initialValue: InboxStore(api: api))
+    }
 
     var body: some View {
         @Bindable var router = router
@@ -16,10 +24,16 @@ struct OwnerTabs: View {
                         .navigationDestination(for: Destination.self) { RouteDestinationView(destination: $0) }
                 }
                 .tabItem { Label(tab.title, systemImage: tab.systemImage) }
+                .badge(tab == .messages ? inbox.inbox.unreadThreads : 0)
                 .tag(tab)
             }
         }
+        .environment(inbox)
         .routeBanner()
+        .task { await inbox.refresh() }
+        // A client's message arriving while another tab is open still
+        // updates the badge.
+        .onChange(of: router.messagePings) { Task { await inbox.refresh() } }
     }
 
     private func path(for tab: OwnerTab) -> Binding<[Destination]> {
@@ -32,7 +46,7 @@ struct OwnerTabs: View {
         case .today: TodayView()
         case .calendar: CalendarView()
         case .people: TabPlaceholder(title: "People", detail: "Clients and requests.")
-        case .messages: TabPlaceholder(title: "Messages", detail: "Threads with your clients.")
+        case .messages: ThreadsListView()
         case .settings: OwnerSettingsView()
         }
     }

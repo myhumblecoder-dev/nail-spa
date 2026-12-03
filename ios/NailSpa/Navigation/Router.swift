@@ -21,6 +21,12 @@ final class Router {
     /// may already be showing when Yoyo moves or cancels the visit, so
     /// selecting the tab is not enough: Visit reloads when this changes (#108).
     private(set) var visitReloads = 0
+    /// Bumped when a message push arrives while the app is open, or a message
+    /// route is tapped. iOS refreshes threads on open and on push, with no
+    /// polling (ADR 0012): the open thread and the inbox reload when this
+    /// changes, if `lastMessageRoute` is about them.
+    private(set) var messagePings = 0
+    private(set) var lastMessageRoute: AppRoute?
     /// Routes that arrived before stage `active` (signed out, onboarding, or
     /// a cold-launch tap before `/me` answered), applied in order once it is.
     private(set) var pending: [AppRoute] = []
@@ -186,6 +192,28 @@ final class Router {
         }
         apply(target)
         if case .booking = route, case .client = target { visitReloads += 1 }
+        // A tap for the thread already on screen sets the same path, which
+        // SwiftUI shows as no change at all; the ping is what reloads it.
+        pingIfMessage(route)
+    }
+
+    /// A push that arrived while the app is open (shown as a banner, not
+    /// tapped): nothing moves, but a message push refreshes its thread.
+    /// Before stage `active` there is no thread to refresh, and the banner
+    /// is not a tap, so nothing is held.
+    func received(path: String) {
+        guard active != nil else { return }
+        pingIfMessage(Self.parse(path: path))
+    }
+
+    private func pingIfMessage(_ route: AppRoute) {
+        switch route {
+        case .messages, .ownerThread:
+            lastMessageRoute = route
+            messagePings += 1
+        default:
+            break
+        }
     }
 
     func open(path: String) {
