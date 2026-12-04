@@ -63,7 +63,7 @@ async function cleanup() {
     },
   })
   await prisma.booking.deleteMany({ where: { clientId: { in: users } } })
-  const entries = candidatesFor({ phone: karaPhone })
+  const entries = candidatesFor({ emails: [`${RUN}@example.com`] })
   await prisma.blockedIdentity.deleteMany({ where: { OR: entries.map(({ kind, valueHmac }) => ({ kind, valueHmac })) } })
   await prisma.user.deleteMany({ where: { id: { in: createdUsers } } })
   await prisma.user.deleteMany({ where: { id: { in: [mia, other, requester, racer] } } })
@@ -125,9 +125,9 @@ beforeAll(async () => {
       },
     },
   })
-  // As if Kara's number had once been blocked (a removal, then a new account):
+  // As if Kara's email had once been blocked (a removal, then a new account):
   // deletion must leave it alone.
-  await prisma.blockedIdentity.createMany({ data: candidatesFor({ phone: karaPhone }).map((e) => ({ ...e, name: 'DB Kara' })) })
+  await prisma.blockedIdentity.createMany({ data: candidatesFor({ emails: [`${RUN}@example.com`] }).map((e) => ({ ...e, name: 'DB Kara' })) })
   // The invite Kara joined with (bound to her number), and one another member
   // sent to the same number that was never used.
   const week = new Date(Date.now() + 7 * 86_400_000)
@@ -210,7 +210,7 @@ describe('deleteAccount (Postgres)', () => {
     expect(await prisma.user.findUniqueOrThrow({ where: { id: mia } })).toEqual(miaBefore)
     expect(await prisma.user.findUniqueOrThrow({ where: { id: inviter } })).toEqual(inviterBefore)
 
-    const blocks = candidatesFor({ phone: karaPhone })
+    const blocks = candidatesFor({ emails: [`${RUN}@example.com`] })
     expect(await prisma.blockedIdentity.count({ where: { OR: blocks.map(({ kind, valueHmac }) => ({ kind, valueHmac })) } })).toBe(1)
 
     // Her vouch stays an answer, without her words.

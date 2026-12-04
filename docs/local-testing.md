@@ -97,9 +97,14 @@ in Debug only, a **Developer: sign in as…** list. Pick a persona:
 Rae is blocked by email (`rae@example.com`) and Apple `sub`
 `dev-apple-sub-rae` (also an apple `Account` row on her user). Sign a token for
 that sub with `src/lib/identity.testkit.ts` and `curl`
-`POST /api/v1/auth/apple` (below): you get `me.stage` `"removed"`. The seed
-still writes an old-style phone block row for her; nothing checks phones any
-more (ADR 0110).
+`POST /api/v1/auth/apple` (below): you get `me.stage` `"removed"`. Blocking
+covers only the email and Apple `sub` (ADR 0110): there is no phone block row,
+and a re-seed deletes the old `blk_rae_phone` row an earlier seed wrote.
+
+No persona has a phone number, and Yoyo's People › Clients search matches
+names only. The one exception is Kara (`+15555550101`, fictional), kept only
+while the text channel lives (S5a removes it), so the text examples in §5 still
+reach her outbox; a notice to anyone else goes by push or not at all.
 
 **Native sign-in with test tokens** (no Apple account needed, ADR 0080).
 `.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's public key
@@ -221,7 +226,8 @@ curl -s "localhost:3000/api/v1/owner/requests?status=confirming" -H "$H" | jq  #
 curl -s -X POST localhost:3000/api/v1/owner/requests/req_priya/decision -H "$H" \
   -H 'content-type: application/json' -d '{"decision":"approve"}'          # 409 not_ready until Kara answers
 # As Kara: POST /api/v1/confirmations/conf_priya_kara {"answer":"YES"}; then approve again → 200,
-# Priya's /me stage is "active" and "welcome!" is in /dev/outbox under request-approved:req_priya.
+# Priya's /me stage is "active". She has no phone and no device, so the welcome notice
+# (request-approved:req_priya) is skipped, not in /dev/outbox, until S5a adds the in-app record.
 ```
 
 **Booking** — Kara already has her one upcoming visit (one at a time), so
@@ -266,7 +272,8 @@ pause lifts, and the client gets no text.
 (and on push, §5).
 
 **Removal** — as Yoyo: People › Clients → Mia → Remove client. Mia's bookings are cancelled, her
-sessions end, and signing in as Mia shows the removed screen.
+sessions end, and signing in as Mia shows the removed screen. The block list
+gains her email and any Apple `sub`, never a phone (ADR 0110).
 
 **Account deletion** — as any client: Account → Delete account. With `curl`,
 as Kara:

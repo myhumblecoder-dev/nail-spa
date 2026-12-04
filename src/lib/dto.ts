@@ -2,7 +2,6 @@ import type { Invite, Prisma, Settings } from '@prisma/client'
 import { admissionStage, canInvite, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
 import { canShowAddress, DEMO_ADDRESS } from '@/lib/addressWindow'
-import { maskPhone } from '@/lib/phone'
 import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
 import { preview } from '@/lib/copy'
@@ -372,10 +371,10 @@ export function levelLabel(m: {
 }
 
 /** One row of Yoyo's client list, and the header of a client's detail. */
+// No phone (ADR 0110): Yoyo reaches a client by in-app message only.
 export const OWNER_CLIENT_SELECT = {
   id: true,
   name: true,
-  phone: true,
   status: true,
   depth: true,
   joinedVia: true,
@@ -392,8 +391,6 @@ export type OwnerClientRow = Prisma.UserGetPayload<{ select: typeof OWNER_CLIENT
 export type OwnerClientDto = {
   id: string
   name: string
-  /** E.164, in full: Yoyo's own client list. */
-  phone: string | null
   status: OwnerClientRow['status']
   levelLabel: string | null
   depth: number | null
@@ -417,7 +414,6 @@ export function ownerClientDto(row: OwnerClientRow, today: string): OwnerClientD
   return {
     id: row.id,
     name: row.name ?? FORMER_CLIENT,
-    phone: row.phone,
     status: row.status,
     levelLabel: levelLabel({ depth: row.depth, joinedVia: row.joinedVia, inviterName: row.invitedBy?.name ?? null }),
     depth: row.depth,
@@ -522,9 +518,9 @@ export function ownerThreadDto(row: OwnerThreadRow): OwnerThreadDto | null {
 
 /**
  * Yoyo's request cards (ux §4.6, ADRs 0003, 0095, 0097). Owner routes only:
- * the requester's phone and the members' answers and notes are owner-only.
- * Never `phraseOk` (FILTERED requests are not shown at all) or anything else
- * about the requester's account.
+ * the members' answers and notes are owner-only. Never `phraseOk` (FILTERED
+ * requests are not shown at all) or anything about the requester's account,
+ * their phone included (ADR 0110).
  */
 export const OWNER_REQUEST_SELECT = {
   id: true,
@@ -535,7 +531,6 @@ export const OWNER_REQUEST_SELECT = {
   decidedAt: true,
   facts: true,
   summary: true,
-  requester: { select: { phone: true } },
   // What computeFacts needs for a request with no stored card yet (CONFIRMING).
   confirmations: {
     select: {
@@ -557,7 +552,6 @@ export type OwnerRequestCardDto = {
   id: string
   /** The name the requester gave (person-name safe since submission). */
   name: string
-  phoneMasked: string | null
   createdAt: string
   deadlineAt: string
   /** When Yoyo decided; null until she does. */
@@ -571,8 +565,6 @@ export type OwnerRequestCardDto = {
 
 /** `GET owner/requests/[id]`, and the answer to a decision. */
 export type OwnerRequestDto = OwnerRequestCardDto & {
-  /** E.164, in full: Yoyo may want to call. */
-  phone: string | null
   facts: CardFacts
   summary: string | null
   /** The stored source of the summary (ADR 0095), never a guess from its wording. */
@@ -583,7 +575,6 @@ export function ownerRequestCardDto(row: OwnerRequestRow, facts: CardFacts): Own
   return {
     id: row.id,
     name: row.nameGiven,
-    phoneMasked: maskPhone(row.requester.phone),
     createdAt: row.createdAt.toISOString(),
     deadlineAt: row.deadlineAt.toISOString(),
     decidedAt: row.decidedAt ? row.decidedAt.toISOString() : null,
@@ -601,7 +592,6 @@ function storedSummarySource(stored: unknown): unknown {
 export function ownerRequestDto(row: OwnerRequestRow, facts: CardFacts): OwnerRequestDto {
   return {
     ...ownerRequestCardDto(row, facts),
-    phone: row.requester.phone,
     // Field by field: storage bookkeeping (summarySource) and anything a later
     // facts version adds stay out until this DTO names them.
     facts: {

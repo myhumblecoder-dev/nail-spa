@@ -15,7 +15,7 @@ import { config } from 'dotenv'
 import { PrismaClient } from '@prisma/client'
 import { dayHoldFor, addDays } from '@/lib/booking'
 import { hashCode } from '@/lib/codes'
-import { identityHmac } from '@/lib/blocklist'
+import { candidatesFor, identityHmac } from '@/lib/blocklist'
 import { admissionStage, canInvite, inviteState, isBlocked, requestStage } from '@/lib/membership'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -113,16 +113,25 @@ describe('seed', () => {
     expect(users.map((u) => u.id).sort()).toEqual([...PERSONAS].sort())
     const byId = Object.fromEntries(users.map((u) => [u.id, u]))
 
-    expect(byId.persona_owner).toMatchObject({ role: 'OWNER', status: 'ACTIVE', depth: 0, phone: '+15555550100' })
+    expect(byId.persona_owner).toMatchObject({ role: 'OWNER', status: 'ACTIVE', depth: 0 })
     expect(byId.persona_l1).toMatchObject({ name: 'Kara Lee', depth: 1, invitedById: 'persona_owner' })
     expect(byId.persona_l2).toMatchObject({ name: 'Mia Chen', depth: 2, invitedById: 'persona_l1' })
     expect(byId.persona_l2).toMatchObject({ noShowCount: 2, bookingPaused: true })
-    expect(byId.persona_requester).toMatchObject({ status: 'PENDING', phone: '+15555550103' })
-    expect(byId.persona_newcomer).toMatchObject({ status: 'PENDING', phone: null })
-    expect(byId.persona_removed).toMatchObject({ status: 'REMOVED', phone: '+15555550105' })
-    expect(byId.persona_demo).toMatchObject({ status: 'ACTIVE', isDemo: true, phone: '+15555550106' })
-    // Every seeded number is in the reserved fictional range (ADR 0059).
-    for (const u of users) if (u.phone) expect(u.phone).toMatch(/^\+155555501\d\d$/)
+    expect(byId.persona_requester).toMatchObject({ status: 'PENDING' })
+    expect(byId.persona_newcomer).toMatchObject({ status: 'PENDING' })
+    expect(byId.persona_removed).toMatchObject({ status: 'REMOVED' })
+    expect(byId.persona_demo).toMatchObject({ status: 'ACTIVE', isDemo: true })
+  })
+
+  // No phone numbers (ADR 0110). Kara alone keeps one, in the fictional range
+  // (ADR 0059), until S5a takes the text channel out: notify.db.test.ts still
+  // proves a text is sent once against her.
+  it('writes no phone and no phoneVerifiedAt on anyone but Kara (until S5a)', async () => {
+    const users = await prisma.user.findMany({ where: { id: { in: [...PERSONAS, 'seed_requester_jamie'] } } })
+    const withPhone = users.filter((u) => u.phone !== null).map((u) => u.id)
+    expect(withPhone).toEqual(['persona_l1'])
+    expect(users.find((u) => u.id === 'persona_l1')?.phone).toBe('+15555550101')
+    expect(users.filter((u) => u.phoneVerifiedAt !== null).map((u) => u.id)).toEqual([])
   })
 
   it('gives Kara one upcoming visit: tomorrow at 10:00, holding the day', async () => {
@@ -215,13 +224,33 @@ describe('seed', () => {
     expect(await prisma.clientNote.count({ where: { clientId: 'persona_l2' } })).toBeGreaterThan(0)
   })
 
-  it('blocks Rae by HMAC, never in plaintext', async () => {
+  it('blocks Rae by her email and Apple sub, by HMAC, never in plaintext', async () => {
     const rows = await prisma.blockedIdentity.findMany()
-    const phoneHmac = identityHmac('phone', '+15555550105')
-    expect(rows).toContainEqual(expect.objectContaining({ kind: 'phone', valueHmac: phoneHmac, name: 'Rae' }))
-    expect(rows.some((r) => r.kind === 'email')).toBe(true)
+    expect(rows).toContainEqual(
+      expect.objectContaining({ id: 'blk_rae_email', kind: 'email', valueHmac: identityHmac('email', 'rae@example.com'), name: 'Rae' }),
+    )
+    expect(rows).toContainEqual(
+      expect.objectContaining({ id: 'blk_rae_apple', kind: 'apple', valueHmac: identityHmac('apple', 'dev-apple-sub-rae'), name: 'Rae' }),
+    )
     for (const r of rows) expect(r.valueHmac).toMatch(/^[0-9a-f]{64}$/)
+    // Each alone keeps her out: a fresh Apple ID with her email, or her Apple ID with a new email.
+    const blocked = rows.map(({ kind, valueHmac }) => ({ kind: kind as 'email', valueHmac }))
+    expect(isBlocked(candidatesFor({ emails: ['rae@example.com'], apple: 'a-fresh-sub' }), blocked)).toBe(true)
+    expect(isBlocked(candidatesFor({ emails: ['new@example.com'], apple: 'dev-apple-sub-rae' }), blocked)).toBe(true)
   })
+
+  // Blocking covers the Apple sub and the email only (ADR 0110). A database
+  // seeded before keeps an inert row; a re-seed removes it.
+  it('writes no phone block row for Rae, and removes one an older seed left', async () => {
+    await prisma.blockedIdentity.upsert({
+      where: { id: 'blk_rae_phone' },
+      create: { id: 'blk_rae_phone', kind: 'phone', valueHmac: 'f'.repeat(64), name: 'Rae' },
+      update: {},
+    })
+    seed(NOW)
+    expect(await prisma.blockedIdentity.findUnique({ where: { id: 'blk_rae_phone' } })).toBeNull()
+    expect(await prisma.blockedIdentity.count({ where: { kind: 'phone', name: 'Rae' } })).toBe(0)
+  }, 60_000)
 
   it('gives Yoyo a fake sandbox device, so owner pushes reach /dev/outbox', async () => {
     const devices = await prisma.deviceToken.findMany({ where: { userId: 'persona_owner' } })
@@ -275,15 +304,15 @@ describe('seed', () => {
   }, 60_000)
 
   it('unblocks every seeded identity but Rae’s on re-seed', async () => {
-    const miaPhone = { kind: 'phone', valueHmac: identityHmac('phone', '+15555550102') }
-    await prisma.blockedIdentity.create({ data: { ...miaPhone, name: 'Mia Chen' } })
+    const miaEmail = { kind: 'email' as const, valueHmac: identityHmac('email', 'mia@example.com') }
+    await prisma.blockedIdentity.create({ data: { ...miaEmail, name: 'Mia Chen' } })
     seed(NOW)
     const blocked = (await prisma.blockedIdentity.findMany()).map(({ kind, valueHmac }) => ({
-      kind: kind as 'phone',
+      kind: kind as 'email',
       valueHmac,
     }))
-    expect(isBlocked([miaPhone as typeof blocked[number]], blocked)).toBe(false)
-    expect(isBlocked([{ kind: 'phone', valueHmac: identityHmac('phone', '+15555550105') }], blocked)).toBe(true)
+    expect(isBlocked([miaEmail], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'email', valueHmac: identityHmac('email', 'rae@example.com') }], blocked)).toBe(true)
   }, 60_000)
 
   it('turns off a service a tester added, so the menu is the seeded one', async () => {

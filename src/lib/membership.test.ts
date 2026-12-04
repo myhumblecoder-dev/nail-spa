@@ -8,7 +8,6 @@ import {
   inviteState,
   requestStage,
   requestWarnings,
-  normalizePhone,
   normalizeEmail,
   isBlocked,
   nameSimilarity,
@@ -151,28 +150,6 @@ describe('requestWarnings', () => {
   })
 })
 
-describe('normalizePhone', () => {
-  it('turns a 10-digit US number into E.164 whatever the punctuation', () => {
-    expect(normalizePhone('(415) 555-0123')).toBe('+14155550123')
-    expect(normalizePhone('415.555.0123')).toBe('+14155550123')
-  })
-
-  it('accepts 11 digits with a leading 1', () => {
-    expect(normalizePhone('1 415 555 0123')).toBe('+14155550123')
-  })
-
-  it('keeps an explicit international number', () => {
-    expect(normalizePhone('+44 20 7946 0958')).toBe('+442079460958')
-  })
-
-  it('returns null for anything it cannot place', () => {
-    expect(normalizePhone('555-0123')).toBeNull()
-    expect(normalizePhone('2 415 555 0123')).toBeNull()
-    expect(normalizePhone('+12')).toBeNull()
-    expect(normalizePhone('')).toBeNull()
-  })
-})
-
 describe('normalizeEmail', () => {
   it('trims and lowercases', () => {
     expect(normalizeEmail('  Kara.Lee@Example.COM ')).toBe('kara.lee@example.com')
@@ -182,7 +159,6 @@ describe('normalizeEmail', () => {
 describe('isBlocked', () => {
   // Opaque stand-ins for HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value); blocklist.ts makes the real ones.
   const blocked = [
-    { kind: 'phone' as const, valueHmac: 'h-phone-kara' },
     { kind: 'email' as const, valueHmac: 'h-email-kara' },
     { kind: 'apple' as const, valueHmac: 'h-apple-kara' },
   ]
@@ -191,13 +167,13 @@ describe('isBlocked', () => {
     expect(isBlocked([{ kind: 'apple', valueHmac: 'h-apple-kara' }], blocked)).toBe(true)
   })
 
-  it('still catches a blocked phone when the person signs in with a fresh provider account', () => {
+  it('still catches a blocked email when the person signs in with a fresh Apple ID', () => {
     expect(
       isBlocked(
         [
           { kind: 'apple', valueHmac: 'h-apple-new' },
           { kind: 'email', valueHmac: 'h-email-new' },
-          { kind: 'phone', valueHmac: 'h-phone-kara' },
+          { kind: 'email', valueHmac: 'h-email-kara' },
         ],
         blocked,
       ),
@@ -206,13 +182,13 @@ describe('isBlocked', () => {
 
   it('does not match the same value under a different kind', () => {
     expect(isBlocked([{ kind: 'email', valueHmac: 'h-apple-kara' }], blocked)).toBe(false)
-    expect(isBlocked([{ kind: 'email', valueHmac: 'h-phone-kara' }], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'apple', valueHmac: 'h-email-kara' }], blocked)).toBe(false)
   })
 
   it('lets through candidates that match nothing, including none at all', () => {
-    expect(isBlocked([{ kind: 'phone', valueHmac: 'h-phone-other' }], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'email', valueHmac: 'h-email-other' }], blocked)).toBe(false)
     expect(isBlocked([], blocked)).toBe(false)
-    expect(isBlocked([{ kind: 'phone', valueHmac: 'h-phone-kara' }], [])).toBe(false)
+    expect(isBlocked([{ kind: 'email', valueHmac: 'h-email-kara' }], [])).toBe(false)
   })
 })
 

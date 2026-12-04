@@ -65,7 +65,8 @@ model User {
   /// Unused since ADR 0110 (no phone step): nothing writes a phone or
   /// phoneVerifiedAt any more, and nothing gates on them. Kept because schema
   /// changes are additive only (ADR 0017); old rows may still hold an E.164
-  /// number, which deletion wipes. Owner screens stop showing it in S7.
+  /// number, which deletion wipes. No owner screen, search or block row reads
+  /// it; only the text channel still does, until S5a removes it.
   phone           String?   @unique
   phoneVerifiedAt DateTime?
   /// Set when Twilio reports the number has replied STOP (error 21610).
@@ -180,7 +181,7 @@ model DeviceToken {
 /// A plain sha256 of a phone number is brute-forced in minutes, hence the key.
 model BlockedIdentity {
   id        String   @id @default(cuid())
-  /// "phone" | "email" | "apple" (old "google" rows are inert, ADR 0110). Hashed by src/lib/blocklist.ts
+  /// "email" | "apple" (old "phone" and "google" rows are inert, ADR 0110). Hashed by src/lib/blocklist.ts
   /// (identityHmac); membership.isBlocked compares {kind, valueHmac} pairs.
   kind      String
   valueHmac String
