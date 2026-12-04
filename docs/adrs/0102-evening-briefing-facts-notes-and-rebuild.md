@@ -1,6 +1,6 @@
 # 0102. The evening briefing: code-computed facts narrated, notes appended verbatim, rebuilt when read so it never goes stale, and its own words as a text
 
-- Status: Accepted
+- Status: Accepted; the request card's text, which this kept in 0075's push words, amended by [0108](0108-request-card-text-in-its-own-words.md)
 - Date: 2026-12-03
 - Deciders: Server engineer (S11.4), orchestrator
 - Related: [PRD §4.5](../PRD.md#45-private-notes), [architecture §6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [architecture §7](../architecture.md#7-ai-claude), [architecture §9](../architecture.md#9-notifications), [ux-design §6.2](../ux-design.md#62-push), [0004](0004-ai-informs-never-decides.md), [0010](0010-private-notes-never-sent-to-model.md), [0052](0052-claude-with-cost-ceiling-and-rates-table.md), [0053](0053-facts-in-code-model-narrates.md), [0054](0054-single-hourly-cron-tick.md), [0055](0055-idempotent-sends-via-notice.md), [0075](0075-notify-channels-retries-and-partial-delivery.md) (amends its owner text fallback for the briefing), [0100](0100-reminder-and-unpaid-nudge-jobs.md)

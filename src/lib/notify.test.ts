@@ -458,7 +458,9 @@ describe('notify: owner alerts', () => {
     })
 
     expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
-    expect(list({ to: '+15555550100' })[0].body).toMatch(/^Nail Spa: New request/)
+    expect(list({ to: '+15555550100' })[0].body).toBe(
+      'Nail Spa: new request from Jamie Ortiz — 1 of 2 confirmed. Decide in the app.'
+    )
   })
 
   it('texts the owner the unpaid nudge only when she has no device (S11.3)', async () => {
@@ -744,6 +746,16 @@ describe('notify: every push carries a route', () => {
     expect(pushed).toHaveLength(1)
     expect(isAppRoute(pushed[0].route!)).toBe(true)
   })
+
+  // The copy tests check each text builder; this checks what notify actually
+  // texts, so an owner fallback that borrowed a push's "Tap to …" is caught too.
+  it.each((Object.keys(EVENTS) as NotifyEvent[]).filter((e) => EVENTS[e].text))(
+    '%s: its text never tells the reader to tap',
+    (event) => {
+      const text = (EVENTS[event].text as (s: typeof settings, d: unknown) => string)(settings, samples[event])
+      expect(text).not.toMatch(/\btap\b/i)
+    }
+  )
 
   it('no event pushes for an SMS-only message', async () => {
     db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)

@@ -940,6 +940,81 @@ describe('the day-before reminder for a visit booked or moved onto tomorrow afte
     error.mockRestore()
   })
 
+  // Everything after the commit is announcement: a database error there must
+  // not turn a booking that already stands into a 500 the client retries.
+  describe('a re-read after the commit that throws still answers booked (issue #124)', () => {
+    const dbDown = (when: (args: { select?: Record<string, unknown> }) => boolean) =>
+      db.booking.findUnique.mockImplementation((async (args: { where: { id?: string }; select?: Record<string, unknown> }) => {
+        if (!args.where.id) return null
+        if (when(args)) throw new Error('db down')
+        if (args.select?.client) return { status: latestStatus, date: latestDate, client: { status: clientStatus } }
+        return { status: latestStatus, changeCount: latestChangeCount }
+      }) as never)
+
+    it("the reminder's re-read: booked, confirmed, no reminder, the error logged", async () => {
+      vi.mocked(now).mockReturnValue(LATE)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      dbDown((args) => Boolean(args.select?.client))
+
+      expect(await book({ date: TOMORROW })).toMatchObject({ ok: true, booking: { id: 'bk_new' } })
+      expect(vi.mocked(notify).mock.calls.map(([, e]) => e)).toContain('booking_confirmed')
+      expect(reminderCalls()).toEqual([])
+      expect(error).toHaveBeenCalled()
+      error.mockRestore()
+    })
+
+    it('the still-booked re-read before the confirmation: booked, the error logged', async () => {
+      vi.mocked(now).mockReturnValue(LATE)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      dbDown((args) => args.select?.status === true && !args.select?.client)
+
+      expect(await book({ date: TOMORROW })).toMatchObject({ ok: true, booking: { id: 'bk_new' } })
+      // Unknown whether the visit still stands, so nothing is announced.
+      expect(notify).not.toHaveBeenCalled()
+      expect(notifyOwner).not.toHaveBeenCalled()
+      expect(error).toHaveBeenCalled()
+      error.mockRestore()
+    })
+
+    it('the latest-change re-read after a move: moved, the error logged', async () => {
+      vi.mocked(now).mockReturnValue(EVENING)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      db.booking.findFirst.mockResolvedValue({ ...karaTomorrow, date: PLUS5 } as never)
+      db.booking.count.mockResolvedValue(1)
+      db.booking.findUnique.mockImplementation((async (args: { select?: Record<string, unknown> }) => {
+        if (args.select?.changeCount || args.select?.client) throw new Error('db down')
+        return null
+      }) as never)
+
+      expect(await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: TOMORROW })).toMatchObject({
+        ok: true,
+        booking: { id: 'bk_kara_tomorrow', date: TOMORROW },
+      })
+      // Unknown whether this change is still the latest, so nothing is announced.
+      expect(notify).not.toHaveBeenCalled()
+      expect(notifyOwner).not.toHaveBeenCalled()
+      expect(error).toHaveBeenCalled()
+      error.mockRestore()
+    })
+
+    it("the reminder's re-read after a move onto tomorrow: moved, the error logged", async () => {
+      vi.mocked(now).mockReturnValue(EVENING)
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      db.booking.findFirst.mockResolvedValue({ ...karaTomorrow, date: PLUS5 } as never)
+      db.booking.count.mockResolvedValue(1)
+      db.booking.findUnique.mockImplementation((async (args: { select?: Record<string, unknown> }) => {
+        if (args.select?.client) throw new Error('db down')
+        return args.select?.changeCount ? { changeCount: latestChangeCount, status: latestStatus } : null
+      }) as never)
+
+      expect(await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: TOMORROW })).toMatchObject({ ok: true })
+      expect(vi.mocked(notify).mock.calls.map(([, e]) => e)).toContain('booking_changed')
+      expect(reminderCalls()).toEqual([])
+      expect(error).toHaveBeenCalled()
+      error.mockRestore()
+    })
+  })
+
   describe('changeBooking', () => {
     beforeEach(() => {
       db.booking.findFirst.mockResolvedValue({ ...karaTomorrow, date: PLUS5 } as never)

@@ -985,7 +985,7 @@ or rename needs a written plan and the owner's OK.
   `notify(userId | {phone}, event, {key, data})` → push to each device token
   (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
   null. Owner alerts are push (and text only for the request card, the
-  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md); the nudge and the briefing texts have their own words, [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)), and none is sent about the demo account.
+  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md); the nudge and the briefing texts have their own words, [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md), and so does the request card's, [ADR 0108](adrs/0108-request-card-text-in-its-own-words.md)), and none is sent about the demo account.
   Yoyo's message reply is a push, or a short "replied to your message" text
   when the client has no device ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)); the
   demo account itself is never texted. The
