@@ -33,7 +33,7 @@ describe('identityHmac', () => {
 
   it('takes a provider sub as given: it is opaque and case-sensitive', () => {
     expect(identityHmac('apple', ' 001234.abcDEF ')).toBe(hmac('test-identity-key', ' 001234.abcDEF '))
-    expect(identityHmac('google', 'Sub1')).not.toBe(identityHmac('google', 'sub1'))
+    expect(identityHmac('apple', 'Sub1')).not.toBe(identityHmac('apple', 'sub1'))
   })
 
   it('depends on the key, so a database read alone cannot reverse a phone', () => {
@@ -59,7 +59,6 @@ describe('candidatesFor', () => {
         phone: '555-555-0105',
         emails: ['rae@example.com', 'RAE@example.com ', 'relay@privaterelay.appleid.com'],
         apple: 'apple-sub',
-        google: 'google-sub',
       }),
     ).toEqual([
       { kind: 'phone', valueHmac: hmac('test-identity-key', '+15555550105') },
@@ -67,13 +66,18 @@ describe('candidatesFor', () => {
       { kind: 'email', valueHmac: hmac('test-identity-key', 'rae@example.com') },
       { kind: 'email', valueHmac: hmac('test-identity-key', 'relay@privaterelay.appleid.com') },
       { kind: 'apple', valueHmac: hmac('test-identity-key', 'apple-sub') },
-      { kind: 'google', valueHmac: hmac('test-identity-key', 'google-sub') },
     ])
+  })
+
+  // Sign in with Apple is the only provider (ADR 0110). A caller still
+  // passing a google sub (an old account row) must not produce a candidate.
+  it('ignores a google sub', () => {
+    expect(candidatesFor({ google: 'google-sub' } as never)).toEqual([])
   })
 
   it('skips what is missing, blank or not a phone number', () => {
     expect(candidatesFor({})).toEqual([])
-    expect(candidatesFor({ phone: 'n/a', emails: ['', '  '], apple: null, google: '' })).toEqual([])
+    expect(candidatesFor({ phone: 'n/a', emails: ['', '  '], apple: null })).toEqual([])
   })
 
   it('feeds membership.isBlocked, which never sees plaintext', () => {

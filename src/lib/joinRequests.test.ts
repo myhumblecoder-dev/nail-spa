@@ -272,16 +272,29 @@ describe('submitJoinRequest: filtered outcomes', () => {
 
   it('a blocked sign-in account is FILTERED', async () => {
     mockPrisma.account.findMany.mockResolvedValue([
-      { provider: 'google', providerAccountId: 'g-sub-1', email: 'other@example.com' },
+      { provider: 'apple', providerAccountId: 'a-sub-1', email: 'other@example.com' },
     ] as never)
     mockPrisma.blockedIdentity.findMany.mockResolvedValue([
-      { kind: 'google', valueHmac: identityHmac('google', 'g-sub-1') },
+      { kind: 'apple', valueHmac: identityHmac('apple', 'a-sub-1') },
     ] as never)
     await expectFiltered()
     const where = mockPrisma.blockedIdentity.findMany.mock.calls[0][0] as unknown as {
       where: { OR: { kind: string }[] }
     }
-    expect(where.where.OR.map((c) => c.kind).sort()).toEqual(['email', 'email', 'google', 'phone'])
+    expect(where.where.OR.map((c) => c.kind).sort()).toEqual(['apple', 'email', 'email', 'phone'])
+  })
+
+  // Sign in with Apple is the only provider (ADR 0110): a legacy Google
+  // account row is not a sign-in identity any more, so no google candidate.
+  it('builds no google candidate from a legacy Google account', async () => {
+    mockPrisma.account.findMany.mockResolvedValue([
+      { provider: 'google', providerAccountId: 'g-sub-1', email: null },
+    ] as never)
+    await submitJoinRequest(nina, body(), NOW, IP)
+    const where = mockPrisma.blockedIdentity.findMany.mock.calls[0][0] as unknown as {
+      where: { OR: { kind: string }[] }
+    }
+    expect(where.where.OR.map((c) => c.kind)).not.toContain('google')
   })
 
   it('over the IP limit is FILTERED even with the right phrase', async () => {

@@ -17,7 +17,6 @@ const V1_DIR = dirname(fileURLToPath(import.meta.url))
 // signed-out friend opens from a text.
 const EXEMPT: Record<string, string[]> = {
   'auth/apple/route.ts': ['POST'],
-  'auth/google/route.ts': ['POST'],
   'invites/preview/route.ts': ['POST'],
 }
 

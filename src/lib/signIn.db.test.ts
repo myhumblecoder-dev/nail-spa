@@ -56,7 +56,7 @@ describe('signInWithIdentity (database)', () => {
   })
 
   it(`gives ${RACERS} concurrent first sign-ins one user and one account`, async () => {
-    const identity = { provider: 'google' as const, sub: sub('race') }
+    const identity = { provider: 'apple' as const, sub: sub('race') }
     const results = await Promise.all(Array.from({ length: RACERS }, () => signInWithIdentity(identity)))
 
     const ids = new Set(results.map((r) => (r.kind === 'user' ? r.userId : 'blocked')))
@@ -73,23 +73,23 @@ describe('signInWithIdentity (database)', () => {
 
   it('creates nothing for a blocked sub with no account', async () => {
     const blocked = sub('blocked')
-    await prisma.blockedIdentity.create({ data: { kind: 'google', valueHmac: identityHmac('google', blocked), name: RUN } })
+    await prisma.blockedIdentity.create({ data: { kind: 'apple', valueHmac: identityHmac('apple', blocked), name: RUN } })
     const before = await prisma.user.count()
 
-    await expect(signInWithIdentity({ provider: 'google', sub: blocked })).resolves.toEqual({ kind: 'blocked' })
+    await expect(signInWithIdentity({ provider: 'apple', sub: blocked })).resolves.toEqual({ kind: 'blocked' })
     expect(await prisma.user.count()).toBe(before)
   })
 
   it("refuses a new sub carrying Rae's blocked email", async () => {
     await expect(
-      signInWithIdentity({ provider: 'google', sub: sub('rae-again'), email: 'Rae@Example.com', emailVerified: true })
+      signInWithIdentity({ provider: 'apple', sub: sub('rae-again'), email: 'Rae@Example.com', emailVerified: true })
     ).resolves.toEqual({ kind: 'blocked' })
   })
 })
 
 describe('unverified email claims (database)', () => {
   it("lets an unverified claim of Rae's email through as an ordinary new user, storing no email", async () => {
-    const result = await signInWithIdentity({ provider: 'google', sub: sub('mallory'), email: 'rae@example.com', emailVerified: false })
+    const result = await signInWithIdentity({ provider: 'apple', sub: sub('mallory'), email: 'rae@example.com', emailVerified: false })
     expect(result.kind).toBe('user')
     const user = await prisma.user.findUniqueOrThrow({
       where: { id: (result as { userId: string }).userId },

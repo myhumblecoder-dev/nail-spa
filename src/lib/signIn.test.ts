@@ -59,13 +59,13 @@ describe('signInWithIdentity', () => {
     mockPrisma.account.findUnique.mockResolvedValue(null)
     mockPrisma.user.create.mockResolvedValue({ id: 'u-new' } as never)
 
-    await signInWithIdentity({ provider: 'google', sub: 'g-9' }, { fullName: '   ' })
+    await signInWithIdentity({ provider: 'apple', sub: 'g-9' }, { fullName: '   ' })
     expect(mockPrisma.user.create).toHaveBeenCalledWith({
       data: {
         status: 'PENDING',
         name: null,
         email: null,
-        accounts: { create: { provider: 'google', providerAccountId: 'g-9', email: null } },
+        accounts: { create: { provider: 'apple', providerAccountId: 'g-9', email: null } },
       },
       select: { id: true },
     })
@@ -74,7 +74,7 @@ describe('signInWithIdentity', () => {
   it("returns the existing user for a known (provider, sub) and creates nothing", async () => {
     mockPrisma.account.findUnique.mockResolvedValue({ user: kara } as never)
 
-    await expect(signInWithIdentity({ provider: 'google', sub: 'g-1' }, { fullName: 'Someone Else' })).resolves.toEqual({
+    await expect(signInWithIdentity({ provider: 'apple', sub: 'g-1' }, { fullName: 'Someone Else' })).resolves.toEqual({
       kind: 'user',
       userId: 'persona_l1',
     })
@@ -95,7 +95,7 @@ describe('signInWithIdentity', () => {
     mockPrisma.user.create.mockResolvedValue({ id: 'u-new' } as never)
 
     await expect(
-      signInWithIdentity({ provider: 'google', sub: 'g-new', email: 'kara@example.com', emailVerified: true })
+      signInWithIdentity({ provider: 'apple', sub: 'g-new', email: 'kara@example.com', emailVerified: true })
     ).resolves.toEqual({ kind: 'user', userId: 'u-new' })
     // Only (provider, sub) is ever looked up.
     expect(mockPrisma.account.findUnique).toHaveBeenCalledTimes(1)
@@ -136,10 +136,10 @@ describe('signInWithIdentity', () => {
     mockPrisma.blockedIdentity.findMany.mockImplementation((async (args: { where: { OR: { kind: string }[] } }) =>
       args.where.OR.filter((c) => c.kind === 'email')) as never)
 
-    const mallory = { provider: 'google' as const, sub: 'g-mallory', email: 'alice@example.com', emailVerified: false }
+    const mallory = { provider: 'apple' as const, sub: 'g-mallory', email: 'alice@example.com', emailVerified: false }
     await expect(signInWithIdentity(mallory)).resolves.toEqual({ kind: 'user', userId: 'u-mallory' })
     expect(mockPrisma.blockedIdentity.findMany).toHaveBeenCalledWith({
-      where: { OR: [{ kind: 'google', valueHmac: identityHmac('google', 'g-mallory') }] },
+      where: { OR: [{ kind: 'apple', valueHmac: identityHmac('apple', 'g-mallory') }] },
       select: { kind: true, valueHmac: true },
     })
     expect(mockPrisma.user.create).toHaveBeenCalledWith({
@@ -147,7 +147,7 @@ describe('signInWithIdentity', () => {
         status: 'PENDING',
         name: null,
         email: null,
-        accounts: { create: { provider: 'google', providerAccountId: 'g-mallory', email: null } },
+        accounts: { create: { provider: 'apple', providerAccountId: 'g-mallory', email: null } },
       },
       select: { id: true },
     })
@@ -161,7 +161,7 @@ describe('signInWithIdentity', () => {
     ] as never)
 
     await expect(
-      signInWithIdentity({ provider: 'google', sub: 'g-x', email: 'rae@example.com' })
+      signInWithIdentity({ provider: 'apple', sub: 'g-x', email: 'rae@example.com' })
     ).resolves.toEqual({ kind: 'user', userId: 'u-new' })
   })
 
@@ -180,16 +180,16 @@ describe('signInWithIdentity', () => {
   it('refuses a blocked identity even on an account whose user is not removed', async () => {
     mockPrisma.account.findUnique.mockResolvedValue({ user: kara } as never)
     mockPrisma.blockedIdentity.findMany.mockResolvedValue([
-      { kind: 'google', valueHmac: identityHmac('google', 'g-1') },
+      { kind: 'apple', valueHmac: identityHmac('apple', 'g-1') },
     ] as never)
 
-    await expect(signInWithIdentity({ provider: 'google', sub: 'g-1' })).resolves.toEqual({ kind: 'blocked' })
+    await expect(signInWithIdentity({ provider: 'apple', sub: 'g-1' })).resolves.toEqual({ kind: 'blocked' })
   })
 
   it('never signs into a deleted tombstone', async () => {
     mockPrisma.account.findUnique.mockResolvedValue({ user: { id: 'u-dead', status: 'DELETED', name: null } } as never)
 
-    await expect(signInWithIdentity({ provider: 'google', sub: 'g-1' })).resolves.toEqual({ kind: 'blocked' })
+    await expect(signInWithIdentity({ provider: 'apple', sub: 'g-1' })).resolves.toEqual({ kind: 'blocked' })
   })
 
   it('on a concurrent first sign-in (P2002) returns the user the other request created', async () => {

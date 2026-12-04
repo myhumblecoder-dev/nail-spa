@@ -25,7 +25,6 @@ function normalise(kind: BlockKind, value: string): string | null {
       return normalizeEmail(value) || null
     // A provider `sub` is opaque: its exact bytes are the identity.
     case 'apple':
-    case 'google':
       return value || null
   }
 }
@@ -40,18 +39,16 @@ export type Identities = {
   phone?: string | null
   emails?: (string | null | undefined)[]
   apple?: string | null
-  google?: string | null
 }
 
-// Every identity the person presents, so a fresh Google account cannot slip
-// past a blocked phone. Missing or unusable values are skipped: a value that
+// Every identity the person presents, so a fresh Apple ID cannot slip past a
+// blocked phone or email. Missing or unusable values are skipped: a value that
 // does not normalise can never have been stored.
 export function candidatesFor(identities: Identities): BlockEntry[] {
   const raw: [BlockKind, string | null | undefined][] = [
     ['phone', identities.phone],
     ...(identities.emails ?? []).map((e): [BlockKind, string | null | undefined] => ['email', e]),
     ['apple', identities.apple],
-    ['google', identities.google],
   ]
   const seen = new Set<string>()
   const out: BlockEntry[] = []

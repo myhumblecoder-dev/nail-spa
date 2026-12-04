@@ -144,8 +144,10 @@ export function normalizeEmail(input: string): string {
   return input.trim().toLowerCase()
 }
 
-// The kinds BlockedIdentity.kind holds (prisma/schema.prisma, ADR 0039).
-export type BlockKind = 'phone' | 'email' | 'apple' | 'google'
+// The kinds we write and check (prisma/schema.prisma, ADR 0039). Old 'google'
+// rows may still sit in BlockedIdentity; nothing presents that kind any more
+// (ADR 0110), so they never match.
+export type BlockKind = 'phone' | 'email' | 'apple'
 export type BlockEntry = { kind: BlockKind; valueHmac: string }
 
 // Pure set membership. Callers normalise (normalizePhone/normalizeEmail; provider subs are
