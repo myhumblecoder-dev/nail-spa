@@ -1148,7 +1148,7 @@ first. Session token in the Keychain,
 | Pure rules | Vitest | `membership.ts` (stages, depth, canInvite), `availability.ts` (slots, end-by-14:00, window from tomorrow), `studioTime.ts` (DST), `nameMatch.ts`, `rates()`, invite hashing |
 | Routes | Vitest, `vi.mock('@/lib/db')` / `vi.mock('@/lib/apiAuth')` (Roughly `devices/route.test.ts` pattern) | 401/403/404 shapes, body never chooses the owner of a write, `409 day_taken` on `P2002`, no-enumeration responses identical |
 | Leak guards | Vitest | Every `owner/**/route.ts` handler calls `requireOwner`; client DTO keys exclude owner fields |
-| Database | Local Docker Postgres, opt-in (`pnpm test:db`) | The `dayHold` unique index under two concurrent inserts — the one invariant a mock cannot prove |
+| Database | Real Postgres (`pnpm test:db`): the local Docker one, and a service container in CI's `db` job | What a mock cannot prove: the `dayHold` unique index under concurrent inserts, the phone-claim advisory lock, owner bootstrap, cron jobs and reminders on real rows |
 | Guards | Vitest | Dev routes 404 in production; fake providers refused in production; seed refuses non-localhost |
 | iOS unit | XCTest | Route parsing, stage → screen, slot/date formatting in the studio zone, `APIClient` against a stub `URLProtocol` |
 | iOS end to end | XCUITest against the local stack (§14.8) | One smoke test per flow, via `scripts/ios-test.sh ui` |
@@ -1159,7 +1159,12 @@ CI (mirrors Roughly):
   both; `paths-ignore: ios/**, .github/workflows/ios.yml`; Node 24, pnpm from
   `packageManager`, dummy `DATABASE_URL` for `prisma generate`; runs
   `pnpm install --frozen-lockfile`, `lint`, `build`, `typecheck`,
-  `pnpm exec vitest run` (not `pnpm test -- --run`; Roughly lesson).
+  `pnpm exec vitest run` (not `pnpm test -- --run`; Roughly lesson). A
+  second job, `db` (ADR 0106), runs beside it on the same triggers: a
+  `postgres:16` service container with a healthcheck, a literal `localhost`
+  `DATABASE_URL` checked by `assertLocalDatabase` before anything runs, dummy
+  CI-only values for the variables the tests read (no secrets, no Vercel or
+  Neon URL), then `pnpm db:push`, `pnpm db:seed`, `pnpm test:db`.
 - `.github/workflows/ios.yml` — the exact inverse paths, plus
   `scripts/ios-test.sh` (it drives the job); `macos-26`; `brew install
   xcodegen`, then `scripts/ios-test.sh unit` (`xcodegen generate`, the first
@@ -1175,6 +1180,7 @@ CI (mirrors Roughly):
 
 ```bash
 pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run
+pnpm test:db                  # also run by CI's db job; against your own database
 scripts/ios-test.sh unit      # every iOS change
 scripts/ios-test.sh ui        # iOS flow changes, and API changes a flow uses
 ```

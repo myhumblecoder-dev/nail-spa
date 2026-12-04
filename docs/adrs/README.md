@@ -76,7 +76,7 @@ link to it.
 | [0059](0059-localhost-only-seed-fictional-numbers.md) | The seed runs only against localhost and uses fictional phone numbers | Accepted | Process |
 | [0060](0060-tdd-red-green-refactor.md) | Test-driven development: red, green, refactor | Accepted | Process |
 | [0061](0061-branch-flow-no-branch-protection.md) | Branch flow feature → develop → main, without branch protection | Accepted | Process |
-| [0062](0062-ci-split-server-and-ios.md) | Two path-filtered CI workflows; iOS CI runs unit tests only | Accepted | Process |
+| [0062](0062-ci-split-server-and-ios.md) | Two path-filtered CI workflows; iOS CI runs unit tests only | Accepted; amended by 0106 | Process |
 | [0063](0063-role-agents-independent-reviewer.md) | Role agents do the work; an independent reviewer gates merges to develop | Accepted | Process |
 | [0064](0064-client-home-my-appointment.md) | The client home is "My appointment"; booking is a flow, not a tab | Accepted | UX |
 | [0065](0065-owner-tabs.md) | Owner tabs: Today, Calendar, People, Messages, Settings | Accepted | UX |
@@ -113,3 +113,4 @@ link to it.
 | [0101](0101-ios-join-form-checks-body-rules-and-vouch-card-opens-confirmation.md) | iOS Door 2: the join form checks the server's body rules only; a vouch card opens the confirmation screen; answered, sorted and refused answers have fixed copy | Accepted | Auth & security |
 | [0102](0102-evening-briefing-facts-notes-and-rebuild.md) | The evening briefing: code-computed facts narrated, notes appended verbatim, rebuilt when read so it never goes stale, and its own words as a text | Accepted | Integrations |
 | [0104](0104-twilio-rest-providers-build-check-and-stop-settles.md) | Twilio over REST with `fetch`, its variables checked by the production build; a STOP settles the text instead of failing the notice | Accepted | Integrations |
+| [0106](0106-ci-runs-database-tests-in-a-service-container.md) | CI runs the database tests in a `db` job against a throwaway Postgres service container; nothing else is reachable | Accepted | Process |
