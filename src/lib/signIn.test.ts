@@ -84,6 +84,41 @@ describe('signInWithIdentity', () => {
     })
   })
 
+  // The fullName is unsigned request text and becomes the name Yoyo's pushes
+  // quote, so it passes personName or is not kept (AGENTS.md; review of #147).
+  it.each([
+    ['a bidi override', 'Nina‮krap'],
+    ['a URL', 'Visit evil.example'],
+    ['digits', 'Nina 555 0199'],
+    ['a line break', 'Nina\nPark'],
+  ])('stores no name when fullName carries %s, so the terms screen asks', async (_label, fullName) => {
+    mockPrisma.account.findUnique.mockResolvedValue(null)
+    mockPrisma.user.create.mockResolvedValue({ id: 'u-new' } as never)
+
+    await signInWithIdentity(nina, { fullName })
+    expect(mockPrisma.user.create.mock.calls[0][0]).toMatchObject({ data: { name: null } })
+  })
+
+  it('keeps an ordinary name, accents, apostrophes and one-letter names included', async () => {
+    mockPrisma.account.findUnique.mockResolvedValue(null)
+    mockPrisma.user.create.mockResolvedValue({ id: 'u-new' } as never)
+
+    for (const fullName of ["Siobhán O'Neil", 'N']) {
+      await signInWithIdentity(nina, { fullName })
+    }
+    expect(mockPrisma.user.create.mock.calls.map(([arg]) => (arg as { data: { name: string } }).data.name)).toEqual([
+      "Siobhán O'Neil",
+      'N',
+    ])
+  })
+
+  it('never fills a returning user’s missing name with an unsafe fullName', async () => {
+    mockPrisma.account.findUnique.mockResolvedValue({ user: { ...kara, name: null } } as never)
+
+    await signInWithIdentity({ provider: 'apple', sub: 'x' }, { fullName: 'Kara‮eel' })
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+  })
+
   it("returns the existing user for a known (provider, sub) and creates nothing", async () => {
     mockPrisma.account.findUnique.mockResolvedValue({ user: kara } as never)
 
@@ -305,6 +340,15 @@ describe('signInWithIdentity: owner bootstrap', () => {
     firstSignIn()
 
     await expect(signInWithIdentity(nina, { now: AT })).resolves.toEqual({ kind: 'user', userId: 'u-yoyo' })
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled()
+    expect(promoted()).toBe(false)
+  })
+
+  it('never promotes a verified email that folds onto OWNER_EMAIL only through Unicode (U+212A)', async () => {
+    vi.stubEnv('OWNER_EMAIL', 'kara@example.com')
+    firstSignIn()
+
+    await signInWithIdentity({ ...yoyo, email: 'Kara@example.com' }, { now: AT })
     expect(mockPrisma.$transaction).not.toHaveBeenCalled()
     expect(promoted()).toBe(false)
   })

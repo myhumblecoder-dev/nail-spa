@@ -235,7 +235,7 @@ Rules: no autocomplete or suggestions on the name fields (no enumeration); no in
 
 ### 4.2a Terms and your name
 
-*Per ADR 0110.* The name comes from Apple's `fullName` at first sign-in. If Apple didn't give one, the Terms screen shows a required **Your name** field above **I agree**, prefilled with any name the server already holds; it is saved with `PATCH /api/v1/me` before the terms are accepted, and must pass the person-name rule (`bad_name` shows inline under the field). The invite's "Who's this for?" label is never used as the member's name. A `409 terms_changed` reloads the terms with the app's own copy (§6.3; ADR 0107's surviving rule).
+*Per ADR 0110.* The name comes from Apple's `fullName` at first sign-in. If Apple didn't give one, the Terms screen shows a required **Your name** field above **I agree**, prefilled with any name the server already holds; it is saved with `PATCH /api/v1/me` before the terms are accepted, and must pass the person-name rule (`bad_name` shows inline under the field). The server enforces the order: accepting while the name is still null is `409 needs_name`, which the app answers by showing the name field. A name Apple sent that fails the person-name rule (a link, digits, a bidi character) is not kept, so the field shows for that person too. The invite's "Who's this for?" label is never used as the member's name. A `409 terms_changed` reloads the terms with the app's own copy (§6.3; ADR 0107's surviving rule).
 
 ### 4.3 Member confirmation ("Kara Lee says she knows you…")
 

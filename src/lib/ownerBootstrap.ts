@@ -18,7 +18,9 @@ export type OwnerConfig = { email: string | null; appleSub: string | null }
 
 /** The two variables, normalised; unset or blank is null, which matches nothing. */
 export function ownerConfig(env: Record<string, string | undefined>): OwnerConfig {
-  const email = env.OWNER_EMAIL ? normalizeEmail(env.OWNER_EMAIL) : ''
+  // A non-ASCII OWNER_EMAIL matches nobody (isAscii, below): checked before
+  // lower-casing, which could fold it into an ASCII address.
+  const email = env.OWNER_EMAIL && isAscii(env.OWNER_EMAIL) ? normalizeEmail(env.OWNER_EMAIL) : ''
   const appleSub = env.OWNER_APPLE_SUB?.trim() ?? ''
   return { email: email || null, appleSub: appleSub || null }
 }
@@ -34,7 +36,14 @@ export function isOwnerIdentity(
 ): boolean {
   if (config.appleSub && who.sub === config.appleSub) return true
   if (!config.email) return false
-  return who.emails.some((e) => !!e && normalizeEmail(e) === config.email)
+  return who.emails.some((e) => !!e && isAscii(e) && normalizeEmail(e) === config.email)
+}
+
+// ASCII only, before lower-casing: Unicode case mapping folds other letters
+// onto ASCII ones (U+212A KELVIN SIGN becomes "k"), which would let a
+// different address match OWNER_EMAIL.
+function isAscii(s: string): boolean {
+  return /^[\x00-\x7F]*$/.test(s)
 }
 
 // Only someone who can still be admitted. A removed member stays removed, and

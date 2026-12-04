@@ -151,6 +151,8 @@ sign-in or `POST /api/dev/signin`):
 ```bash
 curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
   -d "{\"identityToken\":\"$(kit apple 001.noname)\"}"                 # me.name null, me.stage "needs_terms"
+curl -s localhost:3000/api/v1/terms/accept -H 'content-type: application/json' \
+  -H "authorization: Bearer $T" -d '{"version":1}'                       # 409 {"error":"needs_name"}
 curl -s -X PATCH localhost:3000/api/v1/me -H 'content-type: application/json' \
   -H "authorization: Bearer $T" -d '{"name":"Lee Wong"}'                 # me.name "Lee Wong", still "needs_terms"
 curl -s localhost:3000/api/v1/terms/accept -H 'content-type: application/json' \

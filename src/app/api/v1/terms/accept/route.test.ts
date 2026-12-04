@@ -149,6 +149,29 @@ describe('POST /api/v1/terms/accept', () => {
     expect((await res.json()).stage).toBe('needs_door')
   })
 
+  // The server, not only the app, makes sure nobody is admitted nameless
+  // (review of #147): the terms screen saves the name with PATCH /me first.
+  it('is 409 needs_name while the caller has no name, storing nothing', async () => {
+    signedIn({ ...nina, name: null })
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(409)
+    await expect(res.json()).resolves.toEqual({ error: 'needs_name' })
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('accepts once the name is saved (PATCH /me, then accept)', async () => {
+    signedIn({ ...nina, name: null })
+    expect((await post({ version: 1 })).status).toBe(409)
+
+    // The next request reads the session row again, now with the name.
+    signedIn({ ...nina, name: 'Nina Park' })
+    stored({ ...meRow(nina, 1), name: 'Nina Park' })
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ name: 'Nina Park', stage: 'needs_door' })
+  })
+
   it.each([
     ['no body', ''],
     ['not JSON', '{version'],

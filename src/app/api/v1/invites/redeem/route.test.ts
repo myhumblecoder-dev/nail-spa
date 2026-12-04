@@ -93,6 +93,12 @@ describe('POST /api/v1/invites/redeem', () => {
     expect([res.status, (await res.json()).error]).toEqual([409, 'needs_terms'])
   })
 
+  it('without a name: 409 needs_name (review of #147)', async () => {
+    mockRedeem.mockResolvedValue({ kind: 'needs_name' })
+    const res = await redeem({ code: DEV })
+    expect([res.status, (await res.json()).error]).toEqual([409, 'needs_name'])
+  })
+
   it('a body without a string code is 400 invalid_body', async () => {
     for (const body of [{}, { code: 7 }, 'nope']) {
       const res = await redeem(body)

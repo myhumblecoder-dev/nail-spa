@@ -34,14 +34,17 @@ let termsVersion = 1
 let memberId = ''
 let seq = 0
 
-async function requester() {
+// At needs_door: terms accepted and a name (terms/accept needs one). The
+// phone is only so the approval's welcome text has somewhere to go until
+// S5a makes every notice a push and an in-app record.
+async function requester(name: string | null = 'Test Requester') {
   seq += 1
   return prisma.user.create({
     data: {
       id: `${RUN}-req-${seq}`,
       status: 'PENDING',
+      name,
       phone: `+1999${String(process.pid).slice(-4).padStart(4, '0')}${String(seq).padStart(3, '0')}`,
-      phoneVerifiedAt: NOW,
       termsVersion,
       termsAcceptedAt: NOW,
     },
@@ -76,6 +79,13 @@ afterAll(async () => {
 })
 
 describe('submitJoinRequest (Postgres)', () => {
+  it('a requester with no name stores nothing and counts nothing (review of #147)', async () => {
+    const u = await requester(null)
+    expect(await submitJoinRequest(u, body(), NOW, ip(90))).toEqual({ stage: 'needs_door', asks: [], needsName: true })
+    expect(await prisma.joinRequest.findUnique({ where: { requesterId: u.id } })).toBeNull()
+    expect(await prisma.rateLimit.count({ where: { key: { contains: ip(90) } } })).toBe(0)
+  })
+
   it('stores a CONFIRMING request with its deadline and one row per name', async () => {
     const u = await requester()
     const result = await submitJoinRequest(u, body(), NOW, ip(1))

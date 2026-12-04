@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { candidatesFor, findBlocked } from '@/lib/blocklist'
 import { isBlocked } from '@/lib/membership'
+import { personName } from '@/lib/personName'
 import type { VerifiedIdentity } from '@/lib/identity'
 import { now as clockNow } from '@/lib/clock'
 import { bootstrapOwner, isOwnerIdentity, ownerConfig } from '@/lib/ownerBootstrap'
@@ -14,9 +15,12 @@ export type SignInResult = { kind: 'user'; userId: string } | { kind: 'blocked' 
 
 const ACCOUNT_USER = { user: { select: { id: true, status: true, name: true, email: true } } } as const
 
+// Apple's fullName reaches us as unsigned request text, and the name it
+// becomes is quoted in Yoyo's pushes. So it passes the same rule as a typed
+// name (personName: no digits, links, line breaks, bidi or invisible
+// characters), or it is not kept and the terms screen asks for one instead.
 function cleanName(fullName: string | null | undefined): string | null {
-  const name = fullName?.trim().replace(/\s+/g, ' ')
-  return name ? name : null
+  return personName(fullName, { min: 1 })
 }
 
 function findAccount(identity: VerifiedIdentity) {

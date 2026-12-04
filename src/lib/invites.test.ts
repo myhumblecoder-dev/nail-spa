@@ -307,6 +307,16 @@ describe('redeemInvite', () => {
     expect(db.$transaction).not.toHaveBeenCalled()
   })
 
+  // Nobody is admitted nameless (review of #147). Only a row that accepted
+  // terms before that rule can get here: terms/accept now needs a name.
+  it('is needs_name for a caller with no name, after the terms check, touching nothing', async () => {
+    const tx = runTx({ invite: devInvite, inviterRows: karaActive })
+    expect(await redeemInvite({ ...nina, name: null }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'needs_name' })
+    expect(await redeemInvite({ ...nina, name: null, termsVersion: null }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'needs_terms' })
+    expect(db.$transaction).not.toHaveBeenCalled()
+    expect(tx.invite.updateMany).not.toHaveBeenCalled()
+  })
+
   it('is invite_not_valid for an unknown code, writing and sending nothing', async () => {
     const tx = runTx({ invite: null as never, inviterRows: karaActive })
     expect(await redeemInvite(nina, 'bogus', NOW, CURRENT_TERMS)).toEqual({ kind: 'not_valid' })
@@ -370,9 +380,11 @@ describe('redeemInvite', () => {
       expect(mockNotifyOwner.mock.calls[0][1].data).toEqual({ memberId: nina.id, memberName: 'Someone', inviterName: 'a member' })
     })
 
-    it('a member with no name yet is "Someone"', async () => {
+    // A nameless member can't redeem any more (needs_name); a name stored
+    // before sign-in names were sanitised can still be unsafe.
+    it('a member whose stored name fails personName is "Someone"', async () => {
       runTx({ invite: devInvite, inviterRows: karaActive })
-      await redeemInvite({ ...nina, name: null }, CODE, NOW, CURRENT_TERMS)
+      await redeemInvite({ ...nina, name: 'Nina\u202Ekrap' }, CODE, NOW, CURRENT_TERMS)
       expect(mockNotifyOwner.mock.calls[0][1].data).toMatchObject({ memberName: 'Someone' })
     })
 

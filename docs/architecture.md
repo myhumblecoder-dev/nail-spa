@@ -230,11 +230,20 @@ the app (`credential.fullName`), also only the first time. So:
 - Identity is `(provider, sub)` on `Account`, never the email.
 - **Where the name comes from:** Apple's `fullName` at first authorization
   (the iOS app sends it with the token on every sign-in, and the server keeps
-  the first non-empty one). If it is missing, the terms screen asks for it:
-  required, prefilled with any name the server already holds, text-safe per
-  `personName` (1–60), and saved with `PATCH /api/v1/me` before accepting.
-  `Invite.inviteeName` is only the inviter's label, which Yoyo sees; redeem
-  never writes the name. There is no separate name stage.
+  the first one that passes `personName` with a minimum of 1; it is unsigned
+  request text that Yoyo's pushes quote, so a name with a bidi override, a
+  link, digits or a line break is not kept). If it is missing, the terms
+  screen asks for it: required, prefilled with any name the server already
+  holds, text-safe per `personName` (1–60), and saved with
+  `PATCH /api/v1/me` before accepting.
+- **The server enforces it**: `POST /api/v1/terms/accept` answers
+  `409 {error: "needs_name"}` while the caller's name is null, so the app
+  sends `PATCH /api/v1/me {name}` first, then accepts. Redeem and the join
+  request answer the same `409 needs_name` (both already need the terms, so
+  only a row that accepted them before this rule can reach it), so no path
+  admits a nameless member. `Invite.inviteeName` is only the inviter's
+  label, which Yoyo sees; redeem never writes the name. There is no separate
+  name stage: `me.stage` stays `needs_terms` and `me.name` is `null`.
 - If Apple sends no email for a brand-new `sub`, sign-in still succeeds.
   **Unlike Roughly, an email is not required**: the identity is the Apple
   `sub`.
@@ -446,7 +455,7 @@ binds in full.
 | `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. The terms screen uses it when `me.name` is null (§2.3) |
 | `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1). `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked in `after()`, once the answer is sent, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
-| `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
+| `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. `409 {error: "needs_name"}` while `me.name` is null: the app saves the name with `PATCH /api/v1/me` first (§2.3). Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
 
 There is no Google route, no web sign-in route, and no `phone/start` or
 `phone/check`.
@@ -458,11 +467,11 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked, unknown and removed-inviter codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs. `400 invalid_body` without a string code; `429 too_many_requests` over `invite-preview:ip` (30/h) |
-| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, terms accepted (else `409 needs_terms`), and an `ACTIVE` inviter. **The first redeemer wins**: no phone is compared, and the redeemer's name is left as it is. After the commit Yoyo gets an owner push naming the new member and the inviter (§9). An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change. Any failure (expired, used, revoked, unknown, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, terms accepted (else `409 needs_terms`), a name (else `409 needs_name`, §2.3), and an `ACTIVE` inviter. **The first redeemer wins**: no phone is compared, and the redeemer's name is left as it is. After the commit Yoyo gets an owner push naming the new member and the inviter (§9). An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change. Any failure (expired, used, revoked, unknown, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
 | `GET /api/v1/invites` | C | `{invites: [{id, name, state, expiresAt}]}` (`inviteDto`), newest first; state `sent` / `joined` / `expired` / `revoked` |
 | `POST /api/v1/invites` | C (depth < 2) | `{name}` → `201 {invite, link}`: returns the link once, for the share sheet. Nothing is sent. A `phone` key is ignored, not refused. `403 cannot_invite` (level 2), `400 bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). The row stores `toPhone: ""` (the column stays required, schema additive only) |
 | `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite → `200 {invite}`; anyone else's, used or unknown → one `404 not_found` |
-| `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}` |
+| `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}`. A caller whose own name is still null gets `409 needs_name` instead, before anything is counted or stored (§2.3; it depends only on their own row) |
 | `GET /api/v1/confirmations` | C | `{confirmations: [{id, requesterName, askedAt}]}`, oldest first: my unanswered asks on requests still `CONFIRMING` and before their deadline. Only the requester's name as typed; never the other named member, the phrase result or match confidence |
 | `GET /api/v1/confirmations/[id]` | C | `{id, requesterName, state}`; `state` is `answered` once I answered, else `closed` if the request left `CONFIRMING` or its deadline passed, else `open` ([ADR 0094](adrs/0094-vouch-answers-once-while-confirming.md)). Anyone else's id, or one whose request was deleted, is the same `404 not_found` |
 | `POST /api/v1/confirmations/[id]` | C | `{answer: YES/NO, note?}` (note ≤ 280, trimmed; only Yoyo reads it) → `200 {id, requesterName, state: "answered"}`. Only the matched member (`memberId` = caller, else `404 not_found`); `409 already_answered`; `409 closed` once sorted or past the deadline; `400 invalid_body`. The last matched answer moves the request to `WITH_OWNER` after the response (`maybeHandToOwner`) |

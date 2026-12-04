@@ -195,6 +195,14 @@ describe('POST /api/v1/join-request', () => {
     expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
   })
 
+  it('409 needs_name for a caller at needs_door with no name, asking nobody (review of #147)', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { ...nina, name: null }, via: 'bearer' } as never)
+    const res = await post(RIGHT)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'needs_name' })
+    expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
+  })
+
   it('400 missing_fields for an incomplete body', async () => {
     const res = await post({ phrase: 'babycakes', name: 'Nina Park', knownMembers: ['Kara Lee'] })
     expect(res.status).toBe(400)

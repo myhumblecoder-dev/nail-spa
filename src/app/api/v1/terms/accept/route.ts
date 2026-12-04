@@ -15,6 +15,7 @@ const NO_STORE = { 'cache-control': 'private, no-store' }
  * with `meDto`, so the client can render the next stage without a second
  * round trip. The version must be the current one: a client that showed older
  * text gets `409 terms_changed` with the version to fetch and show instead.
+ * A caller with no name yet gets `409 needs_name` and nothing is stored.
  */
 export async function POST(request: Request) {
   const user = await requireSignedIn(request)
@@ -36,6 +37,11 @@ export async function POST(request: Request) {
       { status: 409, headers: NO_STORE },
     )
   }
+
+  // Nobody is admitted nameless (review of #147): when Apple gave no name the
+  // terms screen saves one with PATCH /api/v1/me first (ADR 0110, ux §4.2a).
+  // Read from this request's session row, which PATCH has already updated.
+  if (!user.name) return Response.json({ error: 'needs_name' }, { status: 409, headers: NO_STORE })
 
   // A double tap or a racing request writes nothing: acceptTerms keeps the
   // first acceptance time. Either way, answer with the row as it now stands.

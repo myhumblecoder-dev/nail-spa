@@ -61,6 +61,7 @@ const IP = '203.0.113.7'
 const nina = {
   id: 'persona_newcomer',
   status: 'PENDING' as const,
+  name: 'Nina Park' as string | null,
   email: 'nina@example.com',
   termsVersion: 1,
 }
@@ -388,6 +389,21 @@ describe('submitJoinRequest: only from needs_door', () => {
     expect(await submitJoinRequest(user, body(), NOW, IP)).toEqual({ stage, asks: [] })
     expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
     expect(mockPrisma.rateLimit.upsert).not.toHaveBeenCalled()
+  })
+})
+
+// Nobody reaches Yoyo's cards nameless (review of #147). Reachable only by a
+// row that accepted terms before terms/accept needed a name.
+describe('submitJoinRequest: a name first', () => {
+  it('needs_door without a name → needsName, nothing written or counted', async () => {
+    expect(await submitJoinRequest({ ...nina, name: null }, body(), NOW, IP)).toEqual({
+      stage: 'needs_door',
+      asks: [],
+      needsName: true,
+    })
+    expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
+    expect(mockPrisma.rateLimit.upsert).not.toHaveBeenCalled()
+    expect(mockPrisma.blockedIdentity.findMany).not.toHaveBeenCalled()
   })
 })
 

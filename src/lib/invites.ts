@@ -139,6 +139,7 @@ export type RedeemResult =
   | { kind: 'admitted' }
   | { kind: 'already_member' }
   | { kind: 'needs_terms' }
+  | { kind: 'needs_name' }
   | { kind: 'not_valid' }
 
 // Thrown inside the transaction to roll it back; never escapes redeemInvite.
@@ -177,6 +178,9 @@ export async function redeemInvite(
     case 'active':
       return { kind: 'already_member' }
   }
+  // Nobody is admitted nameless (review of #147). terms/accept already needs
+  // a name, so only a row that accepted terms before that rule gets here.
+  if (!user.name) return { kind: 'needs_name' }
 
   let admitted: { inviteId: string; inviterName: string | null }
   try {
