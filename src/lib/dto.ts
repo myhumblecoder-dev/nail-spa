@@ -493,6 +493,7 @@ export const OWNER_REQUEST_SELECT = {
   // What computeFacts needs for a request with no stored card yet (CONFIRMING).
   confirmations: {
     select: {
+      id: true,
       namedAs: true,
       answer: true,
       note: true,

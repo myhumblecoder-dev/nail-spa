@@ -487,7 +487,9 @@ The invariants that matter:
   its tests cover the bound.
 - `invitedById` is permanent and owner-only. For an invite it is the inviter.
   For an **approved request** it is the **first member who confirmed YES**
-  (earliest `respondedAt`), with `joinedVia = REQUEST`, so the tree has no
+  (earliest `respondedAt`, a tie going to the lower `JoinConfirmation.id`;
+  the request card's `confirmedBy` uses the same order, `byFirstAnswer` in
+  `src/lib/requestCard.ts`), with `joinedVia = REQUEST`, so the tree has no
   orphans; Yoyo's UI shows "via request (confirmed by Kara Lee)". If nobody
   confirmed and Yoyo approves anyway, it is `null` and the UI shows "via
   request" ([ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)).

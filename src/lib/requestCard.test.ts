@@ -38,8 +38,8 @@ const input = (over: Partial<CardInput> = {}): CardInput => ({
   nameGiven: 'Priya Shah',
   deadlineAt: DEADLINE,
   confirmations: [
-    { namedAs: 'Kara Lee', member: kara, answer: 'YES', note: 'Gym friend, lovely.', respondedAt: NOW },
-    { namedAs: 'Jen S.', member: null, answer: null, note: null, respondedAt: null },
+    { id: 'c1', namedAs: 'Kara Lee', member: kara, answer: 'YES', note: 'Gym friend, lovely.', respondedAt: NOW },
+    { id: 'c2', namedAs: 'Jen S.', member: null, answer: null, note: null, respondedAt: null },
   ],
   removedNames: [],
   blockedNames: [],
@@ -68,8 +68,8 @@ describe('computeFacts', () => {
     const facts = computeFacts(
       input({
         confirmations: [
-          { namedAs: 'Kara Lee', member: kara, answer: 'YES', note: null, respondedAt: new Date('2026-12-02T14:00:00Z') },
-          { namedAs: 'Mia Chen', member: mia, answer: 'YES', note: null, respondedAt: new Date('2026-12-02T09:00:00Z') },
+          { id: 'c1', namedAs: 'Kara Lee', member: kara, answer: 'YES', note: null, respondedAt: new Date('2026-12-02T14:00:00Z') },
+          { id: 'c2', namedAs: 'Mia Chen', member: mia, answer: 'YES', note: null, respondedAt: new Date('2026-12-02T09:00:00Z') },
         ],
       }),
       NOW,
@@ -79,13 +79,22 @@ describe('computeFacts', () => {
     expect(facts.warnings).toEqual([])
   })
 
+  it('two YES answers in the same instant: confirmedBy is the lower confirmation id, whatever order the rows are in (#117)', () => {
+    const [a, b] = [
+      { id: 'conf_a', namedAs: 'Mia Chen', member: mia, answer: 'YES' as const, note: null, respondedAt: NOW },
+      { id: 'conf_b', namedAs: 'Kara Lee', member: kara, answer: 'YES' as const, note: null, respondedAt: NOW },
+    ]
+    expect(computeFacts(input({ confirmations: [a, b] }), NOW).confirmedBy).toEqual(mia)
+    expect(computeFacts(input({ confirmations: [b, a] }), NOW).confirmedBy).toEqual(mia)
+  })
+
   it('a NO, and silence past the deadline, are facts and warnings', () => {
     const facts = computeFacts(
       input({
         deadlineAt: NOW,
         confirmations: [
-          { namedAs: 'Kara Lee', member: kara, answer: 'NO', note: 'Never met her.', respondedAt: NOW },
-          { namedAs: 'Mia', member: mia, answer: null, note: null, respondedAt: null },
+          { id: 'c1', namedAs: 'Kara Lee', member: kara, answer: 'NO', note: 'Never met her.', respondedAt: NOW },
+          { id: 'c2', namedAs: 'Mia', member: mia, answer: null, note: null, respondedAt: null },
         ],
       }),
       NOW,
@@ -98,7 +107,7 @@ describe('computeFacts', () => {
 
   it('a member with no stored name is shown as she was named', () => {
     const facts = computeFacts(
-      input({ confirmations: [{ namedAs: 'Kara', member: { id: 'u1', name: null }, answer: 'YES', note: null, respondedAt: NOW }] }),
+      input({ confirmations: [{ id: 'c1', namedAs: 'Kara', member: { id: 'u1', name: null }, answer: 'YES', note: null, respondedAt: NOW }] }),
       NOW,
     )
     expect(facts.people[0].member).toEqual({ id: 'u1', name: 'Kara' })
@@ -134,8 +143,8 @@ describe('factLines and templateSummary', () => {
       input({
         deadlineAt: NOW,
         confirmations: [
-          { namedAs: 'Kara L.', member: kara, answer: 'NO', note: null, respondedAt: NOW },
-          { namedAs: 'Mia', member: mia, answer: null, note: null, respondedAt: null },
+          { id: 'c1', namedAs: 'Kara L.', member: kara, answer: 'NO', note: null, respondedAt: NOW },
+          { id: 'c2', namedAs: 'Mia', member: mia, answer: null, note: null, respondedAt: null },
         ],
       }),
       NOW,

@@ -21,7 +21,15 @@ import {
   type OwnerRequestDto,
   type OwnerRequestRow,
 } from '@/lib/dto'
-import { buildMissingCards, buildRequestCard, computeFacts, isCardFacts, type BuildResult, type CardFacts } from '@/lib/requestCard'
+import {
+  buildMissingCards,
+  buildRequestCard,
+  byFirstAnswer,
+  computeFacts,
+  isCardFacts,
+  type BuildResult,
+  type CardFacts,
+} from '@/lib/requestCard'
 import { emptyTally, noticeKey, owedKeys, tally, type NoticeTally } from '@/lib/notices'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
@@ -414,21 +422,20 @@ export function parseDecision(raw: unknown): { ok: true; decision: Decision } | 
   return parsed.success ? { ok: true, decision: parsed.data.decision } : { ok: false }
 }
 
-type Answered = { memberId: string | null; answer: 'YES' | 'NO' | null; respondedAt: Date | null }
+type Answered = { id: string; memberId: string | null; answer: 'YES' | 'NO' | null; respondedAt: Date | null }
 
 /**
  * Who an approved requester hangs under in the tree (ADR 0070): the member
- * whose YES came first, or null with no YES. A member whose account is gone
- * (memberId set null) cannot be anyone's inviter.
+ * whose YES came first, by the same order as the card's `confirmedBy`
+ * (byFirstAnswer: respondedAt, then id), or null with no YES. A confirmer who
+ * has since been removed or deleted her account still counts: deletion leaves
+ * a tombstone row, so her memberId stays and she remains the inviter, as she
+ * would for anyone she invited. Only a YES with no member (a name that matched
+ * nobody, or a row hard-deleted under SetNull) is skipped.
  */
 export function firstYes(confirmations: Answered[]): string | null {
-  let first: Answered | null = null
-  for (const c of confirmations) {
-    if (c.answer !== 'YES' || c.memberId === null) continue
-    const at = c.respondedAt?.getTime() ?? Infinity
-    if (!first || at < (first.respondedAt?.getTime() ?? Infinity)) first = c
-  }
-  return first?.memberId ?? null
+  const yeses = confirmations.filter((c) => c.answer === 'YES' && c.memberId !== null).sort(byFirstAnswer)
+  return yeses[0]?.memberId ?? null
 }
 
 export type DecisionRefusal =
@@ -478,7 +485,12 @@ const DECISION_HEAD = {
   status: true,
   decidedAt: true,
   requesterId: true,
-  confirmations: { select: { memberId: true, answer: true, respondedAt: true } },
+  // Read in first-YES order so the rows come back the same every time;
+  // firstYes still sorts them itself, so the choice never rests on collation.
+  confirmations: {
+    select: { id: true, memberId: true, answer: true, respondedAt: true },
+    orderBy: [{ respondedAt: 'asc' }, { id: 'asc' }],
+  },
 } satisfies Prisma.JoinRequestSelect
 
 /** Thrown inside the approve transaction so nothing it wrote survives. */
