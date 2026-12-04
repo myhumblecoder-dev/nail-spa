@@ -1,6 +1,6 @@
 # 0033. Verifying a mobile number by text code is required for everyone
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [PRD §7](../PRD.md#7-accounts-sign-in-and-terms), [architecture §2.5](../architecture.md#25-admission-state-machine), [0009](0009-invites-bound-to-mobile-number-no-email.md), [0031](0031-verified-phone-links-providers.md), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md)

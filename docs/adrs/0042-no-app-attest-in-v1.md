@@ -1,6 +1,6 @@
 # 0042. No App Attest in v1
 
-- Status: Accepted
+- Status: Accepted; the gates (no phone code, first-redeemer invite links) amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §8.3](../architecture.md#83-app-attest-not-in-v1)

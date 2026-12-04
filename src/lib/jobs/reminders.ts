@@ -1,6 +1,8 @@
-// The day-before reminder (architecture §6.2, ADRs 0068 and 0071): from 17:00
-// studio time, each client with a BOOKED visit tomorrow gets the one text that
-// carries the studio's address, and a push without it. Registered in
+// The day-before reminder (architecture §6.2, ADRs 0071, 0100 and 0110): from
+// 17:00 studio time, each client with a BOOKED visit tomorrow gets a text and a
+// push saying the address is in the app, where the address window opens at the
+// same hour (src/lib/addressWindow.ts). The reminder text still carries the
+// address until SMS is removed (ADR 0110); the push never does. Registered in
 // src/lib/jobs.ts with fromHour(17), so a late tick still sends it that
 // evening and a visit booked for tomorrow after 17:00 is reminded on the next
 // tick. A visit booked or moved onto tomorrow after 17:00 is also reminded
@@ -8,7 +10,8 @@
 // tick may already have run.
 //
 // This job never reads the address: notify() hands Settings to reminderText,
-// the only builder that prints it. Nothing here logs or returns message words.
+// the only message builder that prints it. Nothing here logs or returns
+// message words.
 
 import { prisma } from '@/lib/db'
 import { addDays } from '@/lib/booking'
@@ -16,9 +19,11 @@ import { getSettings } from '@/lib/settings'
 import { todayInStudio } from '@/lib/studioTime'
 import { notify } from '@/lib/notify'
 import { emptyTally, noticeKey, owedKeys, tally, type NoticeTally } from '@/lib/notices'
+import { REMINDER_HOUR } from '@/lib/addressWindow'
 
-/** Reminders go out from this studio hour the evening before (ADR 0068). */
-export const REMINDER_HOUR = 17
+// Re-exported for the job table (src/lib/jobs.ts). Defined beside the address
+// window, which opens at the same hour (ADR 0110).
+export { REMINDER_HOUR }
 
 /** The studio date whose visits are reminded at `now`: tomorrow, in studio time. */
 export function reminderDate(now: Date, tz: string): string {

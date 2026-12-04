@@ -1,6 +1,6 @@
 # 0030. Identity is `(provider, sub)`; never auto-link accounts by email
 
-- Status: Accepted
+- Status: Accepted; the name is asked for at the terms step, not the phone step, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §2.3](../architecture.md#23-names-emails-and-apples-first-time-only), [0031](0031-verified-phone-links-providers.md)

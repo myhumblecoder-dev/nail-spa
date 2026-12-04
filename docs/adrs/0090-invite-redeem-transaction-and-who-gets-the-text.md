@@ -1,6 +1,6 @@
 # 0090. Invites: redeem in one locked transaction, only while the inviter is a member; no text to removed or blocked numbers
 
-- Status: Accepted
+- Status: Accepted; no phone match at redeem (first redeemer wins) and no invite text, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Orchestrator (S6.1, with the S7.1 and S8.1 review findings)
 - Related: [architecture §4](../architecture.md#4-api-surface), [architecture §5.3](../architecture.md#53-invites), [0002](0002-invite-only-trust-tree-depth-2.md), [0009](0009-invites-bound-to-mobile-number-no-email.md), [0037](0037-no-enumeration.md), [0047](0047-invite-codes-hashed-single-use.md), [0074](0074-removed-members-refused-by-default.md)

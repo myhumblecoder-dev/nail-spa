@@ -1,6 +1,6 @@
 # 0098. The cron tick's jobs: request deadlines finish every stuck request, lost member asks are re-sent, and every step is a conditional update or a keyed send
 
-- Status: Accepted
+- Status: Accepted; the cron's decline notice is a push, not a text, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-03
 - Deciders: Server engineer (S11.2), orchestrator
 - Related: [architecture §6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [architecture §5.4](../architecture.md#54-join-requests), [0037](0037-no-enumeration.md), [0044](0044-clock-is-only-source-of-now.md), [0054](0054-single-hourly-cron-tick.md), [0055](0055-idempotent-sends-via-notice.md), [0075](0075-notify-channels-retries-and-partial-delivery.md) (amends who retries the member ask), [0087](0087-join-request-name-rules-and-deferred-asks.md), [0094](0094-vouch-answers-once-while-confirming.md) (amends the hand-over backstop), [0095](0095-request-card-built-in-two-idempotent-steps.md), [0097](0097-owner-request-decisions.md)

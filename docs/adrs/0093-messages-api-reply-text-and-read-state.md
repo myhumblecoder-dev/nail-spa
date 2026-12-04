@@ -1,6 +1,6 @@
 # 0093. Messages API: a reply text for clients with no device, read on open, read-only threads for former clients
 
-- Status: Accepted
+- Status: Accepted; no reply text (push and the thread only), amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-02
 - Deciders: Owner (BotGuild AI LLC), orchestrator; written by server-engineer (S10.1)
 - Related: [0012](0012-one-message-thread-per-client-polling.md), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0051](0051-push-payloads-carry-route.md), [0055](0055-idempotent-sends-via-notice.md), [0075](0075-notify-channels-retries-and-partial-delivery.md), [architecture §4](../architecture.md#4-api-surface), [architecture §9](../architecture.md#9-notifications), [ux-design §6.1](../ux-design.md#61-sms-twilio--keep-under-160-chars-where-possible-always-start-with-the-studio-name-so-its-recognisable)

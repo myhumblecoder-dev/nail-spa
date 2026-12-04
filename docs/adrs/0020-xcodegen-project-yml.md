@@ -1,6 +1,6 @@
 # 0020. XcodeGen `project.yml` is the iOS project's source of truth
 
-- Status: Accepted
+- Status: Accepted; the `GoogleSignIn-iOS` package removed by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §10.1](../architecture.md#101-project), [architecture §14.2](../architecture.md#142-ios-base-url-and-ats-by-build-configuration)

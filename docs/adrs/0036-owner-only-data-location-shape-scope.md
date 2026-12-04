@@ -1,6 +1,6 @@
 # 0036. Owner-only data is enforced by route location, DTO shape and query scope
 
-- Status: Accepted
+- Status: Accepted; the address window route is the one client route that returns the address, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §3](../architecture.md#3-authorization), [PRD §10](../PRD.md#10-privacy-and-safety), [0068](0068-address-never-shown-in-app.md)

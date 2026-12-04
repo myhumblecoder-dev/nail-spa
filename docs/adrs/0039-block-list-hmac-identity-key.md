@@ -1,6 +1,6 @@
 # 0039. Block list stores HMACs under `IDENTITY_HMAC_KEY`, which is never rotated
 
-- Status: Accepted
+- Status: Accepted; block rows cover the Apple `sub` and email only, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §5.5](../architecture.md#55-removal-and-the-block-list), [PRD §4.4](../PRD.md#44-removing-and-blocking), [0040](0040-account-deletion-tombstone.md)

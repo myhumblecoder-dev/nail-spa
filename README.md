@@ -8,7 +8,7 @@ Invite-only booking for a one-chair home nail studio. Clients join only through 
 - Work plan: [docs/epics.md](docs/epics.md)
 - How work moves through the repo: [AGENTS.md](AGENTS.md)
 
-Stack: SwiftUI iOS app (`ios/`, generated with XcodeGen), Next.js on Vercel (website + API), Postgres with Prisma, Twilio, APNs, Claude.
+Stack: SwiftUI iOS app (`ios/`, generated with XcodeGen; iPhone only, Sign in with Apple), Next.js on Vercel (landing site + API), Postgres with Prisma, APNs, Claude.
 
 ## Run it locally
 

@@ -12,7 +12,9 @@ export type { Settings }
 // loser's P2002 means the row now exists, so it reads that one.
 //
 // The row holds owner-only fields (secretPhrase, address): never return it to
-// a client; map what a client may see through dto.ts.
+// a client; map what a client may see through dto.ts. The address reaches a
+// client only from GET /api/v1/bookings/[id]/address, inside the address
+// window (ADR 0110).
 export async function getSettings(): Promise<Settings> {
   try {
     return await prisma.settings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })
@@ -130,7 +132,8 @@ export type OwnerSettingsDto = Omit<Settings, 'id' | 'updatedAt'> & { updatedAt:
 
 /**
  * `GET/PATCH /api/v1/owner/settings`: the only response that carries the
- * phrase and the address (ADR 0003, 0068). Named field by field, so a column
+ * phrase, and the only one with the address outside a client's address
+ * window (ADR 0003, 0110). Named field by field, so a column
  * added later is not shown until someone decides it should be.
  */
 export function ownerSettingsDto(s: Settings): OwnerSettingsDto {
