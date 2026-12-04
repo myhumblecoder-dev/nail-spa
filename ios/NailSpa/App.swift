@@ -37,14 +37,15 @@ struct NailSpaApp: App {
            await appState.signIn(asPersona: persona) {
             return
         }
+        // A failed persona sign-in falls through: whatever session was
+        // stored is still there, and start() shows it (or sign-in).
+
         // Sign in with Apple minus the sheet, with a testkit token. A failed
-        // one leaves whatever session was stored, as a persona does.
+        // one falls through the same way, leaving whatever session was stored.
         if let credential = DevLaunch.appleCredential(in: arguments) {
             await AppleSignInModel(appState: appState).finish(.success(credential))
             if appState.me != nil { return }
         }
-        // A failed persona sign-in falls through: whatever session was
-        // stored is still there, and start() shows it (or sign-in).
         #endif
         await appState.start()
     }
