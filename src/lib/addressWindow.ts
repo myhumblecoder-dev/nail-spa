@@ -35,6 +35,25 @@ export function addressWindowOpen(visit: Visit, now: Date, timezone: string): bo
   return addressWindowOpenAt(visit, { today: date, minute })
 }
 
+/**
+ * Whether the caller may see the address for this visit now: the yes/no behind
+ * `BookingDto.canShowAddress` and `GET /bookings/[id]/address`.
+ *
+ * - A client: the window above, and only with an address on file.
+ * - The App Review demo account (owner ruling, ADR 0110): any upcoming BOOKED
+ *   visit, today or later, at any time of day, whether or not Yoyo has set an
+ *   address, because a reviewer must reach the feature without waiting for
+ *   17:00 the day before. It is shown DEMO_ADDRESS, never the real one.
+ */
+export function canShowAddress(
+  visit: Visit,
+  at: { today: string; minute: number },
+  who: { isDemo: boolean; addressSet: boolean },
+): boolean {
+  if (who.isDemo) return visit.status === 'BOOKED' && visit.date >= at.today
+  return who.addressSet && addressWindowOpenAt(visit, at)
+}
+
 /** Yoyo has an address on file. A blank one, or an arrival note alone, is not one. */
 export function hasAddress(settings: { address: string | null }): boolean {
   return (settings.address ?? '').trim() !== ''

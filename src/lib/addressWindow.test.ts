@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { addressWindowOpen, addressWindowOpenAt, hasAddress, DEMO_ADDRESS, REMINDER_HOUR } from './addressWindow'
+import { addressWindowOpen, addressWindowOpenAt, canShowAddress, hasAddress, DEMO_ADDRESS, REMINDER_HOUR } from './addressWindow'
 
 // Every case is a wall-clock time in New York, written as the instant it is,
 // so the conversion through studioTime is part of what is tested.
@@ -66,6 +66,38 @@ describe('addressWindowOpen (ADR 0110): 17:00 the day before until 23:59 on the 
   it('opens at the reminder hour, so the push and the button arrive together', () => {
     expect(addressWindowOpenAt(thu, { today: '2026-12-09', minute: REMINDER_HOUR * 60 - 1 })).toBe(false)
     expect(addressWindowOpenAt(thu, { today: '2026-12-09', minute: REMINDER_HOUR * 60 })).toBe(true)
+  })
+})
+
+describe('canShowAddress: who sees the control (ADR 0110, owner ruling on the demo account)', () => {
+  const real = { isDemo: false, addressSet: true }
+  const demo = { isDemo: true, addressSet: true }
+  // Visit on Thu 10 Dec.
+  const twoDaysBefore = { today: '2026-12-08', minute: 9 * 60 }
+
+  it('a real client: the window, and only with an address on file', () => {
+    expect(canShowAddress(visit('2026-12-10'), twoDaysBefore, real)).toBe(false)
+    expect(canShowAddress(visit('2026-12-10'), { today: '2026-12-09', minute: 1019 }, real)).toBe(false)
+    expect(canShowAddress(visit('2026-12-10'), { today: '2026-12-09', minute: 1020 }, real)).toBe(true)
+    expect(canShowAddress(visit('2026-12-10'), { today: '2026-12-10', minute: 600 }, { ...real, addressSet: false })).toBe(false)
+    expect(canShowAddress(visit('2026-12-10', 'COMPLETED'), { today: '2026-12-10', minute: 600 }, real)).toBe(true)
+  })
+
+  it('the demo account: any upcoming BOOKED visit, at any time of day', () => {
+    expect(canShowAddress(visit('2026-12-10'), twoDaysBefore, demo)).toBe(true)
+    expect(canShowAddress(visit('2026-12-30'), { today: '2026-12-08', minute: 0 }, demo)).toBe(true)
+    expect(canShowAddress(visit('2026-12-10'), { today: '2026-12-10', minute: 1439 }, demo)).toBe(true)
+  })
+
+  it('the demo account does not need a studio address (it gets the placeholder)', () => {
+    expect(canShowAddress(visit('2026-12-10'), twoDaysBefore, { isDemo: true, addressSet: false })).toBe(true)
+  })
+
+  it('the demo account: never a past, cancelled, no-show or completed visit', () => {
+    expect(canShowAddress(visit('2026-12-07'), twoDaysBefore, demo)).toBe(false)
+    expect(canShowAddress(visit('2026-12-10', 'CANCELLED'), twoDaysBefore, demo)).toBe(false)
+    expect(canShowAddress(visit('2026-12-10', 'NO_SHOW'), twoDaysBefore, demo)).toBe(false)
+    expect(canShowAddress(visit('2026-12-08', 'COMPLETED'), twoDaysBefore, demo)).toBe(false)
   })
 })
 

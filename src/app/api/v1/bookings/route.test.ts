@@ -11,7 +11,7 @@ vi.mock('@/lib/bookingService', () => ({ createBooking: vi.fn(), listBookings: v
 const mockPrisma = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
-const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', isDemo: false, phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
 const dto = {
   id: 'bk_new',
   date: '2026-12-04',
@@ -109,7 +109,7 @@ describe('GET /api/v1/bookings', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('private, no-store')
     expect(await res.json()).toEqual({ upcoming: [dto], past: [] })
-    expect(listBookings).toHaveBeenCalledWith('persona_l1')
+    expect(listBookings).toHaveBeenCalledWith({ id: 'persona_l1', isDemo: false })
   })
 
   it('is 401 without a session', async () => {

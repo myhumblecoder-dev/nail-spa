@@ -116,23 +116,46 @@ describe('GET /api/v1/bookings/[id]/address (ADR 0110)', () => {
     expect(mockPrisma.booking.findFirst).not.toHaveBeenCalled()
   })
 
-  it('gives the demo account the placeholder, never the real address', async () => {
-    mockAuthenticate.mockResolvedValue({ user: demo, via: 'bearer' } as never)
-    bookings({ bk_demo: { clientId: 'persona_demo', ...karaVisit } })
-    const res = await get('bk_demo')
-    expect(res.status).toBe(200)
-    expect(res.headers.get('cache-control')).toBe('private, no-store')
-    const body = await res.text()
-    expect(JSON.parse(body)).toEqual(DEMO_ADDRESS)
-    expect(body).not.toContain(ADDRESS)
-    expect(body).not.toContain(NOTE)
-  })
+  describe('the demo account (owner ruling: any upcoming booked visit, any time, the placeholder)', () => {
+    beforeEach(() => {
+      mockAuthenticate.mockResolvedValue({ user: demo, via: 'bearer' } as never)
+      bookings({ bk_demo: { clientId: 'persona_demo', ...karaVisit } })
+    })
 
-  it('the demo account is held to the same window', async () => {
-    mockAuthenticate.mockResolvedValue({ user: demo, via: 'bearer' } as never)
-    bookings({ bk_demo: { clientId: 'persona_demo', ...karaVisit } })
-    mockNow.mockReturnValue(BEFORE)
-    expect(await (await get('bk_demo')).text()).toBe('{"error":"not_found"}')
+    const expectPlaceholder = async (res: Response) => {
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toBe('private, no-store')
+      const body = await res.text()
+      expect(JSON.parse(body)).toEqual(DEMO_ADDRESS)
+      expect(body).not.toContain(ADDRESS)
+      expect(body).not.toContain(NOTE)
+    }
+
+    it('gets the placeholder inside the window, never the real address', async () => {
+      await expectPlaceholder(await get('bk_demo'))
+    })
+
+    it('gets the placeholder at 09:00 two days before, outside any real window', async () => {
+      mockNow.mockReturnValue(new Date('2026-12-08T09:00:00-05:00'))
+      await expectPlaceholder(await get('bk_demo'))
+    })
+
+    it('gets the placeholder when Yoyo has no address set', async () => {
+      mockPrisma.settings.upsert.mockResolvedValue({ ...settings, address: null, addressNote: null } as never)
+      await expectPlaceholder(await get('bk_demo'))
+    })
+
+    it.each([
+      ['a cancelled visit', 'CANCELLED', '2026-12-10'],
+      ['a no-show', 'NO_SHOW', '2026-12-10'],
+      ['a past booked visit', 'BOOKED', '2026-12-07'],
+    ])('%s is the same 404', async (_label, status, date) => {
+      bookings({ bk_demo: { clientId: 'persona_demo', date, status } })
+      const reference = await get('bk_reference_missing')
+      const res = await get('bk_demo')
+      expect(res.status).toBe(404)
+      expect(await res.text()).toBe(await reference.text())
+    })
   })
 
   it('never logs the address', async () => {

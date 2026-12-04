@@ -1,7 +1,7 @@
 import type { Invite, Prisma, Settings } from '@prisma/client'
 import { admissionStage, canInvite, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
-import { addressWindowOpenAt } from '@/lib/addressWindow'
+import { canShowAddress, DEMO_ADDRESS } from '@/lib/addressWindow'
 import { maskPhone } from '@/lib/phone'
 import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
@@ -176,18 +176,23 @@ export type BookingDto = {
   /** Change and Cancel are offered: booked and not today or earlier (ADR 0007). */
   canChange: boolean
   /**
-   * Show the "Show address" control: the address window is open for this
-   * visit and Yoyo has an address on file (ADR 0110). The address itself comes
-   * only from `GET /api/v1/bookings/[id]/address`, which checks again.
+   * Show the "Show address" control (ADR 0110): for a client, the address
+   * window is open for this visit and Yoyo has an address on file; for the
+   * demo account, any upcoming booked visit. The address itself comes only
+   * from `GET /api/v1/bookings/[id]/address`, which checks again.
    */
   canShowAddress: boolean
 }
 
 /**
  * `at` is the studio's today and minute of day now (studioTime.studioDateAndMinute).
- * `addressSet` is `hasAddress(settings)`: the yes/no, never the address.
+ * `who.addressSet` is `hasAddress(settings)`: the yes/no, never the address.
  */
-export function bookingDto(booking: BookingRow, at: { today: string; minute: number }, addressSet: boolean): BookingDto {
+export function bookingDto(
+  booking: BookingRow,
+  at: { today: string; minute: number },
+  who: { addressSet: boolean; isDemo: boolean },
+): BookingDto {
   return {
     id: booking.id,
     date: booking.date,
@@ -199,8 +204,21 @@ export function bookingDto(booking: BookingRow, at: { today: string; minute: num
     paid: booking.paidAt !== null,
     canPay: owesPayment(booking, at),
     canChange: canClientChange(booking, at.today),
-    canShowAddress: addressSet && addressWindowOpenAt(booking, at),
+    canShowAddress: canShowAddress(booking, at, who),
   }
+}
+
+/** `GET /api/v1/bookings/[id]/address`, once the route has checked `canShowAddress`. */
+export type AddressDto = { address: string; addressNote: string | null }
+
+/**
+ * The one client response that carries the address (ADR 0110). Named field by
+ * field, so nothing else on the Settings row rides along. The demo account
+ * gets DEMO_ADDRESS whatever is on file: Yoyo's home never reaches App Review.
+ */
+export function addressDto(settings: { address: string | null; addressNote: string | null }, who: { isDemo: boolean }): AddressDto {
+  if (who.isDemo) return { address: DEMO_ADDRESS.address, addressNote: DEMO_ADDRESS.addressNote }
+  return { address: settings.address ?? '', addressNote: settings.addressNote }
 }
 
 /**

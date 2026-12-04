@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const user = await requireMember(request)
   if (user instanceof Response) return user
 
-  return Response.json(await listBookings(user.id), { headers: { 'cache-control': 'private, no-store' } })
+  return Response.json(await listBookings({ id: user.id, isDemo: user.isDemo }), { headers: { 'cache-control': 'private, no-store' } })
 }
 
 /**

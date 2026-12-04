@@ -324,7 +324,7 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
     ])
     await remindIfLate(client, booking, clock)
   })
-  return { ok: true, booking: bookingDto(booking, clock, hasAddress(settings)) }
+  return { ok: true, booking: bookingDto(booking, clock, { addressSet: hasAddress(settings), isDemo: client.isDemo }) }
 }
 
 /**
@@ -401,7 +401,7 @@ export async function changeBooking(
       await remindIfLate(client, booking, clock)
     })
   }
-  return { ok: true, booking: bookingDto(booking, clock, hasAddress(settings)) }
+  return { ok: true, booking: bookingDto(booking, clock, { addressSet: hasAddress(settings), isDemo: client.isDemo }) }
 }
 
 /**
@@ -463,7 +463,7 @@ export async function cancelBooking(clientId: string, bookingId: string): Promis
         data: { clientId: client.id, clientName: clientName(client), date: booking.date },
       }),
   ])
-  return { ok: true, booking: bookingDto(booking, clock, hasAddress(settings)) }
+  return { ok: true, booking: bookingDto(booking, clock, { addressSet: hasAddress(settings), isDemo: client.isDemo }) }
 }
 
 // ---- Yoyo's booking actions ---------------------------------------------------------
@@ -615,11 +615,11 @@ const PAST_LIMIT = 50
  * soonest first; `past` is everything else (done, cancelled, missed), latest
  * first.
  */
-export async function listBookings(clientId: string): Promise<{ upcoming: BookingDto[]; past: BookingDto[] }> {
+export async function listBookings(client: { id: string; isDemo: boolean }): Promise<{ upcoming: BookingDto[]; past: BookingDto[] }> {
   const settings = await getSettings()
   const clock = clockFor(settings)
   const rows = await prisma.booking.findMany({
-    where: { clientId },
+    where: { clientId: client.id },
     orderBy: [{ date: 'desc' }, { startMinute: 'desc' }],
     select: BOOKING_SELECT,
   })
@@ -631,7 +631,7 @@ export async function listBookings(clientId: string): Promise<{ upcoming: Bookin
     .filter((b) => !isUpcoming(b))
     .sort((a, b) => byDate(b, a))
     .slice(0, PAST_LIMIT)
-  const addressSet = hasAddress(settings)
-  const dto = (b: BookingRow) => bookingDto(b, clock, addressSet)
+  const who = { addressSet: hasAddress(settings), isDemo: client.isDemo }
+  const dto = (b: BookingRow) => bookingDto(b, clock, who)
   return { upcoming: upcoming.map(dto), past: past.map(dto) }
 }

@@ -276,15 +276,17 @@ curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-typ
 | To test | Set the clock to (studio time) |
 |---|---|
 | Day-before reminder (text with address; push "The address is in the app.") | ≥ 17:00 the day before a `BOOKED` booking |
-| Address window (`canShowAddress`, `GET /api/v1/bookings/<id>/address`) | 17:00 the day before a `BOOKED` booking until 23:59 on its day (walkthrough below) |
+| Address window (`canShowAddress`, `GET /api/v1/bookings/<id>/address`) | 17:00 the day before a `BOOKED` booking until 23:59 on its day (walkthrough below; the demo persona is exempt) |
 | Owner evening briefing | ≥ 19:00 the evening before (push "Tomorrow" in the outbox; then `GET /api/v1/owner/briefing?date=<tomorrow>` as Yoyo shows the narration and her notes verbatim; `AI_MONTHLY_CEILING_USD=0` gives the template) |
 | Unpaid nudge (owner push; a text only if Yoyo has no device) | ≥ 18:00 on a day with a completed, unpaid booking, or one still `BOOKED` past its end (e.g. Kara's day, 18:05) |
 | Request deadline | after Priya's `deadlineAt` (seed: 47 h after seeding): she goes to Yoyo's Requests and Yoyo gets "New request" |
 | Lost member ask | any time before Priya's deadline: the seed sends no ask, so the first tick texts Kara "Priya Shah has asked to join and says you know each other" |
 
 **The address window** (ADR 0110). The seed gives Yoyo an address and Kara a
-visit tomorrow (`bk_kara_tomorrow`). Mia has no booking of Kara's, so asking
-for Kara's id as Mia is refused exactly as an unknown id is:
+visit "tomorrow" (`bk_kara_tomorrow`), counted from the clock when you seeded.
+So the walkthrough reads the visit's date from the API instead of assuming it.
+Mia has no booking of Kara's, so asking for Kara's id as Mia is refused exactly
+as an unknown id is:
 
 ```bash
 signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
@@ -292,18 +294,30 @@ KARA=$(signin persona_l1); MIA=$(signin persona_l2)
 clock() { curl -s -X POST localhost:3000/api/dev/clock -H 'content-type: application/json' -d "{\"now\":\"$1\"}"; }
 addr() { curl -s -i localhost:3000/api/v1/bookings/bk_kara_tomorrow/address -H "authorization: Bearer $1"; }
 
-clock "$(date +%F)T16:59:00-05:00"   # today, 16:59 studio time (EST; -04:00 in summer)
+VISIT=$(curl -s localhost:3000/api/v1/bookings -H "authorization: Bearer $KARA" \
+  | jq -r '.upcoming[] | select(.id == "bk_kara_tomorrow") | .date')
+EVE=$(node -e 'const d = new Date(process.argv[1] + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); console.log(d.toISOString().slice(0, 10))' "$VISIT")
+# The offset must be the studio's (America/New_York) on $EVE: -05:00 in winter
+# (EST), -04:00 from the second Sunday in March to the first Sunday in
+# November (EDT). With the wrong one, the clock lands an hour off and 16:59
+# reads as 15:59 or 17:59.
+OFF=-05:00
+
+clock "${EVE}T16:59:00${OFF}"
 addr $KARA    # 404 {"error":"not_found"}; GET /api/v1/bookings shows canShowAddress false
-clock "$(date +%F)T17:00:00-05:00"
+clock "${EVE}T17:00:00${OFF}"
 addr $KARA    # 200 {"address":"123 Example Lane, Springfield","addressNote":"Side door, ring the bell."}
               # with cache-control: private, no-store; canShowAddress is now true
 addr $MIA     # 404 {"error":"not_found"}, byte for byte the same as Kara's at 16:59
 curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-type: application/json'
 ```
 
-The demo persona (`persona_demo`) gets a fixed placeholder address in the
-same window, never Yoyo's. Clearing the address in Yoyo's Settings makes every
-call a 404 and `canShowAddress` false.
+The demo persona (`persona_demo`) is not held to the window (owner ruling):
+for any of its upcoming booked visits, at any time of day, `canShowAddress` is
+true and the route returns a fixed placeholder, never Yoyo's address, even if
+she has none set. Book one as the demo persona and `curl` its id the same way.
+For everyone else, clearing the address in Yoyo's Settings makes every call a
+404 and `canShowAddress` false.
 
 The clock also drives booking rules (the window and "today"), so you can test
 "28 days ahead" or "today is never bookable" the same way. There is no

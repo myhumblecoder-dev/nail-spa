@@ -2,7 +2,9 @@ import { requireMember } from '@/lib/authz'
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { getSettings } from '@/lib/settings'
-import { addressWindowOpen, DEMO_ADDRESS, hasAddress } from '@/lib/addressWindow'
+import { canShowAddress, hasAddress } from '@/lib/addressWindow'
+import { addressDto } from '@/lib/dto'
+import { studioDateAndMinute } from '@/lib/studioTime'
 
 // The address and its note, on their own, never cached anywhere: the app holds
 // them in memory only, so each "Show address" asks again (ADR 0110).
@@ -19,7 +21,8 @@ function notFound() {
  * `GET /api/v1/bookings/[id]/address` → `200 {address, addressNote}` for the
  * caller's own visit while its address window is open (17:00 studio time the
  * day before until the visit day ends; BOOKED, or COMPLETED on the day), else
- * `404 {error: "not_found"}`. The demo account gets a fixed placeholder.
+ * `404 {error: "not_found"}`. The demo account gets a fixed placeholder for
+ * any upcoming booked visit, at any time (owner ruling, ADR 0110).
  * Nothing here logs: the address must not reach a log line.
  */
 export async function GET(request: Request, ctx: RouteContext<'/api/v1/bookings/[id]/address'>) {
@@ -34,10 +37,10 @@ export async function GET(request: Request, ctx: RouteContext<'/api/v1/bookings/
   if (!booking) return notFound()
 
   const settings = await getSettings()
-  if (!hasAddress(settings) || !addressWindowOpen(booking, now(), settings.timezone)) return notFound()
+  const { date, minute } = studioDateAndMinute(now(), settings.timezone)
+  const who = { isDemo: user.isDemo, addressSet: hasAddress(settings) }
+  if (!canShowAddress(booking, { today: date, minute }, who)) return notFound()
 
-  // Checked after the window, so the demo account sees exactly what a client
-  // would, at the same times, with words that are not Yoyo's home.
-  if (user.isDemo) return Response.json({ ...DEMO_ADDRESS }, { headers: NO_STORE })
-  return Response.json({ address: settings.address, addressNote: settings.addressNote }, { headers: NO_STORE })
+  // The demo account gets the placeholder from the builder, never Settings' address.
+  return Response.json(addressDto(settings, who), { headers: NO_STORE })
 }
