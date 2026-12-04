@@ -24,12 +24,10 @@ struct UITestAPI {
         try call(method, path, token: nil, body: body)
     }
 
-    /// The fake texts sent to `phone` (E.164), newest first (`GET /api/dev/outbox`).
-    static func texts(to phone: String) throws -> [String] {
-        let to = phone.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? phone
-        let reply = try anonymous("GET", "/api/dev/outbox?to=\(to)")
-        let entries = reply.json["entries"] as? [[String: Any]] ?? []
-        return entries.filter { $0["kind"] as? String == "sms" }.compactMap { $0["body"] as? String }
+    /// Everything the fakes have sent, newest first (`GET /api/dev/outbox`):
+    /// texts, pushes and codes alike.
+    static func outbox() throws -> [[String: Any]] {
+        try anonymous("GET", "/api/dev/outbox").json["entries"] as? [[String: Any]] ?? []
     }
 
     private static func call(_ method: String, _ path: String, token: String?, body: [String: Any]?) throws -> (status: Int, json: [String: Any]) {

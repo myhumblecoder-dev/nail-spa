@@ -1,46 +1,72 @@
 import XCTest
 @testable import NailSpa
 
-/// The Invite tab's form, its refusals and its list (S6.3, ux-design §5).
-/// The form checks what `parseInviteBody` checks of the body, in the same
-/// order (phone first), so a form the server would refuse never makes a
-/// request; nothing here can depend on whose number it is (ADR 0037).
+/// The Invite tab's form, its refusals and its list (S6.3, ux-design §4.1a,
+/// §5; ADR 0110). An invite is a link with a label: the form checks what
+/// `parseInviteBody` checks (the name, `personName`), so a form the server
+/// would refuse never makes a request. No phone number, anywhere.
 final class InviteFormTests: XCTestCase {
-    func testAGoodFormBecomesTheBody() {
-        let form = InviteForm(name: "  Lee Wong ", number: "555 555 0107")
-        XCTAssertEqual(try form.validated().get(), NewInvite(name: "Lee Wong", phone: "+15555550107"))
+    /// `POST /invites` takes `{name}` only (ADR 0110).
+    func testAGoodFormBecomesANameOnlyBody() throws {
+        let body = try InviteForm(name: "  Lee Wong ").validated().get()
+        XCTAssertEqual(body, NewInvite(name: "Lee Wong"))
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any]
+        XCTAssertEqual(json?.keys.sorted(), ["name"], "the body carries something besides the name")
     }
 
-    func testThePhoneIsRequiredFirst() {
-        XCTAssertEqual(InviteForm(name: "", number: " ").validated(), .failure(.phoneRequired))
-        XCTAssertEqual(InviteForm.Problem.phoneRequired.message, "Enter your friend's mobile number.")
-    }
-
-    func testANumberThatIsNotAUSMobileIsRefusedInline() {
-        XCTAssertEqual(InviteForm(name: "Lee Wong", number: "555 555").validated(), .failure(.badPhone))
-        XCTAssertEqual(InviteForm(name: "Lee Wong", number: "+44 20 7946 0000").validated(), .failure(.badPhone))
-        XCTAssertEqual(InviteForm.Problem.badPhone.message, "That doesn't look like a mobile number.")
-    }
-
-    /// The name may be quoted in texts (personName rule, ADR 0087).
-    /// The server's `personName` default is two characters (review of #140).
+    /// The label may be quoted in Yoyo's push (personName rule, ADR 0087),
+    /// at the server's default of two characters (review of #140).
     func testAOneLetterNameIsRefused() {
-        XCTAssertEqual(InviteForm(name: "J", number: "555 555 0107").validated(), .failure(.badName))
-        XCTAssertEqual(try InviteForm(name: "Jo", number: "555 555 0107").validated().get().name, "Jo")
+        XCTAssertEqual(InviteForm(name: "J").validated(), .failure(.badName))
+        XCTAssertEqual(try InviteForm(name: "Jo").validated().get().name, "Jo")
     }
 
     func testTheNameMustBeAPlainName() {
-        XCTAssertEqual(InviteForm(name: "", number: "555 555 0107").validated(), .failure(.badName))
-        XCTAssertEqual(InviteForm(name: "Lee 2", number: "555 555 0107").validated(), .failure(.badName))
-        XCTAssertEqual(InviteForm(name: "lee.example", number: "555 555 0107").validated(), .failure(.badName))
-        XCTAssertEqual(InviteForm.Problem.badName.message, "Enter your friend's name in letters, up to 60 characters.")
+        XCTAssertEqual(InviteForm(name: "").validated(), .failure(.badName))
+        XCTAssertEqual(InviteForm(name: "Lee 2").validated(), .failure(.badName))
+        XCTAssertEqual(InviteForm(name: "lee.example").validated(), .failure(.badName))
+        XCTAssertEqual(InviteForm.Problem.badName.message, ErrorCopy.inviteBadName)
+        XCTAssertEqual(ErrorCopy.inviteBadName, "Enter your friend's name in letters, up to 60 characters.")
+    }
+
+    // MARK: - The tab's words (ux-design §4.1a, exactly)
+
+    func testTheTabSaysWhatUXDesignSays() {
+        XCTAssertEqual(InviteCopy.intro, "Invite a friend to book with Yoyo.")
+        XCTAssertEqual(InviteCopy.nameLabel, "Who's this for?")
+        XCTAssertEqual(InviteCopy.create, "Create link")
+        XCTAssertEqual(InviteCopy.revoke, "Revoke")
+    }
+
+    /// `{inviteTtlDays}` is the setting, never a hard-coded 7.
+    func testTheFootnoteNamesTheSettingsDays() {
+        XCTAssertEqual(
+            InviteCopy.footnote(days: 7),
+            "The link works once and expires in 7 days. Only share it with the friend you mean."
+        )
+        XCTAssertEqual(
+            InviteCopy.footnote(days: 14),
+            "The link works once and expires in 14 days. Only share it with the friend you mean."
+        )
+    }
+
+    /// The client API does not send `inviteTtlDays`; an invite's `expiresAt`
+    /// is created + inviteTtlDays, so the days are read off the one just made.
+    func testTheDaysComeFromTheNewInvitesExpiry() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let inSeven = iso.string(from: now.addingTimeInterval(7 * 86_400 - 2))
+        XCTAssertEqual(InviteCopy.ttlDays(expiresAt: inSeven, now: now), 7)
+        let inThirty = iso.string(from: now.addingTimeInterval(30 * 86_400))
+        XCTAssertEqual(InviteCopy.ttlDays(expiresAt: inThirty, now: now), 30)
+        XCTAssertNil(InviteCopy.ttlDays(expiresAt: "", now: now))
+        XCTAssertNil(InviteCopy.ttlDays(expiresAt: iso.string(from: now.addingTimeInterval(-60)), now: now))
     }
 
     // MARK: - Refusals, keyed by code (architecture §4)
 
     func testRefusalsUseTheAppsOwnCopy() {
-        XCTAssertEqual(ErrorCopy.invite(APIError.server(status: 400, code: "phone_required", message: nil)), "Enter your friend's mobile number.")
-        XCTAssertEqual(ErrorCopy.invite(APIError.server(status: 400, code: "bad_phone", message: nil)), "That doesn't look like a mobile number.")
         XCTAssertEqual(ErrorCopy.invite(APIError.server(status: 400, code: "bad_name", message: nil)), "Enter your friend's name in letters, up to 60 characters.")
         XCTAssertEqual(
             ErrorCopy.invite(APIError.server(status: 429, code: "too_many_invites", message: nil)),
@@ -65,7 +91,8 @@ final class InviteFormTests: XCTestCase {
         XCTAssertEqual(InviteState.sent.label, "Sent")
         XCTAssertEqual(InviteState.joined.label, "Joined")
         XCTAssertEqual(InviteState.expired.label, "Expired")
-        XCTAssertEqual(InviteState.revoked.label, "Cancelled")
+        // ux-design §4.1a: Sent · Joined · Expired · Revoked.
+        XCTAssertEqual(InviteState.revoked.label, "Revoked")
         XCTAssertEqual(InviteState.unknown.label, "")
     }
 
@@ -178,13 +205,13 @@ final class InviteAPITests: XCTestCase {
         XCTAssertEqual(invites.first?.name, "Lee Wong")
     }
 
-    func testCreatingPostsNameAndPhoneAndReturnsTheLink() async throws {
+    func testCreatingPostsOnlyTheNameAndReturnsTheLink() async throws {
         respond(201, #"{"invite":{"id":"i9","name":"Lee Wong","state":"sent","expiresAt":"2026-12-11T05:00:00.000Z"},"link":"nailspa://i/ABCDEFGHIJKLMNOPQRSTUV"}"#)
-        let created = try await client.createInvite(NewInvite(name: "Lee Wong", phone: "+15555550107"))
+        let created = try await client.createInvite(NewInvite(name: "Lee Wong"))
         XCTAssertEqual(last?.url?.absoluteString, "http://localhost:3000/api/v1/invites")
         XCTAssertEqual(last?.httpMethod, "POST")
         XCTAssertEqual(body(last)?["name"] as? String, "Lee Wong")
-        XCTAssertEqual(body(last)?["phone"] as? String, "+15555550107")
+        XCTAssertEqual(body(last)?.keys.sorted(), ["name"])
         XCTAssertEqual(created.invite.id, "i9")
         XCTAssertEqual(created.link, "nailspa://i/ABCDEFGHIJKLMNOPQRSTUV")
     }

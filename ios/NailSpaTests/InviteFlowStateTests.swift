@@ -139,8 +139,8 @@ final class InviteFlowStateTests: XCTestCase {
         XCTAssertFalse(flow.showsWelcome)
     }
 
-    /// `403 invite_not_valid` (including a link sent to another number,
-    /// known only now): the same copy as the landing, then the join form.
+    /// `403 invite_not_valid` (including a link someone else used first,
+    /// known only at the redeem): the same copy as the landing, then the join form.
     func testARefusedRedeemShowsTheGenericCopyUntilContinued() {
         var flow = InviteFlow()
         flow.hold(code)
@@ -167,7 +167,7 @@ final class InviteFlowStateTests: XCTestCase {
         XCTAssertEqual(flow.landing(on: .join), .redeeming)
     }
 
-    /// `409 needs_phone` / `needs_terms`: the stage moved back under us. The
+    /// `409 needs_terms`: the stage moved back under us. The
     /// code waits for the steps to be done again.
     func testAnInterruptedRedeemWaitsAgain() {
         var flow = InviteFlow()
@@ -315,6 +315,69 @@ final class InviteRedeemStateTests: XCTestCase {
         XCTAssertEqual(preview.map(StubRoutes.key), "POST /api/v1/invites/preview")
         XCTAssertNil(preview?.value(forHTTPHeaderField: "Authorization"))
         XCTAssertEqual(state.inviteLanding, .notValid)
+    }
+
+    // MARK: - Sign in with Apple from the landing (ux-design §4.1, #144)
+
+    private func appleReply(_ stage: String) -> String {
+        #"{"token":"sess-new","expires":"2027-01-03T12:00:00.000Z","me":\#(me(stage))}"#
+    }
+
+    private func appleCredential() -> AppleCredential {
+        AppleCredential(identityToken: Data("a.b.c".utf8), authorizationCode: Data("c0de".utf8), fullName: nil)
+    }
+
+    /// The landing's Sign in with Apple is its "Continue": the next step
+    /// shows, not the landing again, and the code is still held.
+    func testSigningInWithAppleFromTheLandingContinuesPastIt() async {
+        store.clear()
+        routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
+        routes["POST /api/v1/auth/apple"] = (200, appleReply("needs_terms"))
+        await state.start()
+        await state.holdInvite(code)
+        XCTAssertEqual(state.inviteLanding, .invited(inviterFirstName: "Kara"))
+
+        await AppleSignInModel(appState: state).finish(.success(appleCredential()))
+
+        XCTAssertEqual(state.screen, .terms)
+        XCTAssertNil(state.inviteLanding, "the landing came back after signing in")
+        XCTAssertEqual(state.pendingInviteCode, code)
+    }
+
+    /// Only a sign-in from the signed-out landing is its "Continue". Signing
+    /// in again while already signed in (a dev relaunch, a second account)
+    /// must not drop an unusable link's message before it was read: seen in
+    /// the UI run, where opening a link re-ran the Debug Apple sign-in.
+    func testSigningInAgainWhileSignedInLeavesTheLandingAlone() async {
+        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["POST /api/v1/invites/preview"] = (200, #"{"valid":false}"#)
+        routes["POST /api/v1/auth/apple"] = (200, appleReply("needs_phone"))
+        await state.start()
+        await state.holdInvite(code)
+        XCTAssertEqual(state.inviteLanding, .notValid)
+
+        await AppleSignInModel(appState: state).finish(.success(appleCredential()))
+
+        XCTAssertEqual(state.inviteLanding, .notValid, "the message went before it was read")
+    }
+
+    /// Someone already past terms (a pending or declined requester signing
+    /// in again) redeems straight away, then `/me` is reloaded.
+    func testSigningInWithApplePastOnboardingRedeemsTheHeldCode() async {
+        store.clear()
+        routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
+        routes["POST /api/v1/auth/apple"] = (200, appleReply("request_pending"))
+        routes["POST /api/v1/invites/redeem"] = (200, #"{"stage":"active","me":\#(me("active"))}"#)
+        routes["GET /api/v1/me"] = (200, me("active"))
+        await state.start()
+        await state.holdInvite(code)
+
+        await AppleSignInModel(appState: state).finish(.success(appleCredential()))
+
+        XCTAssertTrue(calls.contains("POST /api/v1/invites/redeem"), "the held code was not redeemed")
+        XCTAssertEqual(state.me?.stage, .active)
+        XCTAssertTrue(state.invite.showsWelcome)
+        XCTAssertNil(state.pendingInviteCode)
     }
 
     // MARK: - Declined and removed (review of #140)

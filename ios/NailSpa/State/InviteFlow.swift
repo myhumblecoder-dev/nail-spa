@@ -3,10 +3,10 @@ import Foundation
 /// An invite link's code, from the tap to the redeem (ux-design §4.1,
 /// architecture §2.5, ADR 0024, 0109).
 ///
-/// The code is held in memory through sign-in, phone and terms, and redeemed
+/// The code is held in memory through sign-in and terms (and the phone step until S3 removes it), and redeemed
 /// at the first stage after them. The server decides everything that
 /// matters: whether the link can be used (the preview, then the redeem),
-/// whose number it was sent to, and what the stage is afterwards. This only
+/// who used it first, and what the stage is afterwards. This only
 /// decides when to ask and what stands in front of the stage's screen
 /// meanwhile. Pure, so every transition is unit-tested (InviteFlowStateTests).
 struct InviteFlow: Equatable {
@@ -51,7 +51,7 @@ struct InviteFlow: Equatable {
     /// "Welcome! You can book now." on Visit, until dismissed.
     private(set) var showsWelcome = false
 
-    /// Sign-in, phone and terms come first (PRD order); after them the code
+    /// Sign-in and terms come first (PRD order; `needs_phone` waits too until S3); after them the code
     /// is redeemed whatever the door: a requester, pending or declined, may
     /// still be invited (architecture §5.3), and a member's redeem is the
     /// server's no-op (`already_member`).
@@ -160,7 +160,7 @@ struct InviteFlow: Equatable {
         redeemFailed = true
     }
 
-    /// `409 needs_phone` / `needs_terms`: the stage moved back under us, and
+    /// `409 needs_terms` (and `needs_phone` until S3): the stage moved back under us, and
     /// the code waits for those steps again.
     mutating func interrupted() {
         isRedeeming = false

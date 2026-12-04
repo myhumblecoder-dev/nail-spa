@@ -30,11 +30,12 @@ enum UITestApp {
         return app
     }
 
-    /// Starts the app signed in with a session minted outside it (a
-    /// `UITestNewcomer`'s), through the Debug-only `-UITestSessionToken`.
-    static func launch(session token: String) -> XCUIApplication {
+    /// Starts the app as a `UITestNewcomer`, signing in through the shipping
+    /// Sign in with Apple code with a testkit token in place of Apple's sheet
+    /// (Debug-only `-DevAppleIdentityToken`, #144).
+    static func launch(as person: UITestNewcomer) throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-APIBaseURL", baseURL, "-UITestSessionToken", token]
+        app.launchArguments = ["-APIBaseURL", baseURL, "-DevAppleIdentityToken", try person.appleIdentityToken()]
         app.launch()
         return app
     }

@@ -1,8 +1,9 @@
 import XCTest
 
-/// Kara's Invite tab (epics S6.3, ux-design §3.3, §5): she sends an invite
-/// and gets "Invite sent" with Share, the friend gets a text, and her list
-/// shows each invite's state with a swipe to cancel one still waiting.
+/// Kara's Invite tab (epics S6.3, ux-design §4.1a, ADR 0110): she labels a
+/// link "Who's this for?", taps Create link, and the share sheet opens with
+/// it; the studio sends nothing. "Invite sent" stays with Share, and her list
+/// shows each invite's state with a swipe to revoke one still unused.
 final class InviteCreateUITests: XCTestCase {
     private var people: [UITestNewcomer] = []
 
@@ -17,87 +18,99 @@ final class InviteCreateUITests: XCTestCase {
         super.tearDown()
     }
 
-    /// The story's smoke scenario, and the text it sends (`/dev/outbox`).
-    func testKaraSendsAnInviteAndCanShareTheLink() throws {
+    /// The story's smoke scenario, and that creating a link sends nothing.
+    func testKaraCreatesALinkAndTheShareSheetOpensWithIt() throws {
         let app = UITestApp.launch(as: "persona_l1")
         openInviteTab(app)
+        XCTAssertTrue(app.staticTexts["Invite a friend to book with Yoyo."].exists)
+        XCTAssertTrue(app.staticTexts["Who's this for?"].exists)
+        XCTAssertFalse(app.textFields["invite.number"].exists, "a phone field is still there")
         attachScreenshot("invite-tab")
 
+        let sentBefore = try UITestAPI.outbox().count
         UITestOnboarding.replaceText(in: app.textFields["invite.name"], with: "Lee Wong")
-        UITestOnboarding.replaceText(in: app.textFields["invite.number"], with: "555 555 0107")
-        XCTAssertEqual(app.textFields["invite.number"].value as? String, "555 555 0107")
-        app.buttons["invite.send"].tap()
+        app.buttons["Create link"].tap()
 
+        // The share sheet opens by itself, with the link.
+        let sheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: UITestApp.timeout), "no share sheet after Create link")
+        // The sheet's preview header captions what is being shared.
+        let caption = sheet.descendants(matching: .any)["LP.CaptionBar.BottomCaption"]
+        XCTAssertTrue(caption.waitForExistence(timeout: UITestApp.timeout), "the share sheet shows no link")
+        XCTAssertTrue(caption.label.hasPrefix("nailspa://i/"), "the share sheet shares \(caption.label)")
+        attachScreenshot("invite-share-sheet")
+
+        // The studio sent nothing: the link travels only through the sheet.
+        XCTAssertEqual(try UITestAPI.outbox().count, sentBefore, "creating a link sent something")
+
+        closeShareSheet(app)
         XCTAssertTrue(app.staticTexts["Invite sent"].waitForExistence(timeout: UITestApp.timeout), "no 'Invite sent'")
         let share = app.buttons["invite.share"]
         XCTAssertTrue(share.exists, "no Share button")
         XCTAssertTrue(share.label.contains("Share"))
         XCTAssertFalse(app.staticTexts["invite.problem"].exists)
-        // At the top of her list, waiting.
+        // The setting's days (the seed's inviteTtlDays is 7), from the API.
+        let footnote = app.staticTexts["invite.footnote"]
+        XCTAssertTrue(footnote.exists, "no footnote")
+        XCTAssertEqual(footnote.label, "The link works once and expires in 7 days. Only share it with the friend you mean.")
+        // At the top of her list, unused.
         XCTAssertTrue(row(containing: "Lee Wong, Sent", in: app).waitForExistence(timeout: UITestApp.timeout), "no Sent row for Lee Wong")
         attachScreenshot("invite-sent")
 
-        // The friend's text carries the link (ux-design §6.1).
-        let text = try XCTUnwrap(UITestInvites.waitForText(to: "+15555550107"), "no invite text in the outbox")
-        XCTAssertTrue(text.contains("Kara invited you to book nails with Yoyo."), text)
-        XCTAssertNotNil(UITestInvites.appLink(inText: text), "no link in \(text)")
-
-        // The share sheet opens with the link.
+        // Share opens the sheet again.
         share.tap()
-        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: UITestApp.timeout)
-            || app.navigationBars["UIActivityContentView"].waitForExistence(timeout: 2), "no share sheet")
-        attachScreenshot("invite-share-sheet")
+        XCTAssertTrue(sheet.waitForExistence(timeout: UITestApp.timeout), "Share did not open the sheet")
+        closeShareSheet(app)
     }
 
-    /// Joined, waiting and expired invites each say so; a waiting one can be
-    /// cancelled with a swipe, the others offer nothing to cancel.
-    func testTheListShowsEachStateAndASwipeCancelsAWaitingInvite() throws {
-        // One Kara's friend has used, and one still waiting. The seed gives
-        // her a waiting one (Nina) and an expired one (Lee Wong).
+    /// Joined, unused and expired invites each say so; an unused one can be
+    /// revoked with a swipe, the others offer nothing to revoke.
+    func testTheListShowsEachStateAndASwipeRevokesAnUnusedInvite() throws {
+        // One a friend has used, and one still unused. The seed gives her an
+        // unused one (Nina) and an expired one (Lee Wong).
         let friend = try UITestNewcomer.signUp()
         people.append(friend)
-        let joined = try UITestInvites.create(from: "persona_l1", name: "Jo Park", phone: friend.e164)
+        let joined = try UITestInvites.create(from: "persona_l1", name: "Jo Park")
         try friend.acceptThroughTheAPI(code: joined.code, name: "Jo Park")
-        let waiting = try UITestInvites.create(from: "persona_l1", name: "Pat Lane", phone: "+1" + UITestNewcomer.randomNumber())
+        let unused = try UITestInvites.create(from: "persona_l1", name: "Pat Lane")
         let expiredID = try seededExpiredInvite()
 
         let app = UITestApp.launch(as: "persona_l1")
         openInviteTab(app)
 
         let joinedRow = element("invite.row.\(joined.id)", in: app)
-        let waitingRow = element("invite.row.\(waiting.id)", in: app)
+        let unusedRow = element("invite.row.\(unused.id)", in: app)
         let expiredRow = element("invite.row.\(expiredID)", in: app)
-        XCTAssertTrue(waitingRow.waitForExistence(timeout: UITestApp.timeout), "no row for Pat")
-        XCTAssertTrue(waitingRow.label.contains("Pat Lane, Sent"), waitingRow.label)
+        XCTAssertTrue(unusedRow.waitForExistence(timeout: UITestApp.timeout), "no row for Pat")
+        XCTAssertTrue(unusedRow.label.contains("Pat Lane, Sent"), unusedRow.label)
         reveal(joinedRow, in: app)
         XCTAssertTrue(joinedRow.label.contains("Jo Park, Joined"), joinedRow.label)
         reveal(expiredRow, in: app)
         XCTAssertTrue(expiredRow.label.contains("Lee Wong, Expired"), expiredRow.label)
         attachScreenshot("invite-list-states")
 
-        // An expired invite has nothing to cancel.
+        // An expired invite has nothing to revoke.
         expiredRow.swipeLeft()
-        XCTAssertFalse(app.buttons["Cancel invite"].waitForExistence(timeout: 2), "an expired invite offered Cancel")
-        expiredRow.swipeRight()
+        XCTAssertFalse(app.buttons["Revoke"].waitForExistence(timeout: 2), "an expired invite offered Revoke")
 
-        reveal(waitingRow, in: app)
-        waitingRow.swipeLeft()
-        let cancel = app.buttons["Cancel invite"]
-        XCTAssertTrue(cancel.waitForExistence(timeout: UITestApp.timeout), "no swipe action")
+        reveal(unusedRow, in: app)
+        unusedRow.swipeLeft()
+        let revoke = app.buttons["Revoke"]
+        XCTAssertTrue(revoke.waitForExistence(timeout: UITestApp.timeout), "no swipe action")
         attachScreenshot("invite-swipe")
-        cancel.tap()
+        revoke.tap()
 
-        let cancelled = NSPredicate(format: "label CONTAINS %@", "Pat Lane, Cancelled")
+        let revoked = NSPredicate(format: "label CONTAINS %@", "Pat Lane, Revoked")
         XCTAssertEqual(
-            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: cancelled, object: waitingRow)], timeout: UITestApp.timeout),
-            .completed, "the row never said Cancelled: \(waitingRow.label)"
+            XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: revoked, object: unusedRow)], timeout: UITestApp.timeout),
+            .completed, "the row never said Revoked: \(unusedRow.label)"
         )
-        attachScreenshot("invite-cancelled")
+        attachScreenshot("invite-revoked")
 
         // The server agrees.
         let kara = try UITestAPI.signIn("persona_l1")
         let list = try kara.call("GET", "/api/v1/invites").json["invites"] as? [[String: Any]] ?? []
-        XCTAssertEqual(list.first { $0["id"] as? String == waiting.id }?["state"] as? String, "revoked")
+        XCTAssertEqual(list.first { $0["id"] as? String == unused.id }?["state"] as? String, "revoked")
     }
 
     // MARK: - Helpers
@@ -109,6 +122,20 @@ final class InviteCreateUITests: XCTestCase {
         XCTAssertTrue(app.textFields["invite.name"].waitForExistence(timeout: UITestApp.timeout), "no invite form", file: file, line: line)
     }
 
+    /// The activity sheet has no Close button: a tap outside it closes it,
+    /// as a person would.
+    private func closeShareSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let sheet = app.otherElements["ActivityListView"]
+        let outside = app.otherElements["PopoverDismissRegion"]
+        if outside.waitForExistence(timeout: 2) {
+            outside.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        }
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: UITestApp.timeout), .completed, "the share sheet never closed", file: file, line: line)
+    }
+
     private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)[identifier]
     }
@@ -117,10 +144,14 @@ final class InviteCreateUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'invite.row.' AND label CONTAINS %@", label)).firstMatch
     }
 
-    /// Lists are lazy: scroll until the row exists and is on screen.
+    /// Lists are lazy: scroll until the row exists and is on screen, down
+    /// first, then back up (an earlier row may have scrolled off the top).
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<6 where !(element.exists && element.isHittable) {
+        for _ in 0..<4 where !(element.exists && element.isHittable) {
             app.swipeUp()
+        }
+        for _ in 0..<8 where !(element.exists && element.isHittable) {
+            app.swipeDown()
         }
         XCTAssertTrue(element.exists && element.isHittable, "row \(element) never showed", file: file, line: line)
     }

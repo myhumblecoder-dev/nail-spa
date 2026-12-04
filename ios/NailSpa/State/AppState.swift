@@ -102,9 +102,7 @@ final class AppState {
     func signIn(token: String) async {
         appleAuthorizationCode = nil
         tokenStore.write(token)
-        // Signing in from the invite landing is its "Continue" (ux-design
-        // §4.1): the phone step follows, not the landing again.
-        invite.continuePastLanding()
+        signedInFromLanding()
         await refresh()
     }
 
@@ -112,10 +110,17 @@ final class AppState {
     /// itself, not a `/me` reload (ADR 0078): a blocked identity's token
     /// authenticates nothing, so `/me` would say "signed out" where the
     /// answer says "removed".
-    func adoptSignIn(_ reply: SignInReply, appleAuthorizationCode code: String?) {
+    ///
+    /// Signing in from an invite's landing is its "Continue" (ux-design
+    /// §4.1), and someone already past terms redeems a held code at once.
+    /// A removed answer sends nothing (`redeemHeldInvite`), so the unbacked
+    /// token is never used.
+    func adoptSignIn(_ reply: SignInReply, appleAuthorizationCode code: String?) async {
         tokenStore.write(reply.token)
         appleAuthorizationCode = code
+        signedInFromLanding()
         phase = .signedIn(reply.me)
+        await redeemHeldInvite()
     }
 
     /// Forgets the session on the phone even when the server cannot be told,
@@ -177,6 +182,14 @@ final class AppState {
         await redeemHeldInvite()
     }
 
+    /// Signing in from the signed-out invite landing is its "Continue"
+    /// (ux-design §4.1): the next step shows, not the landing again. Only
+    /// from signed out: a sign-in while already signed in (a second account,
+    /// a Debug relaunch) must not dismiss a message the person hasn't read.
+    private func signedInFromLanding() {
+        if phase == .signedOut { invite.continuePastLanding() }
+    }
+
     /// "Continue" on the landing.
     func continuePastInvite() {
         invite.continuePastLanding()
@@ -210,7 +223,7 @@ final class AppState {
             // The session is gone and `sessionEnded` already forgot the code.
             return
         } catch APIError.server(409, _, _) {
-            // needs_phone / needs_terms: /me was out of date. Reload it (not
+            // needs_terms (or, until S3, needs_phone): /me was out of date. Reload it (not
             // `refresh`, which would redeem again); the code waits for those
             // steps. If /me still says otherwise, offer a retry, not a loop.
             invite.interrupted()

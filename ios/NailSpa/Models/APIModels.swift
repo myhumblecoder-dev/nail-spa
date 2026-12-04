@@ -404,8 +404,9 @@ struct InviteList: Decodable {
 
 /// `POST /api/v1/invites`. Built only by `InviteForm.validated()`.
 struct NewInvite: Encodable, Equatable {
+    /// The inviter's label for the link ("Who's this for?"). No phone: the
+    /// server takes `{name}` only (ADR 0110).
     let name: String
-    let phone: String
 }
 
 /// The `201`: the invite, and the link, returned this once for the share

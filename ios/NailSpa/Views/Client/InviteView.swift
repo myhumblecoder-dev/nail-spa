@@ -1,17 +1,14 @@
 import SwiftUI
 
-/// Invite a friend (ux-design §3.3, §5): the friend's name and mobile number,
-/// "Invite sent" with the link for the share sheet, and my invites with a
-/// swipe to revoke one still waiting. A level-1 client's tab (absent for
-/// level 2, ADR 0066); Yoyo gets the same view from People's "+" (S8.2).
-///
-/// "Invite sent" follows every invite the server takes, whoever the number
-/// belongs to: inviting an existing client looks exactly the same (ADR 0037).
+/// Invite a friend (ux-design §4.1a, §5; ADR 0110): one field, "Who's this
+/// for?", then **Create link**, which opens the iOS share sheet with the link
+/// at once; the inviter picks how to send it, and the studio sends nothing.
+/// "Invite sent" stays with Share afterwards. Below, my invites with a swipe
+/// to revoke one still unused. A level-1 client's tab (absent for level 2,
+/// ADR 0066); Yoyo gets the same view from People's "+" (S8.2).
 struct InviteView: View {
     @State private var store: InviteStore
-    @FocusState private var focus: Field?
-
-    private enum Field: Hashable { case name, number }
+    @FocusState private var nameFocused: Bool
 
     init(api: APIClient, refreshMe: @escaping @MainActor () async -> Void = {}) {
         _store = State(initialValue: InviteStore(api: api, refreshMe: refreshMe))
@@ -30,45 +27,63 @@ struct InviteView: View {
         .navigationTitle("Invite a friend")
         .refreshable { await store.refresh() }
         .task { await store.refresh() }
+        // ShareLink can't be opened from code, so the sheet that follows
+        // Create link is UIKit's own, presented the way ShareLink presents it.
+        .onChange(of: store.sharing?.link) { _, link in
+            guard let link else { return }
+            ShareSheet.present(link) { store.shareDismissed() }
+        }
     }
 
     // MARK: - Form
 
     private var formSection: some View {
         Section {
-            TextField("Friend's name", text: $store.form.name)
-                // No name content type: contact suggestions are not wanted
-                // in a field that names someone else.
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-                .focused($focus, equals: .name)
-                .submitLabel(.next)
-                .onSubmit { focus = .number }
-                .accessibilityIdentifier("invite.name")
-            TextField("Mobile number", text: $store.form.number)
-                .keyboardType(.phonePad)
-                .monospacedDigit()
-                .focused($focus, equals: .number)
-                .accessibilityIdentifier("invite.number")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(InviteCopy.nameLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.ink)
+                TextField(InviteCopy.nameLabel, text: $store.form.name)
+                    // No name content type: contact suggestions are not wanted
+                    // in a field that names someone else.
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .focused($nameFocused)
+                    .submitLabel(.go)
+                    .onSubmit { create() }
+                    .accessibilityIdentifier("invite.name")
+            }
             if let problem = store.problem {
                 Text(problem)
                     .font(.body)
                     .foregroundStyle(Theme.accentInk)
                     .accessibilityIdentifier("invite.problem")
             }
-            Button(store.isSending ? "Sending…" : "Send invite") {
-                focus = nil
-                Task { await store.send() }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(store.isSending)
-            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-            .accessibilityIdentifier("invite.send")
+            Button(InviteCopy.create) { create() }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(store.isSending)
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                .accessibilityIdentifier("invite.create")
         } header: {
-            Text("Invite a friend to book with Yoyo.")
+            Text(InviteCopy.intro)
                 .textCase(nil)
         } footer: {
-            Text("We'll text them a personal link. Their mobile number is needed so only they can use it.")
+            footnote
+        }
+    }
+
+    private func create() {
+        nameFocused = false
+        Task { await store.send() }
+    }
+
+    /// "The link works once and expires in {inviteTtlDays} days…": only once
+    /// the days are known, never a guessed 7 (`InviteStore.ttlDays`).
+    @ViewBuilder
+    private var footnote: some View {
+        if let days = store.ttlDays {
+            Text(InviteCopy.footnote(days: days))
+                .accessibilityIdentifier("invite.footnote")
         }
     }
 
@@ -76,17 +91,11 @@ struct InviteView: View {
 
     private func sentSection(_ sent: CreatedInvite) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Invite sent", systemImage: "checkmark.circle.fill")
-                    .font(.headline)
-                    .foregroundStyle(Theme.ink)
-                    .accessibilityIdentifier("invite.sent")
-                Text("We texted \(sent.invite.name) a link. You can share it yourself too.")
-                    .font(.body)
-                    .foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.vertical, 4)
+            Label("Invite sent", systemImage: "checkmark.circle.fill")
+                .font(.headline)
+                .foregroundStyle(Theme.ink)
+                .padding(.vertical, 4)
+                .accessibilityIdentifier("invite.sent")
             ShareLink(item: sent.link) {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
@@ -95,6 +104,8 @@ struct InviteView: View {
             .accessibilityIdentifier("invite.share")
             Button("Invite someone else") { store.inviteAnother() }
                 .accessibilityIdentifier("invite.another")
+        } footer: {
+            footnote
         }
     }
 
@@ -139,12 +150,33 @@ struct InviteView: View {
         .accessibilityIdentifier("invite.row.\(invite.id)")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if invite.state.canRevoke {
-                Button("Cancel invite", role: .destructive) {
+                Button(InviteCopy.revoke, role: .destructive) {
                     Task { await store.revoke(invite) }
                 }
                 .accessibilityIdentifier("invite.revoke.\(invite.id)")
             }
         }
+    }
+}
+
+/// The system share sheet for a link, presented from code: SwiftUI's
+/// ShareLink only opens on a tap, and Create link opens it by itself.
+@MainActor
+private enum ShareSheet {
+    /// On top of whatever is showing. `onDone` runs when it closes, shared
+    /// or not; and at once if there is nothing to present it from.
+    static func present(_ link: String, onDone: @escaping () -> Void) {
+        let scene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }
+        guard var top = scene?.keyWindow?.rootViewController else {
+            onDone()
+            return
+        }
+        while let presented = top.presentedViewController { top = presented }
+        let controller = UIActivityViewController(activityItems: [link], applicationActivities: nil)
+        controller.completionWithItemsHandler = { _, _, _, _ in onDone() }
+        top.present(controller, animated: true)
     }
 }
 

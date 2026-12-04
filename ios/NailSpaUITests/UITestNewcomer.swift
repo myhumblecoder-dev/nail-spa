@@ -2,22 +2,26 @@ import Foundation
 import Security
 import XCTest
 
-/// A brand-new person, signed in with Sign in with Apple through the API, for
-/// the invite UI tests (S6.3, ADR 0109).
+/// A brand-new person with an Apple ID of their own, for the invite UI tests
+/// (S6.3, ADR 0109).
 ///
 /// Every persona is spoken for: Nina (the one newcomer) is taken through her
-/// phone step and her one join request by OnboardingUITests and
-/// RequestPendingUITests, and an invite admitted her for good. An invite is
-/// bound to the number it was sent to (ADR 0009), and only a new person can
-/// verify a new number, so these tests make one per test: an Apple ID token
-/// for a random `sub`, signed with the repo's dev test key, which the local
-/// server accepts only through the dev-only `AUTH_JWKS_OVERRIDE` (ADR 0080,
-/// `.env.example`). Each number is random too (`555` area code, fictional),
-/// so a re-run on the same database never meets a number a past run
-/// verified. `delete()` removes the person again at the end of the test.
+/// onboarding and her one join request by OnboardingUITests and
+/// RequestPendingUITests. These tests need people nobody has admitted yet,
+/// so they make one per role: an Apple ID token for a random `sub`, signed
+/// with the repo's dev test key, which the local server accepts only through
+/// the dev-only `AUTH_JWKS_OVERRIDE` (ADR 0080, `.env.example`). The app gets
+/// the same `sub` through develop's `-DevAppleIdentityToken`, so the shipping
+/// Sign in with Apple code runs; the tests use their own API session for
+/// set-up and for `delete()`, which removes the person at the end.
 struct UITestNewcomer {
+    let sub: String
+    /// This test's own API session, for set-up and clean-up.
     let token: String
-    /// The ten digits as typed into the app, e.g. "5552345678".
+    /// The ten digits typed at the phone step, which the server still asks
+    /// for until S3 removes it (ADR 0110). Random only so that two people in
+    /// one run, or a past run, never claim the same number; an invite is no
+    /// longer bound to any number.
     let number: String
 
     var e164: String { "+1" + number }
@@ -37,7 +41,12 @@ struct UITestNewcomer {
             )
             throw UITestNewcomerError.signInFailed
         }
-        return UITestNewcomer(token: token, number: randomNumber())
+        return UITestNewcomer(sub: sub, token: token, number: randomNumber())
+    }
+
+    /// A fresh ID token for the same person, for the app to sign in with.
+    func appleIdentityToken() throws -> String {
+        try UITestIdentityToken.apple(sub: sub, audience: Self.appleAudience)
     }
 
     /// A number no seeded persona holds: 555, then an exchange from 200.
@@ -45,8 +54,9 @@ struct UITestNewcomer {
         "555" + String(Int.random(in: 2_000_000...9_999_999))
     }
 
-    /// Phone, terms and the redeem through the API, as the app would do them:
-    /// for a test that needs an invite already used.
+    /// Onboarding and the redeem through the API, as the app would do them:
+    /// for a test that needs an invite already used. The phone calls go when
+    /// S3 removes the phone step.
     func acceptThroughTheAPI(code: String, name: String) throws {
         try expect(api.call("POST", "/api/v1/phone/start", body: ["phone": e164]), 200, "phone/start")
         try expect(api.call("POST", "/api/v1/phone/check", body: ["phone": e164, "code": UITestOnboarding.code, "name": name]), 200, "phone/check")

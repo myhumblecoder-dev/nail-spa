@@ -1,8 +1,8 @@
 import Foundation
 
 /// Invites (architecture §4 "Getting in", §5.3). The friend's side previews
-/// and redeems a link; the inviter's side lists, creates and revokes. No
-/// answer here says whose a number is (ADR 0037).
+/// and redeems a link; the inviter's side lists, creates and revokes. The
+/// first redeemer wins; every unusable link is one answer (ADR 0037, 0110).
 extension APIClient {
     // MARK: - The friend
 
@@ -15,7 +15,7 @@ extension APIClient {
     /// `200 {stage, me}` when admitted, or as a no-op for a member. The body
     /// is not read: the app reloads `/me` (ADR 0032). Refusals are
     /// `403 invite_not_valid` (every unusable link, one answer) and
-    /// `409 needs_phone` / `needs_terms`.
+    /// `409 needs_terms` (`needs_phone` until S3).
     func redeemInvite(code: String) async throws {
         let _: InviteIgnored = try await send("/api/v1/invites/redeem", method: "POST", body: InviteCode(code: code))
     }
@@ -28,7 +28,8 @@ extension APIClient {
         return list.invites
     }
 
-    /// Texts the link to the friend and returns it once for the share sheet.
+    /// `{name}` → the invite and its link, returned once for the share sheet.
+    /// The server sends nothing: sharing the link is the only way it travels.
     func createInvite(_ invite: NewInvite) async throws -> CreatedInvite {
         try await send("/api/v1/invites", method: "POST", body: invite)
     }
