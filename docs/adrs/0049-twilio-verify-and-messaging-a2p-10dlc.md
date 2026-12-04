@@ -1,6 +1,6 @@
 # 0049. Twilio Verify for codes and Messaging Service for texts, A2P 10DLC under the LLC
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §6.3](../architecture.md#63-twilio), [PRD §8](../PRD.md#8-communication), [0033](0033-phone-verification-required.md), [0055](0055-idempotent-sends-via-notice.md)

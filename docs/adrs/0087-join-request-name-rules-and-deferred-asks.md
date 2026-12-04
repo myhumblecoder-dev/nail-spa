@@ -1,6 +1,6 @@
 # 0087. Join requests: initial, nickname and first-name rules; a 20-a-day IP limit; filtered rows attach no member; member asks go out after the response
 
-- Status: Accepted
+- Status: Accepted; member asks are pushes, and the IP limit's phone-cost reasoning no longer holds (the limit stays), amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Server engineer (S7.1, #23), pending orchestrator review
 - Related: [architecture §5.4](../architecture.md#54-join-requests), [§8.1](../architecture.md#81-rate-limits-postgres-fixed-windows-srclibratelimitts), [0003](0003-secret-phrase-request-door.md), [0037](0037-no-enumeration.md), [0038](0038-rate-limits-in-postgres.md), [0048](0048-name-matching-code-first.md)

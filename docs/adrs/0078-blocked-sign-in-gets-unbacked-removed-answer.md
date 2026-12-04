@@ -1,6 +1,6 @@
 # 0078. A blocked identity's sign-in gets the removed answer with a token that authenticates nothing
 
-- Status: Accepted
+- Status: Accepted; Google identities removed, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Server engineer (S3.1, #9), pending orchestrator review
 - Related: [architecture §2.3](../architecture.md#23-names-emails-and-apples-first-time-only), [§5.5](../architecture.md#55-removal-and-the-block-list), [0030](0030-identity-is-provider-sub-no-email-linking.md), [0037](0037-no-enumeration.md), [0039](0039-block-list-hmac-identity-key.md), [0069](0069-identical-neutral-responses.md), [0074](0074-removed-members-refused-by-default.md)

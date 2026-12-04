@@ -1,5 +1,7 @@
 # Architecture
 
+> Sections marked "per ADR 0110" describe the target state (iPhone only, Apple sign-in only, no phones, no SMS, the address window); the code catches up PR by PR.
+
 How Nail Spa is built, and why. [PRD.md](PRD.md) says **what**; this file
 records the **how**: each decision, the reason for it, and what it rules out.
 When code and this file disagree, fix one of them in the same PR.
@@ -15,6 +17,8 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
 
 ## 1. System overview
 
+*Per ADR 0110.*
+
 ```
                        ┌──────────────────────────┐
   iPhone clients ────▶ │  SwiftUI app (one app)   │  owner mode / client mode,
@@ -23,34 +27,34 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
                                     │ HTTPS, Authorization: Bearer <session>
   any browser          ┌────────────▼─────────────────────────────────────────┐
   (no sign-in) ──────▶ │ Next.js on Vercel (one project, one deployment)       │
-                       │  ├─ website: landing page /, /i/<code>, /m/<id>,      │
-                       │  │   /privacy, /terms, /support (ADR 0091)            │
+                       │  ├─ website: landing page /, /i/<code>,               │
+                       │  │   /privacy, /terms, /support, AASA (ADR 0110)      │
                        │  ├─ /api/v1/*   JSON API used by the iOS app          │
                        │  ├─ /api/cron/tick   hourly, Vercel Cron              │
                        │  └─ src/lib/*   all rules live here (pure + tested)   │
-                       └──┬──────────┬───────────┬───────────┬────────────┬───┘
-                          │ Prisma   │           │           │            │
-                ┌─────────▼───┐ ┌────▼─────┐ ┌───▼──────┐ ┌──▼───────┐ ┌──▼────────┐
-                │ Postgres    │ │ Twilio   │ │ APNs     │ │ Anthropic│ │ Apple /   │
-                │ (Neon via   │ │ Verify:  │ │ HTTP/2,  │ │ Claude   │ │ Google    │
-                │ Vercel      │ │  codes   │ │ .p8 key  │ │ (SDK),   │ │ JWKS: ID- │
-                │ Marketplace)│ │ Messaging│ │          │ │ monthly  │ │ token     │
-                │ prod + dev  │ │  invites,│ │          │ │ $ cap    │ │ verify    │
-                │ branches    │ │  reminders│ │          │ │          │ │           │
-                └─────────────┘ └──────────┘ └──────────┘ └──────────┘ └───────────┘
+                       └──┬──────────────────┬───────────────┬────────────┬────┘
+                          │ Prisma           │               │            │
+                ┌─────────▼───┐        ┌─────▼────┐    ┌─────▼────┐  ┌────▼──────┐
+                │ Postgres    │        │ APNs     │    │ Anthropic│  │ Apple     │
+                │ (Neon via   │        │ HTTP/2,  │    │ Claude   │  │ JWKS: ID- │
+                │ Vercel      │        │ .p8 key  │    │ (SDK),   │  │ token     │
+                │ Marketplace)│        │          │    │ monthly  │  │ verify;   │
+                │ prod + dev  │        │          │    │ $ cap    │  │ revoke on │
+                │ branches    │        │          │    │          │  │ deletion  │
+                └─────────────┘        └──────────┘    └──────────┘  └───────────┘
 ```
 
 | Piece | Decision | Why | Rejected |
 |---|---|---|---|
-| iOS | One SwiftUI app; mode decided by the server's `role` | One binary to review and ship; Yoyo can't "switch into" being a client by accident | Separate owner app (two App Store records, two reviews) |
-| Web | A landing page ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)) in the **same** Next.js App Router project as the API; Tailwind 4 + our own components | One deploy, one domain | A separate SPA (CORS, second deploy); shadcn/ui (see Website UI) |
-| API | `/api/v1/*` route handlers, shared by web and iOS. **All mutations go through these routes**; no Server Actions | One authorization surface and one CSRF story. Server Components may *read* through the same `src/lib` query functions | Server Actions for the web + routes for iOS (two write paths to keep in agreement) |
+| iOS | One SwiftUI app; mode decided by the server's `role`. iPhone only, and the only client | One binary to review and ship; Yoyo can't "switch into" being a client by accident | Separate owner app (two App Store records, two reviews) |
+| Web | The App Store landing page, the legal pages, the invite page `/i/[code]` ("Get the app") and the AASA file, in the **same** Next.js App Router project as the API ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md), [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md)); Tailwind 4 + our own components | One deploy, one domain | A separate SPA (CORS, second deploy); shadcn/ui (see Website UI) |
+| API | `/api/v1/*` route handlers, used by the iOS app. **All mutations go through these routes**; no Server Actions | One authorization surface and one CSRF story. Server Components may *read* through the same `src/lib` query functions | Server Actions for the web + routes for iOS (two write paths to keep in agreement) |
 | DB | Postgres on Neon via the Vercel Marketplace, Prisma 6 | Roughly's stack; Neon branches give previews their own database cheaply | Supabase/Firebase (a second platform to learn) |
-| Text | Twilio **Verify** for codes; Twilio **Messaging Service** for everything else | Verify handles code generation, expiry, retries and fraud guard; we never store a code | Rolling our own codes in a table |
+| Notifications | APNs push plus an in-app record (a system line in the client's thread), §9 | One channel for an iPhone-only pool; no A2P registration, per-message cost or SMS pumping ([ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md)) | Twilio texts and Verify codes (superseded ADR 0049) |
 | Push | APNs direct, token-based `.p8` (`src/lib/push.ts`, from Roughly) | Already written and tested; no third party | Firebase Cloud Messaging |
 | AI | Claude via `@anthropic-ai/sdk`, studio-wide monthly $ ceiling | PRD §9 | Raw `fetch` (Roughly does this; the SDK gives typed errors and retries) |
 | Jobs | One hourly Vercel Cron, `/api/cron/tick` | One entry point, idempotent jobs, DST-proof | A queue/worker service; one cron per job |
-| Email | **None in v1** | Invites go by text or the inviter's own share sheet (§5.3) | An email provider just for invites |
+| Email and SMS | **None** | Invite links go through the inviter's own share sheet (§5.3) | An email or SMS provider just for invites |
 
 ### Website UI
 
@@ -64,8 +68,7 @@ plain components. No shadcn/ui in v1.**
   properties, not the classes.
 - Components are semantic HTML in small React components of our own
   (`src/components/`): button, field, card, slot grid, message bubble. Native
-  elements first (`<button>`, `<input type="tel" autocomplete="tel">`,
-  `<dialog>`), which gives keyboard and screen-reader behaviour for free.
+  elements first (`<button>`, `<input>`, `<dialog>`), which gives keyboard and screen-reader behaviour for free.
 - **Rejected: shadcn/ui.** The site is a handful of mobile screens. shadcn
   brings a large token theme and a component tree to own, and Roughly removed
   it after its theme became dead weight (see the header of
@@ -74,25 +77,31 @@ plain components. No shadcn/ui in v1.**
   (an accessible combobox, say), add that one component then, mapped onto our
   tokens, rather than adopting the kit.
 
-**The website is a landing page (S5.2, [ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)).**
-All client and owner use is in the iOS app; there is no web sign-in,
-onboarding, booking, messages or account. Public pages:
+**The website is a landing page (S5.2, [ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md); reduced per ADR 0110).**
+All client and owner use is in the iOS app, and every client has an iPhone;
+there is no web sign-in, onboarding, booking, joining, messages or account.
+The web session cookie and CSRF check stay in `apiAuth.ts` (ADR 0110, Q13)
+but no page reads a session. Public pages, and nothing else:
 
-- `/`: studio name and mark, "Book with {owner} — by invitation.", how it
-  works in three steps, and the "Download on the App Store" badge
-  (`AppStoreBadge`). It links to `APP_STORE_URL` once that is an
-  `https://apps.apple.com/…` link (`src/lib/appStore.ts`); until then it is
-  shown disabled with "Coming soon to the App Store".
-- `/i/[code]` and `/m/[id]`: the universal-link URLs, opened without the app.
-  The landing layout with one message, the badge, and "After installing, tap
-  your link again." `/i` reads `previewInvite` (`src/lib/invites.ts`) through
-  the thin wrapper `src/lib/invitePreview.ts` and names the inviter's first
-  name only when the link is usable and the name passes the person-name rule
-  (else "You're invited…"). Unusable links, too many tries and database
-  errors all get one neutral message (ADR 0037). `/m` never looks its id up.
-  Both set `no-referrer`.
+- `/`: the App Store landing and marketing URL. Studio name and mark, "Book
+  with {owner} — by invitation.", how it works in three steps, and the
+  "Download on the App Store" badge (`AppStoreBadge`). It links to
+  `APP_STORE_URL` once that is an `https://apps.apple.com/…` link
+  (`src/lib/appStore.ts`); until then it is shown disabled with "Coming soon
+  to the App Store".
+- `/i/[code]`: the invite link opened without the app, which says "Get the
+  app". The landing layout with one message, the badge, and "After
+  installing, tap your link again." It reads `previewInvite`
+  (`src/lib/invites.ts`) through the thin wrapper `src/lib/invitePreview.ts`
+  and names the inviter's first name only when the link is usable and the
+  name passes the person-name rule (else "You're invited…"). Unusable links,
+  too many tries and database errors all get one neutral message (ADR 0037).
+  It sets `no-referrer`.
 - `/privacy`, `/terms`, `/support`: placeholder text pages (`LegalPage`)
   until the owner's final wording; `/terms` shows the live studio terms.
+- `/.well-known/apple-app-site-association`: the AASA file, `/i/*` only.
+
+`/m/[id]` is deleted: no text links to a confirmation any more (§9).
 - Components: `SiteFrame` / `Landing` / `HowItWorks` (`src/components/Landing.tsx`),
   `StudioMark`, `AppStoreBadge`, `LegalPage`. Names come from Settings through
   `src/lib/studioNames.ts`, which falls back to the schema defaults if
@@ -147,9 +156,10 @@ every environment.
 
 ### 2.1 One session model for app and web
 
-**Decision: thin, custom OIDC — verify the provider's ID token ourselves, then
+**Decision: thin, custom OIDC — verify Apple's ID token ourselves, then
 mint a row in our own `Session` table.** The iOS app gets the token back as a
-bearer credential (Keychain). The website gets it in an `httpOnly` cookie. One
+bearer credential (Keychain). The cookie path below stays in the code (ADR
+0110, Q13) so a web client stays possible, but no page uses it in v1. One
 `authenticate(request)` in `src/lib/apiAuth.ts` reads `Authorization: Bearer`
 first and the session cookie second, and both resolve the same row. It is the
 only way in: there is no second, bearer-only path.
@@ -190,93 +200,81 @@ breaks twice a year unless someone rotates it. Roughly removed NextAuth for
 similar reasons. The custom path needs **no provider secrets for sign-in**
 (the one Apple key we hold is for token revocation on deletion, §10.5).
 
-### 2.2 The four sign-in paths
+### 2.2 The one sign-in path
+
+*Per ADR 0110.*
 
 | Client | Provider | How the ID token reaches us | `aud` we accept |
 |---|---|---|---|
 | iOS | Apple | `ASAuthorizationAppleIDCredential.identityToken` → `POST /api/v1/auth/apple` | Bundle ID `AUTH_APPLE_BUNDLE_ID` |
-| iOS | Google | GoogleSignIn SDK `idToken` → `POST /api/v1/auth/google` | iOS client ID `AUTH_GOOGLE_IOS_CLIENT_ID` |
-| Web | Apple | Redirect to Apple with `response_type=code id_token`, `response_mode=form_post`; Apple POSTs to `/api/auth/apple/callback` | Services ID `AUTH_APPLE_SERVICES_ID` |
-| Web | Google | Redirect to Google with `response_type=id_token`, `response_mode=form_post`; Google POSTs to `/api/auth/google/callback` | Web client ID `AUTH_GOOGLE_WEB_CLIENT_ID` |
 
-One verifier, `src/lib/identity.ts` (`verifyIdToken`; it replaced Roughly's `appleToken.ts`): `jose`
-`jwtVerify` against the provider's JWKS, checking signature, `iss`
-(`https://appleid.apple.com`; Google's `https://accounts.google.com` **or**
-`accounts.google.com`), `aud` from the table, `exp`, and on the web, `nonce`.
-Also: RS256 only; `aud` must be exactly our string (no arrays); Google's `azp`,
-when present, must equal it; `iat` no older than an hour and no more than a
-minute in the future. An email is used only when `email_verified` is true.
-Never echo the verification error (Roughly).
+There is no Google sign-in and no web sign-in: no `/api/v1/auth/google`, no
+`/api/auth/*/start` or `/callback`, no `AUTH_GOOGLE_*` or Services ID.
 
-Web flow details that bite:
-
-- **State + nonce cookie must be `SameSite=None; Secure`.** Both providers
-  return by a *cross-site POST*, and a `Lax` cookie is not sent on one, so a
-  `Lax` state cookie reads as "missing" and every web sign-in fails. It is
-  short-lived (10 min), `HttpOnly`, and HMAC-signed with `AUTH_SECRET`. The
-  session cookie set *after* verification stays `Lax`.
-- The callback answers with a `303` to the page the person came from (e.g.
-  `/i/<code>`), carried in the signed state.
-- We never redeem Apple's `code`, so no client secret is needed. Verify during
-  M1 that Google's `form_post` response mode works for the Web client type; if
-  it does not, fall back to the Google Identity Services button in callback
-  mode posting the credential same-origin to `/api/v1/auth/google`.
-- Apple requires the domain and return URL on the Services ID before the site
-  serves sign-in, and returns a bare `invalid_client` if they are missing
-  (Roughly lesson).
+One verifier, `src/lib/identity.ts` (`verifyIdToken`; it replaced Roughly's
+`appleToken.ts`): `jose` `jwtVerify` against Apple's JWKS, checking
+signature, `iss` (`https://appleid.apple.com`), `aud`, `exp`. Also: RS256
+only; `aud` must be exactly our string (no arrays); `iat` no older than an
+hour and no more than a minute in the future. An email is used only when
+`email_verified` is `true` (Apple sends the string `"true"`). Never echo the
+verification error (Roughly). We never redeem Apple's `code` at sign-in, so
+sign-in needs no client secret.
 
 ### 2.3 Names, emails, and Apple's "first time only"
 
+*Per ADR 0110.*
+
 Apple sends the email on the **first** authorization only, and the name only to
-the client (iOS: `credential.fullName`; web: the `user` form field), also only
-the first time. So:
+the app (`credential.fullName`), also only the first time. So:
 
 - Identity is `(provider, sub)` on `Account`, never the email.
-- The iOS app sends `fullName` with the token on every sign-in; the server
-  keeps the first non-empty one. The web callback reads `user`.
+- **Where the name comes from:** Apple's `fullName` at first authorization
+  (the iOS app sends it with the token on every sign-in, and the server keeps
+  the first non-empty one). If it is missing, the terms screen asks for it:
+  required, prefilled with any name the server already holds, text-safe per
+  `personName` (1–60), and saved with `PATCH /api/v1/me` before accepting.
+  `Invite.inviteeName` is only the inviter's label, which Yoyo sees; redeem
+  never writes the name. There is no separate name stage.
 - If Apple sends no email for a brand-new `sub`, sign-in still succeeds.
-  **Unlike Roughly, an email is not required**: our identity anchor is the
-  verified phone, and the name is asked for at the phone step anyway.
+  **Unlike Roughly, an email is not required**: the identity is the Apple
+  `sub`.
 - Never auto-link by email. Relay addresses make it unreliable, and linking an
-  account on an unverified email claim is an account-takeover path.
+  account on an unverified email claim is an account-takeover path. The
+  owner bootstrap (§2.4) promotes the signing-in user by email; it never
+  links or merges two users.
 
-### 2.4 Account linking: the phone is the person
+<a id="24-account-linking-the-phone-is-the-person"></a>
+### 2.4 Owner bootstrap
 
-A member who joined with Apple on iPhone and later signs in with Google on a
-laptop gets a fresh, empty `PENDING` user. When that user verifies a phone that
-**already belongs to an ACTIVE member**, the server moves the new `Account` row
-onto the existing member, deletes the empty user, and re-issues the session for
-the member. Proof of the phone (a fresh Twilio code) is the proof of identity.
+*Per ADR 0110.*
 
-- Only an empty user may be merged away (no request, no bookings, no messages,
-  no invites, notes or vouch questions); its accounts move, its sessions and
-  device tokens go with it, the member keeps their name. Anyone else gets
-  `409 phone_in_use`.
-- Every link texts the number ("a new sign-in was added to your … account"),
-  and the owner's existing devices also get a push, via `notify()`.
-- If the phone belongs to a `REMOVED`/blocked identity: refuse, neutrally. A
-  `PENDING` caller becomes `REMOVED` (the number is not stored), so `/me`
-  shows `removed`; an admitted member gets `403 phone_unavailable` and nothing
-  changes ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)).
-- Every claim runs under one Postgres advisory lock, so bootstrap and merge
-  decisions still hold when written (`src/lib/accountLink.ts`).
-- `Account` has `@@unique([provider, providerAccountId])`, so one Google
-  identity can never end up on two members.
-- Settings also offers "Add Apple / Google sign-in" while signed in (same
-  move, no phone step needed). Not required for v1.
+Phones no longer link accounts: one person is one Apple `sub`, and a second
+Apple ID is a second, new person.
+
+The owner is bootstrapped at sign-in. While **no `OWNER` exists**, the first
+user whose Apple-verified email equals `OWNER_EMAIL` (both normalised,
+lower-cased) becomes `OWNER`, `ACTIVE`, depth 0. When Yoyo signs in with Hide
+My Email, the relay address can't match, so the fallback is `OWNER_APPLE_SUB`,
+compared with the token's `sub`. The check and the promotion run under one
+Postgres advisory lock (it moves out of `accountLink.ts`, which is deleted
+with the phone step), so two sign-ins at once can't both become owner. Once an
+owner exists both variables are inert. An unverified email never matches.
+`Account` keeps `@@unique([provider, providerAccountId])`.
 
 ### 2.5 Admission state machine
 
-The server computes one **stage** from `status`, `phoneVerifiedAt`,
-`termsVersion` and the join request (`admissionStage()` in
-`src/lib/membership.ts`, pure, unit-tested). `GET /api/v1/me` returns it, and
-both clients render the screen for that stage, nothing else.
+*Per ADR 0110.*
+
+The server computes one **stage** from `status`, `termsVersion` and the join
+request (`admissionStage()` in `src/lib/membership.ts`, pure, unit-tested).
+`GET /api/v1/me` returns it, and the app renders the screen for that stage,
+nothing else.
 
 ```
- sign in (Apple/Google)
+ sign in (Apple)
         │
         ▼
-  needs_phone ──(name + Twilio code)──▶ needs_terms ──(accept vN)──▶ ┐
+  needs_terms ──(name if missing + accept vN)──────────────────────▶ ┐
                                                                      │
         ┌────────────────────────────────────────────────────────────┘
         │ status=PENDING                          status=ACTIVE
@@ -294,21 +292,19 @@ both clients render the screen for that stage, nothing else.
 ```
 
 - **Precedence in `admissionStage()`:** `REMOVED`/`DELETED` → `removed`
-  first; then no verified phone → `needs_phone`; then terms below
-  `Settings.termsVersion` → `needs_terms` (owner included); then `ACTIVE` →
-  `active`; a `PENDING` user is `needs_door` with no request, `request_declined`
-  when `DECLINED`, else `request_pending` (`FILTERED` looks live until it is
-  declined; `APPROVED` alone never admits — only `status ACTIVE` does).
-- **Order follows the PRD:** sign in → phone → terms → admitted. An invite code
-  is held by the client until then (web: the `/i/<code>` page stores it in a
-  short-lived cookie; iOS: in memory from the universal link) and redeemed by
-  `POST /api/v1/invites/redeem` as the last step.
+  first; then terms below `Settings.termsVersion` → `needs_terms` (owner
+  included); then `ACTIVE` → `active`; a `PENDING` user is `needs_door` with
+  no request, `request_declined` when `DECLINED`, else `request_pending`
+  (`FILTERED` looks live until it is declined; `APPROVED` alone never admits —
+  only `status ACTIVE` does). There is no `needs_phone` stage; a user who was
+  at it (local or preview data only) simply moves on to the next stage.
+- **Order follows the PRD:** sign in → terms → admitted. An invite code is
+  held by the app until then (in memory, from the universal link) and redeemed
+  by `POST /api/v1/invites/redeem` as the last step.
 - **A new terms version** moves an `ACTIVE` member back to `needs_terms`; every
   `ACTIVE`-only route checks the stage, not just the status.
-- **The owner** is bootstrapped by `OWNER_PHONE` (E.164): the first user to
-  verify that number, while no `OWNER` exists, becomes `OWNER`, `ACTIVE`,
-  depth 0. Verification by text is what makes this safe. Then the variable is
-  inert.
+- **The owner** is bootstrapped at sign-in by `OWNER_EMAIL`, or
+  `OWNER_APPLE_SUB` (§2.4).
 
 ---
 
@@ -321,8 +317,8 @@ const user = await requireMember(request)  // signed in AND stage === 'active'
 const owner = await requireOwner(request)  // the above AND role === OWNER
 ```
 
-Plus `requireSignedIn` for the few pre-admission routes (me, phone, terms,
-invite redeem, join request). They return a `Response` (401/403) or the user,
+Plus `requireSignedIn` for the few pre-admission routes (me, terms, invite
+redeem, join request). They return a `Response` (401/403) or the user,
 and every handler opens with the same two lines, before anything else is
 awaited:
 
@@ -367,16 +363,51 @@ exports whose names are not HTTP methods.
    `route.ts` there opens with the `requireOwner` idiom above.
 2. **Shape:** client routes return DTOs built by `src/lib/dto.ts`, using
    explicit Prisma `select`s, never a raw row. A test asserts the client DTOs
-   cannot contain `invitedBy`, `notes`, `depth`, `noShowCount`, `phone` (of
-   anyone else), `secretPhrase`, `address`/`addressNote`, or request facts.
+   cannot contain `invitedBy`, `notes`, `depth`, `noShowCount`, `phone`,
+   `secretPhrase`, `address`/`addressNote`, or request facts. The address
+   window route (below) is the one exception, and it is not a DTO.
 3. **Scope:** client queries always filter by the caller's id *and* the
    resource id (`updateMany`/`deleteMany`, Roughly pattern), so another
    client's id answers 404, never 403. "Not yours" and "not there" look the same.
 
-**The address is never in any client response**, on the web or in the app
-([ADR 0068](adrs/0068-address-never-shown-in-app.md)). It leaves the server in
-exactly one place: the day-before reminder text of a `BOOKED` booking (§6.2).
-The owner sees it in Settings. No client DTO, `.ics` file or push carries it.
+**The address window (per ADR 0110).** The address leaves the server to a
+client in exactly one place, `GET /api/v1/bookings/[id]/address`, and only
+inside the window. The owner sees it in Settings (`GET owner/settings`).
+
+- **The rule** is pure, in `src/lib/addressWindow.ts`:
+  `canShowAddress(booking, now, settings)` is true only when an address is
+  set, the booking is confirmed (`status` `BOOKED`, or `COMPLETED` with the
+  studio date today equal to the visit date), and studio now (from
+  `studioDateAndMinute(now, settings.timezone)`, `now` from `clock.now()`) is
+  at or after `REMINDER_HOUR` (17:00) on the day before the visit and on or
+  before the visit date (so until 23:59 on the visit day). `REMINDER_HOUR` is
+  shared with the `reminders` job (§6.2), so the reminder push and the
+  window open together. A visit booked or moved onto tomorrow after 17:00 is
+  inside the window at once.
+- **The demo account is exempt from the window** (ADR 0110, owner's
+  follow-up ruling). For an `isDemo` user, `canShowAddress` is true for any
+  upcoming `BOOKED` visit (not `CANCELLED` or `NO_SHOW`, dated today or
+  later) at any time of day, whether or not Yoyo has set an address, and the
+  route answers the fixed placeholder `DEMO_ADDRESS`. The demo account never
+  sees the real address. Real clients keep the strict 17:00 window.
+- **The flag.** `bookingDto` carries `canShowAddress` (additive), computed by
+  the same function, so the app shows **Show address** only when the route
+  would answer.
+- **The route.** `GET /api/v1/bookings/[id]/address` opens with
+  `requireMember` and scopes the read by the caller's id and the booking id.
+  Inside the window it answers `200 {address, addressNote}` (`addressNote`,
+  the arrival notes, may be `null`). Every refused case (not the caller's
+  booking, missing, not confirmed, before or after the window, no address
+  set) is one identical `404 {error: "not_found"}`. Both send `Cache-Control:
+  private, no-store`. The handler never logs the address or the response
+  body. For the demo account (`isDemo`) it answers `DEMO_ADDRESS` under the
+  demo rule above, never the real address.
+- **Nowhere else.** No push, in-app record, `.ics`/EventKit event, web page or
+  other DTO carries the address. The reminder push says "The address is in
+  the app."
+- **On the phone** the app holds the address in memory only, clears it when
+  the app goes to the background or signs out, never puts it in Add to
+  Calendar, and shows neutral copy on a `404`.
 
 ---
 
@@ -386,36 +417,44 @@ All JSON. `C` = client (active member), `S` = signed in, any stage, `O` = owner,
 `—` = unauthenticated. Every write validates its body with `zod`. Error bodies
 are `{ error: <code>, message?: <user-facing text> }`; clients branch on `error`,
 show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
-Exception, the iOS phone and terms steps ([ADR 0107](adrs/0107-ios-phone-step-one-code-screen-app-owned-copy-and-resend-wait.md)):
-for an error code the app knows, it shows its own copy from `ErrorCopy.swift`
+Exception, the iOS onboarding steps ([ADR 0107](adrs/0107-ios-phone-step-one-code-screen-app-owned-copy-and-resend-wait.md),
+whose refusal-copy and `terms_changed` parts stand after ADR 0110): for an
+error code the app knows, it shows its own copy from `ErrorCopy.swift`
 (ux-design §6.3) and ignores `message`; for a code it doesn't know, it shows
-`message`, or the generic line when there is none.
+`message`, or the generic line when there is none. A `409 terms_changed`
+reloads the terms.
+
+Nothing has shipped, so until the first TestFlight upload (#56) the routes
+and fields ADR 0110 removes can simply go; from that upload on, ADR 0019
+binds in full.
 
 ### Auth and account
 
+*Per ADR 0110.*
+
 | Method & path | Caller | Purpose |
 |---|---|---|
-| `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}` |
-| `POST /api/v1/auth/google` | — (iOS) | `{idToken, fullName?}` → `{token, expires, me}` |
-| `GET /api/auth/{apple,google}/start` | — (web) | Set state/nonce cookie, redirect to provider |
-| `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set the session cookie (`sessionCookie`), 303 back |
-| `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
-| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo, bookingPaused, requestSentOn}` (`meDto`; `phoneMasked` like `•••-•••-0101`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`; `requestSentOn` is the studio date (`"YYYY-MM-DD"`) the caller's own join request was sent, for "Sent Mon 30 Nov", at `request_pending` only (a filtered request included, ADR 0037), else `null`) |
-| `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60, the phone step's rule) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. A phone change is `phone/start` + `phone/check` |
-| `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1), clearing the session cookie on the website. `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked in `after()`, once the answer is sent, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
-| `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
-| `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes` (our limits, or Twilio's per-code guess limit), `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
+| `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}`. Owner bootstrap (§2.4) runs here |
+| `POST /api/v1/auth/signout` | S | Delete this session (and clear the cookie, if one was sent) |
+| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, isDemo, bookingPaused, requestSentOn}` (`meDto`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`; `requestSentOn` is the studio date (`"YYYY-MM-DD"`) the caller's own join request was sent, for "Sent Mon 30 Nov", at `request_pending` only (a filtered request included, ADR 0037), else `null`). No phone field |
+| `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. The terms screen uses it when `me.name` is null (§2.3) |
+| `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1). `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked in `after()`, once the answer is sent, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
-| `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. No verified phone yet → `409 needs_phone`. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
+| `POST /api/v1/terms/accept` | S | `{version}` (an integer, else `400 invalid_version`); must equal `Settings.termsVersion`, else `409 {error: "terms_changed", version}` with the current one. Stores `termsVersion` and `termsAcceptedAt` (from `clock.ts`) and answers with the `/me` DTO, so the next stage renders at once. Re-accepting the version already on record keeps the first `termsAcceptedAt`. The owner is not exempt ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)) |
+
+There is no Google route, no web sign-in route, and no `phone/start` or
+`phone/check`.
 
 ### Getting in
+
+*Per ADR 0110.*
 
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked, unknown and removed-inviter codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs. `400 invalid_body` without a string code; `429 too_many_requests` over `invite-preview:ip` (30/h) |
-| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, phone = `toPhone`, terms accepted (else `409 needs_phone` / `409 needs_terms`), and an `ACTIVE` inviter. An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change (otherwise an invite sent to an existing client's number could rewrite their place in the tree). Any failure (expired, used, revoked, unknown, sent to a different number, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
-| `GET /api/v1/invites` | C | `{invites: [{id, name, state, expiresAt}]}` (`inviteDto`), newest first; state `sent` / `joined` / `expired` / `revoked`. Never the friend's number |
-| `POST /api/v1/invites` | C (depth < 2) | `{name, phone}` → `201 {invite, link}`: texts the link; returns the link once for the share sheet. `403 cannot_invite` (level 2), `400 phone_required` / `bad_phone` / `bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). If the number already belongs to a client (or a removed member, or is blocked), the answer is the same and no text goes out ([ADR 0037](adrs/0037-no-enumeration.md), [0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, terms accepted (else `409 needs_terms`), and an `ACTIVE` inviter. **The first redeemer wins**: no phone is compared, and the redeemer's name is left as it is. After the commit Yoyo gets an owner push naming the new member and the inviter (§9). An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change. Any failure (expired, used, revoked, unknown, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `GET /api/v1/invites` | C | `{invites: [{id, name, state, expiresAt}]}` (`inviteDto`), newest first; state `sent` / `joined` / `expired` / `revoked` |
+| `POST /api/v1/invites` | C (depth < 2) | `{name}` → `201 {invite, link}`: returns the link once, for the share sheet. Nothing is sent. A `phone` key is ignored, not refused. `403 cannot_invite` (level 2), `400 bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). The row stores `toPhone: ""` (the column stays required, schema additive only) |
 | `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite → `200 {invite}`; anyone else's, used or unknown → one `404 not_found` |
 | `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}` |
 | `GET /api/v1/confirmations` | C | `{confirmations: [{id, requesterName, askedAt}]}`, oldest first: my unanswered asks on requests still `CONFIRMING` and before their deadline. Only the requester's name as typed; never the other named member, the phrase result or match confidence |
@@ -424,17 +463,20 @@ for an error code the app knows, it shows its own copy from `ErrorCopy.swift`
 
 ### Booking
 
+*Per ADR 0110* for the address window, the record lines and the notices.
+
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `GET /api/v1/studio` | C | `{studioName, ownerName, timezone, dayStartMinute, dayEndMinute, slotStepMinutes, bookingWindowDays, venmoHandle}` (`studioDto`). No address, no phrase |
 | `GET /api/v1/services` | C | Active menu in `sortOrder`: `{services: [{id, name, priceCents, durationMinutes}]}` (`serviceDto`) |
 | `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. A day where no active service fits at any start (empty menu, or every service longer than the day) is `closed` too: no dead-end days. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
 | `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, nothing on the menu fits, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}`. Error responses are `private, no-store` like the successes |
-| `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). Never the address |
+| `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange, canShowAddress}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). `canShowAddress` is the address window (§3). Never the address itself |
+| `GET /api/v1/bookings/[id]/address` | C | Inside the window (§3): `200 {address, addressNote}`. Every refused case: one identical `404 {error: "not_found"}`. `private, no-store`; never logged; the demo account gets `DEMO_ADDRESS` for any upcoming `BOOKED` visit, at any time (§3) |
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
 | `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
-| `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
+| `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, system, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `system` (additive) marks an in-app record line (§9); `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden`; an account deleted while the post was in flight → `401 signed_out` |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
 
@@ -443,23 +485,23 @@ for an error code the app knows, it shows its own copy from `ErrorCopy.swift`
 | Method & path | Purpose |
 |---|---|
 | `GET owner/calendar?from&to` | `{days: [{date, closed, closedNote?, booking?}]}` for every date in the range (default today → window end; at most 92 days; `400 invalid_date`, `400 invalid_range`). `booking` is `ownerBookingDto` `{id, clientId, clientName, date, startMinute, serviceName, durationMinutes, priceCents, status, paidAt}`: the visit holding the day, else its latest no-show; never cancelled ones or the demo account's |
-| `GET owner/today` | `{date, closed, closedNote?, booking?, notesCount, needsYou: {requests, unpaid: [{bookingId, clientName, priceCents, date}], unreadThreads}}`. `notesCount` = Yoyo's notes on today's client; `requests` = requests `WITH_OWNER`; `unpaid` = every visit that has happened (ended or completed) and isn't paid, latest first; `unreadThreads` = clients (not the demo account) with a message she hasn't opened |
-| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` → `200 {booking}` (`ownerBookingDto`). Legal moves are `ownerTransition` ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)): cancel a `BOOKED` visit from today on (texts and pushes the client); complete / no-show a `BOOKED` visit whose start time has passed (studio time); `complete` on a `NO_SHOW` undoes a mistaken no-show (count − 1, pause lifted below the limit, day not re-held, nothing sent); paid a `BOOKED` or `COMPLETED` one whose day has come (no prepayment); unpaid any. Anything else `409 bad_transition`; repeating what it already is is a `200` no-op. Unknown id `404 not_found`; bad body `400 invalid_body` |
+| `GET owner/today` | `{date, closed, closedNote?, booking?, notesCount, needsYou: {requests, unpaid: [{bookingId, clientName, priceCents, date}], unreadThreads}}`. `notesCount` = Yoyo's notes on today's client; `requests` = requests `WITH_OWNER`; `unpaid` = every visit that has happened (ended or completed) and isn't paid, latest first; `unreadThreads` = clients (not the demo account) with a message she hasn't opened (system lines never count as unread, per ADR 0110) |
+| `PATCH owner/bookings/[id]` | `{action: cancel\|complete\|no_show\|paid\|unpaid}` → `200 {booking}` (`ownerBookingDto`). Legal moves are `ownerTransition` ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)): cancel a `BOOKED` visit from today on (pushes the client and writes the in-app record, §9); complete / no-show a `BOOKED` visit whose start time has passed (studio time); `complete` on a `NO_SHOW` undoes a mistaken no-show (count − 1, pause lifted below the limit, day not re-held, nothing sent); paid a `BOOKED` or `COMPLETED` one whose day has come (no prepayment); unpaid any. Anything else `409 bad_transition`; repeating what it already is is a `200` no-op. Unknown id `404 not_found`; bad body `400 invalid_body` |
 | `PUT owner/closed-days/[date]` `{note?}`, `DELETE` | Close → `200 {date, closed: true, closedNote?}` / reopen → `200 {date, closed: false}` a day (a range is several PUTs). `409 day_has_booking` while a `BOOKED` visit holds it: Yoyo cancels it first, which tells the client. `400 invalid_date`, `400 invalid_body` (note over 200 characters) |
-| `GET owner/clients`, `GET owner/clients/[id]` | List; detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows |
+| `GET owner/clients`, `GET owner/clients/[id]` | List (search by name); detail with notes, invited-by (or "via request (confirmed by X)"), invitees, bookings, no-shows. No phone (per ADR 0110) |
 | `POST owner/clients/[id]/notes`, `PATCH/DELETE owner/notes/[id]` | Private notes |
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
 | `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false, and records `pauseClearedAt` ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)) |
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
-| `GET owner/requests?status=with_owner\|confirming\|decided` | `{requests: [{id, name, phoneMasked, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount}]}` (`ownerRequestCardDto`). Default `with_owner`, oldest first; `confirming` (read-only cards, counts from the rows as they stand); `decided` = Yoyo's decisions in the last 30 days, latest first. `warningsCount` = warnings + similar names. `FILTERED` requests are in none of them, nor is one the cron declined (`decidedAt` null). Other `status` → `400 invalid_status` ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
-| `GET owner/requests/[id]` | `{request: {…card, phone, facts, summary, summaryIsAi}}` (`ownerRequestDto`): full E.164 phone; `facts` as stored with the card (computed live while `CONFIRMING`), without `summarySource`; `summaryIsAi` = a summary exists and `facts.summarySource === 'ai'` ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)). Missing or filtered → `404 not_found` |
-| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` (strict: no other keys, no `block`) → `200 {request}`. Only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)): `409 not_ready` while `CONFIRMING`, `409 already_decided`, `409 requester_unavailable` (requester no longer `PENDING`), `404 not_found`, `400 invalid_body`. Approve admits at depth 2 via `REQUEST` under the earliest YES and texts "welcome!" (`request-approved:<id>`); decline texts the neutral line (`request-declined:<id>`) to a still-`PENDING` requester ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
+| `GET owner/requests?status=with_owner\|confirming\|decided` | `{requests: [{id, name, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount}]}` (`ownerRequestCardDto`). Default `with_owner`, oldest first; `confirming` (read-only cards, counts from the rows as they stand); `decided` = Yoyo's decisions in the last 30 days, latest first. `warningsCount` = warnings + similar names. `FILTERED` requests are in none of them, nor is one the cron declined (`decidedAt` null). Other `status` → `400 invalid_status` ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
+| `GET owner/requests/[id]` | `{request: {…card, facts, summary, summaryIsAi}}` (`ownerRequestDto`; no phone, per ADR 0110): `facts` as stored with the card (computed live while `CONFIRMING`), without `summarySource`; `summaryIsAi` = a summary exists and `facts.summarySource === 'ai'` ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)). Missing or filtered → `404 not_found` |
+| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` (strict: no other keys, no `block`) → `200 {request}`. Only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)): `409 not_ready` while `CONFIRMING`, `409 already_decided`, `409 requester_unavailable` (requester no longer `PENDING`), `404 not_found`, `400 invalid_body`. Approve admits at depth 2 via `REQUEST` under the earliest YES and pushes "welcome!" with its in-app record (`request-approved:<id>`); decline pushes the neutral line (`request-declined:<id>`) to a still-`PENDING` requester, whose record is the stage screen ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu, inactive items included; no delete (`active: false`). Duration a positive multiple of 15 and, while active, no longer than the working day; edits never touch bookings' snapshots ([ADR 0046](adrs/0046-booking-snapshots-price-and-service.md), [0085](adrs/0085-owner-settings-edits-never-move-bookings.md)). `400 invalid_service`, `404 not_found` |
-| `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address. PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
+| `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address outside the client's window (§3). PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
 | `GET owner/payments?from&to` | Payments log: completed visits (demo account excluded) from `from` to `to` inclusive (at most 366 days counting both ends) with `paid`/`paidAt` and snapshot prices, plus totals (`count`, `totalCents`, `paidCount`, `paidCents`, `unpaidCount`, `unpaidCents`); `400 invalid_range` |
-| `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply}]}`: one row per client with messages (not the demo account), unread first, then the latest; `lastMessage` is a 100-character preview, `unread` a count, `canReply` false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
-| `GET owner/threads/[clientId]?before=<id>` | `{client: {id, name, canReply}, messages: [{id, body, fromOwner, createdAt, readAt}], hasMore}`, 50 a page, newest last; marks the client's messages read. Not a client → `404 not_found`; `400 invalid_before` |
-| `POST owner/threads/[clientId]` | `{body}` (1–2000) → `201 {message}`; pushes the client "Yoyo" with route `/messages`, or texts `messageReplyText` when they have no device (`message:<id>`). Removed or deleted client → `409 client_inactive`; `404 not_found`; `400 invalid_body` |
+| `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply}]}`: one row per client with messages (not the demo account), unread first, then the latest; `lastMessage` is a 100-character preview, `unread` a count of the client's own unread messages (system lines excluded, per ADR 0110), `canReply` false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
+| `GET owner/threads/[clientId]?before=<id>` | `{client: {id, name, canReply}, messages: [{id, body, fromOwner, system, createdAt, readAt}], hasMore}`, 50 a page, newest last, system lines included (Yoyo sees the client's in-app record, §9); marks the client's messages read. Not a client → `404 not_found`; `400 invalid_before` |
+| `POST owner/threads/[clientId]` | `{body}` (1–2000) → `201 {message}`; pushes the client "Yoyo" with route `/messages` (`message:<id>`); the message itself is the in-app record, and there is no text fallback. Removed or deleted client → `409 client_inactive`; `404 not_found`; `400 invalid_body` |
 | `GET owner/briefing?date` | `{date, body, generatedAt, source, narration, notes: [{clientName, notes: string[]}]}`: the evening briefing for `date` (default tomorrow, studio time). `narration` is the only model or template text (label it a summary when `source` is `ai`); `notes` are Yoyo's own, verbatim, never labelled AI; `body` (narration then notes) is kept for compatibility, so don't split it. From today on it is built on demand and brought up to date when the day's facts or notes changed (stored in `Briefing`; no model call unless the facts changed). A past date is frozen: the stored narration as written, or the template with no counts if never briefed, with no model call and no write; the current notes are appended either way. A real date more than `bookingWindowDays` ahead, or a malformed one, gets `400 invalid_date` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
 | `GET owner/ai-usage` | Calendar-month-to-date (studio time) AI spend vs ceiling |
 
@@ -468,12 +510,11 @@ for an error code the app knows, it shows its own copy from `ErrorCopy.swift`
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `GET /api/cron/tick` | Vercel Cron, `Authorization: Bearer $CRON_SECRET` | Runs every due job (§6) |
-| `GET /.well-known/apple-app-site-association` | — | Universal links for `/i/*` and `/m/*` |
+| `GET /.well-known/apple-app-site-association` | — | Universal links for `/i/*` only (per ADR 0110) |
 | `GET /api/health` | — | `{ok:true}` after a trivial DB query; used by `scripts/ios-test.sh` and uptime checks |
 | `/api/dev/*`, `/dev/*` | — | Dev sign-in, personas, outbox, clock. **404 outside local dev** (§14.3) |
 
-No inbound webhooks in v1. Twilio STOP handling is automatic (Advanced
-Opt-Out); we learn of it from send error 21610 and set `smsOptedOutAt`.
+No inbound webhooks in v1.
 
 ---
 
@@ -499,21 +540,21 @@ The invariants that matter:
   request" ([ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)).
   Removing a member does not touch the member who invited them, nor their
   invitees.
-- **Deletion is a tombstone** (`status = DELETED`). Name, phone, email,
-  `Account`s, `Session`s, device tokens, messages and notes are deleted, upcoming
+- **Deletion is a tombstone** (`status = DELETED`). Name, email (and any
+  legacy phone), `Account`s, `Session`s, device tokens, messages and notes are
+  deleted, upcoming
   bookings cancelled; past bookings stay (Yoyo's payments log) pointing at a
   nameless row; the tree keeps its shape. This satisfies App Store 5.1.1(v)
   (personal data removed) without `SetNull` silently erasing who invited whom.
   `Booking.client` is `onDelete: Restrict` so a hard delete fails loudly.
   `src/lib/deletion.ts` (`deleteAccount(userId, now, {appleAuthorizationCode})`)
-  does it in one transaction under the phone-claim lock and the user's row
-  lock. It also deletes the person's own join request and clears the note on
-  their vouch answers (the YES/NO stays), clears `phoneVerifiedAt` and
-  `smsOptedOutAt`, and unbinds the invite they redeemed (`toPhone ""`,
-  `usedById null`, still used; `inviteeName`, the inviter's label, stays).
-  Other members' unredeemed invites to the number are left to expire. The
-  number is then free: whoever verifies it next is a new person, so a
-  declined requester can request again (only removal blocks a number). Writes
+  does it in one transaction under the user's row lock (per ADR 0110 the
+  phone-claim lock goes with the phone step). It also deletes the person's
+  own join request and clears the note on their vouch answers (the YES/NO
+  stays), and unbinds the invite they redeemed (`usedById null`, still used;
+  `inviteeName`, the inviter's label, stays). Their Apple `sub` is then free:
+  signing in again with the same Apple ID is a new person, so a declined
+  requester can request again (only removal blocks a `sub`). Writes
   that add something of a user's (messages, devices, vouch answers, join
   requests) share-lock the user row and refuse a `DELETED` one
   (`src/lib/liveUser.ts`), so nothing lands on the tombstone after the wipe.
@@ -542,13 +583,13 @@ The invariants that matter:
   interactive transaction that first takes `SELECT ... FOR NO KEY UPDATE` on
   the client's `User` row, so a double-tap cannot create two upcoming bookings
   (NO KEY: it doesn't block the key-share lock a `Booking` or `Notice` insert
-  for that user takes). This lives in `src/lib/bookingService.ts`; texts and
-  pushes go out only after the commit. Upcoming means `BOOKED` from today on.
+  for that user takes). This lives in `src/lib/bookingService.ts`; pushes and
+  in-app records go out only after the commit. Upcoming means `BOOKED` from today on.
   Each client change bumps `Booking.changeCount`, which names its notices
   (`booking-change:<id>:<n>`, [ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md));
   a change whose `n` is no longer the booking's latest after the commit, or
   whose visit is no longer `BOOKED` (cancelled meanwhile), sends nothing, so
-  texts never arrive out of order and "moved" never follows "cancelled"
+  notices never arrive out of order and "moved" never follows "cancelled"
   ([ADR 0083](adrs/0083-owner-booking-actions-and-closing-days.md)).
 - **One client per day, `dayHold`:** every `COMPLETED` visit holds its day
   except an undone no-show (below), which stays released
@@ -589,44 +630,53 @@ The invariants that matter:
 
 ### 5.3 Invites
 
+*Per ADR 0110.*
+
 - Code: 128 random bits, base64url (22 chars), in `https://<domain>/i/<code>`.
   Stored as `sha256(code)` in `codeHash`. 128 bits makes an unsalted fast hash
   fine; there is nothing to brute-force.
-- **Number-bound:** every invite carries `toPhone`, and redemption requires the
-  redeemer's *verified* phone to equal it. A forwarded or sold link admits
-  nobody (the PRD's answer to the Clubhouse failure). This is why v1 asks for
-  the friend's mobile number on every invite and **does not email invites**:
-  an email-only invite could not be bound to anything
-  ([ADR 0009](adrs/0009-invites-bound-to-mobile-number-no-email.md)).
-- Delivery: Twilio text to `toPhone`, and the link is also returned once to the
-  inviter for their share sheet (iMessage from a friend is the likelier tap).
+- **A single-use link, first redeemer wins.** The invite is bound to nothing
+  but its code: whoever redeems it first, before it expires
+  (`inviteTtlDays` in `Settings`, default 7) and while it isn't revoked, is admitted. A forwarded or leaked
+  link admits its first user; the owner accepts that risk and is told who
+  joined via whom (below). `toPhone` stays a required column and is written
+  `""` (schema additive only; the precedent is ADR 0105).
+- **Delivery:** none from the server. `POST /invites` returns the link once,
+  and the app opens the iOS share sheet; the inviter sends it however they
+  like. No text, no email.
+- `inviteeName` is only the inviter's label ("Who's this for?"), shown in their
+  list and to Yoyo; it never becomes the member's name. It must pass
+  `src/lib/personName.ts`.
 - Redemption is one interactive transaction ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)):
   lock the inviter `FOR SHARE` while `ACTIVE`; claim the invite with the
   conditional update `updateMany({ where: { id, usedAt: null, revokedAt: null,
   expiresAt: { gt: now } }, data: { usedAt, usedById } })` (count 0 = already
-  used/revoked/expired); admit the user `WHERE status = 'PENDING' AND phone =
-  toPhone`; then delete the person's `JoinRequest` (any status; its
-  confirmations cascade), since the invite is a separate door and a declined
-  requester may still be invited. Any step that finds nothing rolls the whole
-  transaction back. `usedById @unique` forbids reuse.
+  used/revoked/expired); admit the user `WHERE status = 'PENDING'` (the name
+  is never written here); then delete the person's
+  `JoinRequest` (any status; its confirmations cascade), since the invite is a
+  separate door and a declined requester may still be invited. Any step that
+  finds nothing rolls the whole transaction back. `usedById @unique` forbids
+  reuse. Two people redeeming one link at once: one claim wins, the other gets
+  `invite_not_valid`.
+- After the commit Yoyo gets an owner push, `owner_new_member` ("New member:
+  Lee, via Kara", §9), so a forwarded link is noticed.
 - An invite works only while its inviter is `ACTIVE`; a removed inviter's
   invites preview as `{valid:false}` and redeem as `invite_not_valid`.
-- No text goes to a number that belongs to a member, a removed member, or a
-  blocked identity; the response is the same `201` either way. The lookup and
-  the send both run in `after()`, so the response takes the same work for
-  every number.
-- The invitee name follows `src/lib/personName.ts` (text-safe); the text names
-  the inviter by first name.
+- **The App Review demo invite** is the one reusable code. An owner-run script
+  that refuses a local database recreates it before each submission, and its
+  redeemer becomes `isDemo` (§10.6). How it is stored is that story's (S8)
+  design, additive only.
 
 ### 5.4 Join requests
 
 - **No enumeration.** `POST /join-request` always answers `202` with stage
   `request_pending`, whether the phrase was right, the names matched, or the
   identity is blocked. A wrong phrase or a block creates the request as
-  `FILTERED`: it never texts a member or reaches Yoyo's queue, and at the
+  `FILTERED`: it never notifies a member or reaches Yoyo's queue, and at the
   deadline it becomes `DECLINED` — the same neutral outcome, on the same clock,
   as a real decline. One request per identity, and a new identity needs a new
-  verified phone, so guessing costs a phone number per attempt.
+  Apple ID, so guessing costs an Apple ID per attempt (per ADR 0110; it used
+  to cost a verified phone number). The limits stay as they are (§8.1).
 - The phrase is compared trimmed and case-folded with `timingSafeEqual`. It is
   stored plainly in `Settings` because Yoyo reads and edits it; it appears in no
   client response.
@@ -692,13 +742,15 @@ The invariants that matter:
 
 ### 5.5 Removal and the block list
 
+*Per ADR 0110.*
+
 Removal (owner, `src/lib/removal.ts`) in one transaction under the client's
 row lock: `status = REMOVED`, `removedAt`, cancel every `BOOKED` visit not yet
 started (`cancelledBy SYSTEM`, through `bookingService.cancelForRemoval`),
-delete sessions and device tokens, write `BlockedIdentity` rows for the phone,
-the profile email, every account email, and every `apple:`/`google:` `sub`.
-Then one neutral text (`removed:<userId>`) that covers the cancellations. The
-inviter and the member's invitees are untouched. Only an `ACTIVE` client can
+delete sessions and device tokens, write `BlockedIdentity` rows for the
+profile email, every account email, and every `apple:` `sub`. Nothing is sent
+to the removed person: their devices are gone, and the neutral `removed` stage
+screen is their record. The inviter and the member's invitees are untouched. Only an `ACTIVE` client can
 be removed; the owner gets `400 cannot_remove_owner`, and removing someone
 already removed changes nothing ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)).
 
@@ -709,14 +761,15 @@ to `User`, so it survives deletion by construction. **`IDENTITY_HMAC_KEY` must
 never be rotated** — doing so silently unblocks everyone. It is deliberately not
 derived from `AUTH_SECRET`, which may need rotating.
 
-Code split: `src/lib/blocklist.ts` owns normalising (phone to E.164, email
-lower-cased) and hashing (`identityHmac(kind, value)`), and turns a person's
-identities into candidates `{kind, valueHmac}` with `kind` one of
-`phone | email | apple | google` (the same values as `BlockedIdentity.kind`).
-The pure `membership.isBlocked(candidates, blocked)` only compares
-`{kind, valueHmac}` pairs; it never sees a plaintext value.
+Code split: `src/lib/blocklist.ts` owns normalising (email lower-cased) and
+hashing (`identityHmac(kind, value)`), and turns a person's identities into
+candidates `{kind, valueHmac}` with `kind` one of `email | apple` (the
+`BlockedIdentity.kind` string). Rows of kind `phone` or `google` written
+before ADR 0110 stay in the table but are inert: nothing writes or checks
+those kinds. The pure `membership.isBlocked(candidates, blocked)` only
+compares `{kind, valueHmac}` pairs; it never sees a plaintext value.
 
-Checks: at sign-in (provider `sub`, email) and at phone verification (phone). A
+Checks: at sign-in (Apple `sub`, verified email) and at join request. A
 hit gives the same neutral screen as any refusal, in the UX wording: "Thanks for
 your interest in Yoyo's. She isn't able to take new clients right now." + Sign
 out ([ADR 0069](adrs/0069-identical-neutral-responses.md),
@@ -734,11 +787,27 @@ treated as absent.
 Declining a request does **not** block anyone; only removal writes
 `BlockedIdentity` rows.
 
+Accepted risk (ADR 0110): a removed person can come back with a new Apple ID
+and a fresh email. Only Yoyo's similar-name flags and her "new member, via
+whom" alert stand in the way. No DeviceCheck or App Attest.
+
 ### 5.6 Other tables
+
+**Message records (per ADR 0110).** `Message` gains two additive columns: `system Boolean @default(false)` and
+`noticeKey String? @unique`. A system line is the in-app record of a notice
+(§9): written by `notify()` in the client's thread with the notice's `Notice`
+key as `noticeKey`, so a retried notice can never write a second line. System
+lines are never counted unread on either side, carry no address, and are
+shown to both the client and Yoyo. They are never sent to the model.
 
 `Notice` (send ledger, §6.2), `Briefing` (cached evening briefing),
 `RateLimit` (§8.1), `AiUsage` (§7). `Settings` is one row, `id = 1`, created by
 the seed/first read.
+
+Left in place, unused, because schema changes are additive only (per ADR
+0110): `User.phone`, `phoneVerifiedAt` and `smsOptedOutAt`; `Invite.toPhone`
+(written `""`). `Notice.channel` and `BlockedIdentity.kind` are strings, so
+dropping `sms`, `phone` and `google` is a code change only.
 
 ---
 
@@ -775,10 +844,10 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 
 | Job | Due when (studio-local) | Notice key |
 |---|---|---|
-| `reminders`: day-before reminder to each `ACTIVE`, non-demo client with a `BOOKED` booking tomorrow (text with address + push without it) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date; [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
-| `eveningBriefing`: build tomorrow's `Briefing` (facts narrated, notes appended) and push Yoyo the first visit and note count (ux-design §6.2), even when no one is booked; a text in its own words only if she has no device | hour ≥ 19 | `briefing:<tomorrow>` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
-| `unpaidNudge`: end-of-day nudge to the owner about today's unpaid visits (`COMPLETED` & unpaid, or still `BOOKED` past its end), naming the first and the count; push, text only if she has no device | hour ≥ 18 | `unpaid:<today>` ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
-| `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral text to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
+| `reminders`: day-before reminder to each `ACTIVE`, non-demo client with a `BOOKED` booking tomorrow: a push, "The address is in the app.", and its in-app record; never the address (per ADR 0110). Due at `REMINDER_HOUR`, the hour the address window opens (§3) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date; [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
+| `eveningBriefing`: build tomorrow's `Briefing` (facts narrated, notes appended) and push Yoyo the first visit and note count (ux-design §6.2), even when no one is booked; no text fallback (per ADR 0110) | hour ≥ 19 | `briefing:<tomorrow>` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
+| `unpaidNudge`: end-of-day nudge to the owner about today's unpaid visits (`COMPLETED` & unpaid, or still `BOOKED` past its end), naming the first and the count; push only (per ADR 0110) | hour ≥ 18 | `unpaid:<today>` ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
+| `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral push to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
 | `vouchAsks`: re-send each member ask still owed on a live request (the submit's `after()` was lost, or the send failed), to `ACTIVE` members only | any tick | `vouch-ask:<confirmationId>` |
 | `rateLimitCleanup`: delete `RateLimit` windows that started over 24 h ago (the longest window; `hit()` refuses a longer one) | any tick | — |
 
@@ -791,7 +860,7 @@ The evening jobs register with `fromHour`: `reminders` (17) and `unpaidNudge` (1
 tick catches up, and DST changes the UTC hour it fires at without changing the
 local one. Booking or moving a visit onto tomorrow *after* 17:00 sends its
 reminder from the booking service right after the confirmation or "changed"
-text, under the same key, so the tick then reports it `skipped`: the evening's
+push, under the same key (and the address window is already open, §3), so the tick then reports it `skipped`: the evening's
 last tick may already have run, and from 17:00 the next day the job asks about
 the day after ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)).
 
@@ -800,14 +869,14 @@ violation means another run owns it: skip. After sending: `sent`, or `failed`
 with `lastError`. Scheduled jobs retry a `failed` notice (up to 3 attempts) by
 re-running their due job, which calls `notify` again with the same key; that
 takes back only a `failed` row with attempts left. After a partial delivery
-the row's `channel` is narrowed to what did not get through, so a retry sends
-only that ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
+the row's `channel` is narrowed to what did not get through (per ADR 0110 a
+notice owes its push and its in-app record, §9), so a retry sends only that ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
 Inline sends are attempted once (the member ask excepted: `vouchAsks` re-sends
 it while owed); a failure stays visible in the ledger, and
 `retryable()` lists failed rows for the health check. Two
-overlapping ticks therefore cannot double-text anyone, and a crashed tick leaves
-evidence instead of silence. Immediate sends (booking confirmation, invite text,
-"X says she knows you") go out inline in the request with a key too.
+overlapping ticks therefore cannot double-notify anyone, and a crashed tick leaves
+evidence instead of silence. Immediate sends (booking confirmation,
+"X says she knows you", the new-member alert) go out inline in the request with a key too.
 
 **Vercel plan:** hourly crons need Vercel **Pro** (Hobby allows a cron only once
 a day). Pro is also what Vercel's terms require for commercial use, and **we
@@ -823,43 +892,16 @@ hourly cron at deploy time, so the fallback is never automatic: switching
 
 ### 6.3 Twilio
 
-- **Verify** for codes. Geo permissions: US only in v1 (and Fraud Guard on),
-  which is the main defence against SMS pumping. Twilio caps attempts per
-  verification; we rate-limit sends (§8.1).
-- **Messaging Service** for everything else, with Advanced Opt-Out on. US
-  application-to-person texting from a 10-digit number requires **A2P 10DLC
-  registration**: a Brand for **BotGuild AI LLC** (EIN, address, website) and a
-  low-volume Standard campaign describing invites, booking confirmations and
-  reminders, with sample messages and the opt-in story (they gave their number
-  to a friend / verified it themselves). Approval takes days to weeks and
-  unregistered traffic is blocked, so **start registration in M1**. Fallback:
-  a toll-free number with toll-free verification (similar paperwork, often
-  faster).
-- Every message names the studio and the sender ("Nail Spa: ...") and never
-  contains the address except in the day-before reminder.
-- **In code** ([ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md)):
-  `src/lib/providers/twilioVerify.ts` and `twilioSms.ts` call the REST API with
-  `fetch` and basic auth (no SDK); texts are sent with `MessagingServiceSid`.
-  Error codes map to ours: Verify check 20404 → `code_expired`, 60202 or
-  20429 → `429 too_many_codes`; Verify start 21211/21614/60200/60205 → a logged
-  `bad_number`, 60203 → a logged `too_many_codes`, any other refusal logged
-  (all still `{sent: true}`); a text's 21610 → `smsOptedOutAt` set, the notice
-  `sent` with `lastError "opted_out"`, later texts skipped. Only the numeric
-  code is ever logged or stored, since Twilio's message text can repeat the
-  number. A refusal is any 4xx, including a 403 (Geo permissions and Fraud
-  Guard can answer 403); wrong credentials (401 or 20003), 5xx, timeouts, and
-  a 20404 on *start* (only a wrong `TWILIO_VERIFY_SERVICE_SID` can cause it)
-  throw.
-- **Missing configuration.** A production build (`VERCEL_ENV=production`)
-  without `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`
-  and `TWILIO_MESSAGING_SERVICE_SID` fails in `scripts/vercel-build.mjs`,
-  before the schema push, so it is never promoted. A running server without
-  them (a preview, a local `SMS_PROVIDER=twilio`) only warns at start and
-  every route that doesn't text keeps working; each code or text then fails
-  before any request, naming what is missing.
-- **Twilio console settings, not code:** Verify max 5 check attempts per
-  verification, a per-number send rate limit, Fraud Guard on, Geo permissions
-  US only; Messaging Service with Advanced Opt-Out on.
+*Per ADR 0110.*
+
+There is no Twilio, no text message and no verification code. Every notice is
+an APNs push plus an in-app record (§9). Removed with it: the Verify and
+Messaging providers (`twilioVerify.ts`, `twilioSms.ts`) and their fakes, the
+`TWILIO_*` and `SMS_PROVIDER` variables and their check in
+`scripts/vercel-build.mjs`, STOP and opt-out handling (`smsOptedOutAt` stays
+in the schema, unused), every text fallback, and the A2P 10DLC registration.
+Closing or changing the Twilio account is the owner's call (AGENTS.md, "Ask
+first").
 
 ---
 
@@ -881,8 +923,8 @@ hourly cron at deploy time, so the fallback is never automatic: switching
   `writeCardSummary(facts, template, now)` and `writeBriefing(facts, template,
   now)` always return text: the model's, or the template on the ceiling, any
   provider error, an unwritable usage row, or off-schema output.
-- **Data minimisation:** names and answers, never phone, email, address or
-  Yoyo's private notes. **Notes never go to the model**
+- **Data minimisation:** names and answers, never phone, email, address,
+  in-app record lines or Yoyo's private notes. **Notes never go to the model**
   ([ADR 0010](adrs/0010-private-notes-never-sent-to-model.md)). The briefing is
   assembled in code (`src/lib/briefing.ts`,
   [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)):
@@ -924,53 +966,58 @@ hourly cron at deploy time, so the fallback is never automatic: switching
 
 ### 8.1 Rate limits (Postgres fixed windows, `src/lib/rateLimit.ts`)
 
+Per ADR 0110 the `phone-start:*` and `phone-check:*` limits go with the phone
+step; the rest are unchanged (Q4).
+
 | Key | Limit | Response when hit |
 |---|---|---|
-| `phone-start:user:<id>:hour` / `:day` | 5 / hour, 10 / day | 429 `too_many_codes` |
-| `phone-start:phone:<hmac>` | 3 / 10 min (short: anyone can fill it) | same 429 (does not reveal whose number) |
-| `phone-start:ip:<ip>` | 20 / day | same |
-| `phone-check:user:<id>:phone:<hmac>` | 5 / 10 min (attempts per code) | same 429; no guess bucket is keyed by the number alone, Twilio Verify's 5-attempt cap covers that ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
-| `phone-check:ip:<ip>` | 50 / day | same |
 | `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour (`INVITE_PREVIEW_LIMIT`, one constant for the API and the page) | 429 (the `/i/[code]` page counts in the same bucket and shows its one neutral message instead, ADR 0091) |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
 
-IP from `x-forwarded-for`'s first hop (Vercel sets it). Limits on texting cost
-money if missing, so `phone/start` and invite creation are the ones to test.
+IP from `x-forwarded-for`'s first hop (Vercel sets it). Nothing the server
+sends costs per message any more, so invite creation and join requests are the
+limits to test.
 
 ### 8.2 No enumeration, anywhere
 
-`phone/start` answers identically for every number. `invites/preview` says only
-valid/invalid. `join-request` always says pending (§5.4). Owner-only 404s and
-"not yours" 404s are indistinguishable (§3).
+*Per ADR 0110.*
+
+`invites/preview` says only valid/invalid. `join-request` always says pending
+(§5.4). The address route answers the same `404 not_found` in every refused
+case (§3). Owner-only 404s and "not yours" 404s are indistinguishable (§3).
 
 ### 8.3 App Attest: not in v1
 
+*Per ADR 0110.*
+
 Roughly has App Attest because its costly path (model calls) is reachable by
-anyone with an Apple ID. Here, **the same API is reachable from the website**,
-so attestation cannot be the gate — a script would simply use the web paths.
-The gates that matter are the phone code (Twilio Fraud Guard, US-only, our rate
-limits), number-bound invites, the phrase plus two human confirmations plus
-Yoyo's approval, and per-route limits. Attest would add a three-stage rollout
-(server-optional, client-ships, enforce) for no extra protection. Revisit if an
-iOS-only costly endpoint ever appears.
+anyone with an Apple ID. Here no client can reach a model call. The gates
+that matter are single-use, expiring invite links with Yoyo told who joined
+via whom, the phrase plus two human confirmations plus Yoyo's approval, the
+block list on Apple `sub` and email, and per-route limits. Attest would add a
+three-stage rollout (server-optional, client-ships, enforce) for no extra
+protection, and DeviceCheck would stop a removed person only on the same
+iPhone; the owner accepts that someone could return with a new Apple ID.
+Revisit if an iOS-only costly endpoint ever appears.
 
 ### 8.4 Secrets
 
 | Secret | Notes |
 |---|---|
 | `DATABASE_URL` | Per environment scope (§1). |
-| `AUTH_SECRET` | Signs web OAuth state cookies. Rotatable. |
+| `AUTH_SECRET` | Rotatable. Reserved for signing web OAuth state cookies; no code uses it while there is no web sign-in (per ADR 0110). |
 | `IDENTITY_HMAC_KEY` | Block list. **Never rotate.** |
 | `CRON_SECRET` | Vercel sends it as the cron bearer. |
-| `TWILIO_*` | Account SID, auth token (or API key), Verify service SID, Messaging Service SID. |
 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). |
 | `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`; client = `AUTH_APPLE_BUNDLE_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5, `src/lib/providers/appleRevoke.ts`). Missing in production: each deletion still succeeds and records the revoke as `failed` / `not_configured`. |
 | `ANTHROPIC_API_KEY` | |
 
 Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
-(`LLM_MODEL`, `APP_URL`, `OWNER_PHONE`, client IDs, bundle IDs, `APNS_BUNDLE_ID`).
+(`LLM_MODEL`, `APP_URL`, `OWNER_EMAIL`, `OWNER_APPLE_SUB`, bundle IDs,
+`APNS_BUNDLE_ID`). There are no `TWILIO_*` or `AUTH_GOOGLE_*` variables (per
+ADR 0110).
 Nothing secret is ever in the iOS binary: the app holds only its session token.
 
 ### 8.5 Schema changes and deploys
@@ -978,25 +1025,67 @@ Nothing secret is ever in the iOS binary: the app holds only its session token.
 `scripts/vercel-build.mjs` runs `prisma db push --accept-data-loss` **only when
 `VERCEL_ENV === 'production'`** and before `next build`, so code and schema move
 together (Roughly's 2026-08-26 incident). Keep that guard; it is what stops a
-PR preview from reshaping production. In the same branch, before the push, it
-fails the build unless all four `TWILIO_*` variables are set (§6.3,
-[ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md)). Schema changes must be additive; a drop
+PR preview from reshaping production. It checks no Twilio variables (per ADR
+0110). Schema changes must be additive; a drop
 or rename needs a written plan and the owner's OK.
 
 ---
 
 ## 9. Notifications
 
-- `src/lib/notify.ts` is the one place that decides channels per event:
-  `notify(userId | {phone}, event, {key, data})` → push to each device token
-  (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
-  null. Owner alerts are push (and text only for the request card, the
-  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md); the nudge and the briefing texts have their own words, [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md), and so does the request card's, [ADR 0108](adrs/0108-request-card-text-in-its-own-words.md)), and none is sent about the demo account.
-  Yoyo's message reply is a push, or a short "replied to your message" text
-  when the client has no device ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)); the
-  demo account itself is never texted. The
-  channel table is in the file's header; the words are in `src/lib/copy.ts`,
-  routes and links in `src/lib/links.ts` ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
+*Per ADR 0110.*
+
+- `src/lib/notify.ts` is the one place that sends: `notify(userId, event,
+  {key, data})` → a push to each of the user's device tokens (APNs env per
+  token) and, for a client event, the **in-app record**: a system line in the
+  client's thread with Yoyo (`Message.system = true`, `Message.noticeKey =`
+  the notice key, §5.6), written once per key. There is no text channel and no
+  fallback: a user with no device or with notifications off gets the record
+  only. Owner alerts are push only, with no in-app record (Yoyo's own
+  screens, Today, Calendar, Requests, Messages and the briefing, are her
+  record; ADR 0110's refinement of Q7), and none is sent about the demo account;
+  pushes to the demo account's own devices are fine. The channel table is
+  in the file's header; the words are in `src/lib/copy.ts`, routes in
+  `src/lib/links.ts` ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
+- **No address in any push or record.** The reminder says "The address is in
+  the app."; the address is only behind the window route (§3).
+- **The record is the client's history of what we told them.** Yoyo sees the
+  same lines in the thread. They never count as unread. A removed or declined
+  person has no thread; their record is the stage screen. The member ask's
+  lasting record is its "Quick question" card on Visit, which stays until it
+  is answered or closed.
+- **Notifications off** is accepted (ADR 0110, Q8). The app asks for
+  permission early (when the person sends a join request or redeems an
+  invite, after admission, or at the first booking, whichever comes first,
+  so approval and decline pushes reach them) and shows a "Notifications are
+  off" banner while they are off.
+
+| Event | To | Push | In-app record | Route |
+|---|---|---|---|---|
+| `booking_confirmed` | client | yes | yes | `/bookings/<id>` |
+| `booking_changed` | client | yes | yes | `/bookings/<id>` |
+| `reminder` | client | yes ("The address is in the app.") | yes | `/bookings/<id>` |
+| `booking_cancelled_by_client` | client | yes | yes | `/bookings/<id>` |
+| `booking_cancelled_by_owner` | client | yes | yes | `/bookings/<id>` |
+| `booking_paused` | client | yes | yes | `/messages` |
+| `member_confirmation_ask` | client | yes | the Visit card | `/confirmations/<id>` |
+| `request_approved` | client | yes | yes | `/messages` |
+| `request_declined` | requester | yes | the stage screen | `/messages` (held by the Router and never applied while the stage isn't `active`, so the app just opens on the stage screen) |
+| `message_from_owner` | client | yes | the message itself | `/messages` |
+| `owner_new_member` | owner | yes ("New member: Lee, via Kara") | — | `/owner/today` |
+| `owner_request_card` | owner | yes | — | `/owner/requests/<id>` |
+| `owner_new_booking` | owner | yes | — | `/owner/calendar/<date>` |
+| `owner_booking_moved` | owner | yes | — | `/owner/calendar/<date>` |
+| `owner_booking_cancelled` | owner | yes | — | `/owner/calendar/<date>` |
+| `owner_new_message` | owner | yes | — | `/owner/threads/<clientId>` |
+| `owner_briefing` | owner | yes | — | `/owner/briefing/<date>` |
+| `owner_unpaid_nudge` | owner | yes | — | `/owner/today` |
+
+Gone with ADR 0110: `invite` (the inviter shares the link), `removed` (the
+removed person's devices are deleted; the stage screen is the record),
+`sign_in_added` and `owner_sign_in_added` (no phone linking), and every text
+and text fallback.
+
 - **Every push carries a route**, so a tap opens the right screen:
 
   ```json
@@ -1015,10 +1104,8 @@ or rename needs a written plan and the owner's OK.
 - Route table: `/owner/requests/<id>`, `/owner/calendar/<date>`,
   `/owner/threads/<clientId>`, `/owner/briefing/<date>`, `/owner/today`,
   `/bookings/<id>`, `/messages`, `/confirmations/<id>`.
-- Texts that need a tap link to the website path with the same shape
-  (`https://<domain>/m/<confirmationId>`; the id is not a credential — answering requires being signed in as the matched member), which is a universal link on iPhone.
-- Messages: the web polls the open thread every 15 s; iOS refreshes on open and
-  on push. No websockets.
+- No text links: the only universal link is the invite, `/i/<code>` (§10.4).
+- Messages: iOS refreshes the thread on open and on push. No websockets.
 
 ---
 
@@ -1035,9 +1122,9 @@ or rename needs a written plan and the owner's OK.
 - **Bundle ID `dev.myhumblecoder.nailspa`, team `S84D3BXRYL`** (same team as
   Roughly). **The prefix may change to a BotGuild one before the App ID is
   registered** — decide before registering, because the Bundle ID is baked into
-  the App ID, Sign in with Apple, the APNs topic, the Google iOS client and the
-  server's `AUTH_APPLE_BUNDLE_ID`/`APNS_BUNDLE_ID`, and cannot be changed on an
-  App Store record afterwards.
+  the App ID, Sign in with Apple, the APNs topic and the server's
+  `AUTH_APPLE_BUNDLE_ID`/`APNS_BUNDLE_ID`, and cannot be changed on an App
+  Store record afterwards.
 - `MARKETING_VERSION` must equal the App Store Connect version;
   `CURRENT_PROJECT_VERSION` comes from the CD run number (Roughly).
 - Debug/Release split for `aps-environment` (`development`/`production`) via
@@ -1045,16 +1132,25 @@ or rename needs a written plan and the owner's OK.
   `apnsEnv` with its device token (§ schema `DeviceToken.apnsEnv`).
 - Entitlements: `com.apple.developer.applesignin`, `aps-environment`,
   `com.apple.developer.associated-domains: applinks:<domain>`.
-- Packages (XcodeGen `packages:`): `GoogleSignIn-iOS` only. Its URL scheme (the
-  reversed iOS client ID) and `GIDClientID` go in `Info.plist` via build settings.
+- Packages: none (per ADR 0110 the `GoogleSignIn-iOS` package, its URL
+  scheme and `GIDClientID` are removed).
 
 ### 10.2 Sign-in
 
-Sign in with Apple and Google, side by side, Apple first (guideline 4.8 is met
-because Apple is offered wherever Google is). Apple sends `fullName` on first
+*Per ADR 0110.*
+
+Sign in with Apple only; no Google button. Apple sends `fullName` on first
 authorization only; the app forwards it every time and the server keeps the
-first. Session token in the Keychain,
-`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (Roughly `TokenStore`).
+first (§2.3). If Apple gave no name, the terms screen asks for one
+(required, prefilled with any name the server holds) and saves it with
+`PATCH /api/v1/me` before accepting. Session token in the
+Keychain, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (Roughly
+`TokenStore`).
+
+The app asks for notification permission early (when the person sends a join
+request or redeems an invite, after admission, or at the first booking,
+whichever comes first) and shows a "Notifications are off" banner while they are off
+(§9).
 
 ### 10.3 Structure
 
@@ -1074,7 +1170,10 @@ first. Session token in the Keychain,
   Messages, Invite (level-1 only, absent otherwise), Account;
   [ADR 0064](adrs/0064-client-home-my-appointment.md),
   [ADR 0066](adrs/0066-invite-hidden-for-level-2.md)). Booking is a sheet
-  opened from Visit, not a tab.
+  opened from Visit, not a tab. The booking card shows **Show address** only
+  when `canShowAddress` is true (per ADR 0110, §3); the fetched address lives
+  in memory only and is cleared on background and sign-out. The Invite tab is
+  a name field, **Create link**, then the share sheet.
 - Pure logic (slot formatting, stage → screen, route parsing) in plain types
   with XCTest coverage.
 - The API base URL is a per-configuration build setting (Debug:
@@ -1084,11 +1183,13 @@ first. Session token in the Keychain,
 
 ### 10.4 Links
 
-- Universal links on `https://<domain>/i/*` (invite) and `/m/*`
-  (confirmations), via `/.well-known/apple-app-site-association` served by a
-  Next route with `Content-Type: application/json`.
+*Per ADR 0110.*
+
+- Universal links on `https://<domain>/i/*` (invite) only, via
+  `/.well-known/apple-app-site-association` served by a Next route with
+  `Content-Type: application/json`. There is no `/m/*`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
-  signed-out holds the code through sign-in, phone and terms, then redeems.
+  signed-out holds the code through sign-in and terms, then redeems.
 - `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
   `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
   picks the tab and stack per role. A route that arrives before stage
@@ -1122,10 +1223,10 @@ first. Session token in the Keychain,
   ([ADR 0101](adrs/0101-ios-join-form-checks-body-rules-and-vouch-card-opens-confirmation.md)).
 - **Rule:** a detail story that builds an API path from a routed id
   percent-encodes it, even though the Router already restricts ids.
-- If the app is not installed, the same URL is a landing page that says what
-  the link is (inviter's first name, or the generic message) and offers the
-  App Store download, then "After installing, tap your link again"
-  ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)).
+- If the app is not installed, the invite URL is a landing page that says
+  what the link is (inviter's first name, or the generic message), "Get the
+  app" with the App Store download, then "After installing, tap your link
+  again" ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)).
 
 ### 10.5 Account deletion, privacy
 
@@ -1138,8 +1239,8 @@ first. Session token in the Keychain,
   sends the fresh `authorizationCode` with the delete request; the server
   exchanges and revokes using a client secret JWT minted on the fly from a
   Sign in with Apple **key** (`.p8`, does not expire — it is the *client secret*
-  JWT that expires, and we mint it per call). Web-only Apple users: revoke is
-  best-effort. Confirm against current App Review guidance in M5.
+  JWT that expires, and we mint it per call). Confirm against current App
+  Review guidance in M5.
   Built (S12.1, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)):
   the revoke runs in `after()`, once the deletion has committed and the
   answer is sent, only for a user with an Apple `Account`; it exchanges the
@@ -1150,7 +1251,8 @@ first. Session token in the Keychain,
   the deletion and is not retried: the code is single-use, so a failure is
   written with `attempts = MAX_ATTEMPTS` and `retryable()` never lists it.
 - `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
-  name, email, phone number, user content (messages), customer support. Declare
+  name, email, user content (messages), customer support. No phone number
+  (per ADR 0110). Declare
   `UserDefaults` (`CA92.1`) only if it is used. Must match App Store Connect's
   privacy answers and `/privacy` (Roughly).
 
@@ -1159,10 +1261,13 @@ first. Session token in the Keychain,
 - **TestFlight first.** Yoyo installs via an external TestFlight group (one
   tester, no public link). CD is a manual `workflow_dispatch` that spends a
   build number (Roughly `ios-cd.yml`, `RELEASING.md`).
-- **Invite-only review:** App Review must reach every feature. Provide a demo
-  account: a dedicated Google account (2-step verification off, recovery set,
-  signed in once from a US IP) whose user is pre-admitted, phone verified,
-  terms accepted, `isDemo = true`. Demo bookings never hold a day and are
+- **Invite-only review (per ADR 0110):** App Review must reach every feature.
+  The reviewer signs in with their own Apple ID and redeems a **reusable demo
+  invite code** written in the review notes; its redeemer becomes
+  `isDemo = true`. An owner-run script that refuses a local database recreates
+  the code before each submission. The demo account is exempt from the
+  address window: it sees the fixed placeholder `DEMO_ADDRESS` on any
+  upcoming `BOOKED` visit at any time, and never the real address (§3). Demo bookings never hold a day and are
   hidden from Yoyo's calendar (`dayHold` stays null), so a reviewer booking on
   Tuesday does not take Tuesday from a real client. Owner mode is explained in
   the review notes with a screen recording; it is restricted to one person by
@@ -1178,10 +1283,10 @@ first. Session token in the Keychain,
 
 | Layer | Tool | What |
 |---|---|---|
-| Pure rules | Vitest | `membership.ts` (stages, depth, canInvite), `availability.ts` (slots, end-by-14:00, window from tomorrow), `studioTime.ts` (DST), `nameMatch.ts`, `rates()`, invite hashing |
-| Routes | Vitest, `vi.mock('@/lib/db')` / `vi.mock('@/lib/apiAuth')` (Roughly `devices/route.test.ts` pattern) | 401/403/404 shapes, body never chooses the owner of a write, `409 day_taken` on `P2002`, no-enumeration responses identical |
+| Pure rules | Vitest | `membership.ts` (stages, depth, canInvite), `availability.ts` (slots, end-by-14:00, window from tomorrow), `studioTime.ts` (DST), `nameMatch.ts`, `rates()`, invite hashing, `addressWindow.ts` (16:59 / 17:00 the day before, 23:59 / 00:00 after the visit day, `COMPLETED` on and after the day, DST evenings) |
+| Routes | Vitest, `vi.mock('@/lib/db')` / `vi.mock('@/lib/apiAuth')` (Roughly `devices/route.test.ts` pattern) | 401/403/404 shapes, body never chooses the owner of a write, `409 day_taken` on `P2002`, no-enumeration responses identical (the address route's refusals byte-for-byte) |
 | Leak guards | Vitest | Every `owner/**/route.ts` handler calls `requireOwner`; client DTO keys exclude owner fields |
-| Database | Real Postgres (`pnpm test:db`): the local Docker one, and a service container in CI's `db` job | What a mock cannot prove: the `dayHold` unique index under concurrent inserts, the phone-claim advisory lock, owner bootstrap, cron jobs and reminders on real rows |
+| Database | Real Postgres (`pnpm test:db`): the local Docker one, and a service container in CI's `db` job | What a mock cannot prove: the `dayHold` unique index under concurrent inserts, the owner-bootstrap advisory lock, two redeems of one invite at once, `Message.noticeKey` under a retried notice, cron jobs and reminders on real rows |
 | Guards | Vitest | Dev routes 404 in production; fake providers refused in production; seed refuses non-localhost |
 | iOS unit | XCTest | Route parsing, stage → screen, slot/date formatting in the studio zone, `APIClient` against a stub `URLProtocol` |
 | iOS end to end | XCUITest against the local stack (§14.8) | One smoke test per flow, via `scripts/ios-test.sh ui` |
@@ -1240,6 +1345,8 @@ path-filtered never reports and blocks forever.
 
 ## 13. Repository layout
 
+*Per ADR 0110.*
+
 ```
 nail-spa/
 ├── AGENTS.md, CLAUDE.md            how work moves; CLAUDE.md is `@AGENTS.md`
@@ -1257,14 +1364,13 @@ nail-spa/
 ├── src/
 │   ├── app/
 │   │   ├── page.tsx                landing page with the App Store badge (ADR 0091)
-│   │   ├── i/[code]/  m/[id]/      universal-link URLs opened without the app:
-│   │   │                           landing layout + download (ux-design §3.2).
-│   │   │                           No web sign-in or client screens in v1
+│   │   ├── i/[code]/               the invite link opened without the app:
+│   │   │                           "Get the app" (ux-design §3.2, ADR 0110).
+│   │   │                           No web sign-in or client screens
 │   │   ├── privacy/ terms/ support/  public placeholder pages Apple requires
 │   │   ├── dev/                    outbox + persona sign-in pages (dev only, §14)
-│   │   ├── .well-known/apple-app-site-association/route.ts
+│   │   ├── .well-known/apple-app-site-association/route.ts   /i/* only
 │   │   └── api/
-│   │       ├── auth/{apple,google}/{start,callback}/route.ts   web sign-in
 │   │       ├── cron/tick/route.ts
 │   │       ├── dev/                signin, personas, outbox, clock, notify (404 in prod)
 │   │       └── v1/                 the JSON API (§4); owner/** is owner-only
@@ -1272,10 +1378,10 @@ nail-spa/
 │   └── lib/
 │       ├── db.ts  apiAuth.ts  identity.ts  signIn.ts  nativeSignIn.ts
 │       ├── membership.ts  invites.ts  joinRequests.ts  nameMatch.ts  blocklist.ts
-│       ├── booking.ts  availability.ts  studioTime.ts  settings.ts
-│       ├── notify.ts  notices.ts  copy.ts  links.ts  push.ts  sms.ts  devices.ts
+│       ├── booking.ts  availability.ts  studioTime.ts  settings.ts  addressWindow.ts
+│       ├── notify.ts  notices.ts  copy.ts  links.ts  push.ts  devices.ts
 │       ├── ai.ts  rateLimit.ts  dto.ts  clock.ts  devTools.ts
-│       ├── providers/              sms, verify, push, llm: real + fake (§14.5)
+│       ├── providers/              push, llm, appleRevoke: real + fake (§14.5)
 │       └── *.test.ts               beside the code they test
 ├── ios/
 │   ├── project.yml                 source of truth (no .xcodeproj in git)
@@ -1301,9 +1407,10 @@ without server changes.
 
 ## 14. Local development and testing
 
+*Per ADR 0110.*
+
 **Requirement (owner):** every flow must run end to end on one Mac — the iOS
-Simulator against a local backend — with no real Twilio, APNs, Apple, Google
-or Claude. Real providers stay optional locally, and nothing in this section
+Simulator against a local backend — with no real APNs, Apple or Claude. Real providers stay optional locally, and nothing in this section
 changes what production runs. Walkthrough: [local-testing.md](local-testing.md).
 
 ### 14.1 The local stack
@@ -1387,26 +1494,26 @@ Vercel deployment — preview included — runs `next build` and therefore
 
 On iOS, the persona picker and its API calls are wrapped in `#if DEBUG`, so
 they are not compiled into Release at all (checked by the strings test above).
-Real Sign in with Apple and Google still appear on the sign-in screen and work
-in the Simulator when configured (an Apple ID signed into the Simulator; the
-Google iOS client ID in the Debug settings), but nothing requires them.
+Real Sign in with Apple still appears on the sign-in screen and works in the
+Simulator when an Apple ID is signed into it, but nothing requires it.
 
 Personas seeded:
 
 | Persona id | Who | Stage | Exercises |
 |---|---|---|---|
-| `persona_owner` | Yoyo, depth 0, phone `+15555550100` | active, OWNER | owner mode, cards, calendar, settings |
+| `persona_owner` | Yoyo, depth 0 | active, OWNER | owner mode, cards, calendar, settings |
 | `persona_l1` | Kara Lee, depth 1, invited by Yoyo | active | booking, inviting, vouching (she is asked about Priya) |
 | `persona_l2` | Mia Chen, depth 2, invited by Kara | active | booking; cannot invite; paused after 2 no-shows (toggle via owner) |
 | `persona_requester` | Priya Shah | request_pending | request status; her card for the owner |
-| `persona_newcomer` | Nina (no phone yet) | needs_phone | phone code `000000`, terms, redeem the seeded invite |
+| `persona_newcomer` | Nina | needs_terms | terms, redeem the seeded invite |
 | `persona_removed` | Rae (removed, blocklisted) | removed | neutral removed screen; block-list flags |
-| `persona_demo` | App Review account, `isDemo` | active | demo bookings never hold a day |
+| `persona_demo` | App Review account, `isDemo` | active | demo bookings never hold a day; the placeholder address |
 
-`555-01xx` numbers are reserved fictional numbers, so a misconfigured real
-Twilio could not text a real person from seed data.
+Seeded users carry no phone numbers that anything reads (per ADR 0110).
 
 ### 14.4 Seed: `pnpm db:seed`
+
+*Per ADR 0110.*
 
 `prisma/seed.ts` (run with `tsx`). **Refuses to run unless `DATABASE_URL`'s
 host is `localhost` or `127.0.0.1`.** Idempotent: every row has a fixed id. In
@@ -1414,8 +1521,8 @@ one transaction it upserts the settings row, the menu and the personas (every
 column reset, so a persona that went through a flow starts over), and deletes
 and recreates what the personas own (bookings, invites, requests, messages,
 notes) and the closed days; it empties `RateLimit` (so repeated test runs
-never hit a window left from the last one); it clears block-list rows for every seeded phone
-and email except Rae's, and turns off any service not in its menu. Users who
+never hit a window left from the last one); it clears block-list rows for every seeded
+email and Apple `sub` except Rae's, and turns off any service not in its menu. Users who
 signed in for real are left alone; if one of their bookings holds a day the
 seed needs, the seed stops and names the booking and date, changing nothing. All
 dates are relative to the dev clock's studio today (`DEV_NOW` moves them), so
@@ -1426,14 +1533,13 @@ a seed from last month is not stale. It creates:
   manicure, `svc_pedicure` Spa pedicure, `svc_fullset` Gel full set (90 minutes,
   to exercise end-by-14:00).
 - The personas above and the invite tree Yoyo → Kara → Mia.
-- An unredeemed invite from Kara to Nina's phone, with a **fixed dev code**
-  printed by the seed (`nailspa://i/DEVINVITE0000000000000`), and an expired one
-  (`nailspa://i/DEVEXPIRED000000000000`, also printed).
+- An unredeemed invite from Kara labelled "Nina" (`toPhone ""`), with a
+  **fixed dev code** printed by the seed (`nailspa://i/DEVINVITE0000000000000`),
+  and an expired one (`nailspa://i/DEVEXPIRED000000000000`, also printed).
 - Priya's `CONFIRMING` request naming "Kara Lee" (matched, unanswered) and
   "Jen S." (unmatched), deadline in 47 hours; plus a `WITH_OWNER` request with
   facts and a summary so the card screen has content immediately (requester
-  Jamie Ortiz, `seed_requester_jamie`, `+15555550123`: a seeded user but not a
-  persona).
+  Jamie Ortiz, `seed_requester_jamie`: a seeded user but not a persona).
 - Bookings (respecting `maxUpcoming = 1`): Kara has **one upcoming** visit,
   tomorrow 10:00 (`BOOKED`, drives the reminder), and **one past** visit
   (`COMPLETED`, paid, last month); Mia last week `COMPLETED` unpaid and `NO_SHOW` twice
@@ -1442,16 +1548,16 @@ a seed from last month is not stale. It creates:
   the week after (at most today+22). So `<+3>` and `<+5>` are always open,
   whatever weekday you seed on; "next Sunday" in the stories means this one.
 - Message threads for Kara and Mia (one unread each way), owner notes on Mia.
-- Rae's `BlockedIdentity` rows for her phone, email and Apple `sub`
+- Rae's `BlockedIdentity` rows for her email and Apple `sub`
   `dev-apple-sub-rae` (HMAC under the dev `IDENTITY_HMAC_KEY`, through
   `src/lib/blocklist.ts`), and an apple `Account` row linking that sub to her.
 - The App Review account (`persona_demo`) is depth 2 (`joinedVia REQUEST`), so it
-  can never invite and text a number a reviewer types.
+  can never invite.
 - A fake device for Yoyo (`DeviceToken` `dev-owner-device`, `sandbox`), so
   owner pushes reach `/dev/outbox`.
 - It deletes the `Notice` rows whose keys name a seeded booking id, because
   those ids are reused on every seed; otherwise a re-seeded booking's change or
-  cancel text would be skipped as a duplicate.
+  cancel notice would be skipped as a duplicate.
 
 Every `dayHold` comes from `booking.dayHoldFor`. `prisma db seed` runs the same
 script (`migrations.seed` in `prisma.config.ts`).
@@ -1461,44 +1567,43 @@ with the same localhost guard.
 
 ### 14.5 Provider seams and fakes
 
+*Per ADR 0110.*
+
 Each external service sits behind one small interface in `src/lib/providers/`,
-chosen once per process by env. Business code never imports Twilio, APNs or the
-Anthropic SDK directly.
+chosen once per process by env. Business code never imports APNs or the
+Anthropic SDK directly. There is no Twilio seam: no phone codes and no texts.
 
 | Seam | Interface | Real | Fake (local default) |
 |---|---|---|---|
-| Phone codes | `startVerification(phone)`, `checkVerification(phone, code)` | Twilio Verify (`providers/twilioVerify.ts`, REST via `fetch`) | Logs; accepts **`000000`** only |
-| Texts | `sendText(phone, body, key)` | Twilio Messaging Service (`providers/twilioSms.ts`, REST via `fetch`) | Console + dev outbox |
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
 | AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage`, recorded as the model it sent (`LLM_MODEL`) |
 | Apple revoke | `revoke(authorizationCode, now)` → `{ok, error?}`, never throws | Apple's `/auth/token` + `/auth/revoke` (`providers/appleRevoke.ts`, `fetch`, client secret minted per call) | Dev outbox entry of kind `revoke`; the code `fail` answers `token_invalid_grant`, so the failure path runs locally |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
-Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER`, `APPLE_REVOKE_PROVIDER` = `fake` | real):
+Selection (`PUSH_PROVIDER`, `LLM_PROVIDER`, `APPLE_REVOKE_PROVIDER` = `fake` | real):
 default is **fake when `NODE_ENV !== 'production'`**, real otherwise. In
 production a `fake` value **throws at startup** — a misconfigured production
-must fail loudly, not text nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
-fake. Locally each real provider can be switched on singly (e.g.
-`SMS_PROVIDER=twilio` with a test number) to check that integration.
+must fail loudly, not notify nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
+fake. Locally each real provider can be switched on singly to check that
+integration.
 
 In code: `getProviders()` from `src/lib/providers/index.ts` returns
-`{verify, sms, push, llm, appleRevoke}`, chosen once when the module loads.
-`SMS_PROVIDER` covers both phone codes and texts (both are Twilio); the real
-values are `twilio`, `apns`, `anthropic` and `apple`, and any other value throws rather
+`{push, llm, appleRevoke}`, chosen once when the module loads. The real
+values are `apns`, `anthropic` and `apple`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
 value refuses to start. A real provider missing its variables only warns at
 start (`providerConfigWarnings`): refusing would take down every route,
-including the ones the live app calls that never text. The production build
-refuses it instead, and each send refuses it on its own
-([ADR 0104](adrs/0104-twilio-rest-providers-build-check-and-stop-settles.md), §6.3). A lint rule (`no-restricted-imports` in
-`eslint.config.mjs`) keeps `twilio`, `@anthropic-ai/sdk` and `node:http2` out of
-everything but `src/lib/providers/**` and `src/lib/push.ts`.
+including the ones the live app calls that never push; each send refuses it on
+its own. A lint rule (`no-restricted-imports` in `eslint.config.mjs`) keeps
+`@anthropic-ai/sdk` and `node:http2` out of everything but
+`src/lib/providers/**` and `src/lib/push.ts`.
 
 **The clock is the only source of "now".** Rules in `src/lib` take `now` as a
 parameter; routes and the cron get it from `clock.now()`. A test (or a
 developer) sets the clock to 17:05 the day before a booking, calls the cron, and
-sees the reminder — without waiting a day. The dev clock override is guarded
+sees the reminder, and the booking's `canShowAddress` turn true — without
+waiting a day. The dev clock override is guarded
 exactly like dev sign-in, and the override is per process (restart
 resets it).
 
@@ -1516,15 +1621,15 @@ time would be read in the dev machine's zone. The route answers `200 {now}`,
 `400 {error: "invalid_now"}`, or `404` outside local dev.
 
 **Dev outbox:** an in-memory ring buffer (last 500 entries, on `globalThis` so
-it survives hot reload) of every fake text, push and verification. Read it at
+it survives hot reload) of every fake push and Apple revoke. Read it at
 `http://localhost:3000/dev/outbox` (auto-refreshing table) or
-`GET /api/dev/outbox?to=+15555550101` (JSON, for scripts and tests);
+`GET /api/dev/outbox` (JSON, for scripts and tests);
 `DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`. The
-outbox belongs to the process that sent: a `pnpm tsx` script calling a fake
-records in its own outbox, not the dev server's; `POST /api/dev/notify
-{to, event, key, data}` runs the real `notify()` inside the dev server, so a
-server send shows on `/dev/outbox`. An unencoded `+` in `?to=`
-(which a query string reads as a space) is read back as `+`.
+in-app record is a real `Message` row, so it shows in the client's thread,
+not in the outbox. The outbox belongs to the process that sent: a `pnpm tsx`
+script calling a fake records in its own outbox, not the dev server's;
+`POST /api/dev/notify {to, event, key, data}` runs the real `notify()` inside
+the dev server, so a server send shows on `/dev/outbox`.
 
 ### 14.6 Links in the Simulator
 
@@ -1533,14 +1638,14 @@ Universal links need a real HTTPS domain serving the AASA file, which
 
 - **Debug builds register the `nailspa://` scheme** (§14.2) and the `Router`
   treats `nailspa://i/<code>` exactly like `https://<domain>/i/<code>`
-  (likewise `/m/<confirmationId>` and any push route). Test with
+  (likewise any push route). Test with
   `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000`.
-- In dev, texts and the outbox show links as `nailspa://...` (`LINK_BASE` env;
-  production uses `https://<domain>`), so a link copied from the outbox opens
-  the app.
+- In dev, the invite link `POST /invites` returns is `nailspa://i/<code>`
+  (`LINK_BASE` env; production uses `https://<domain>`), so a link shared from
+  the Simulator's share sheet opens the app.
 - Universal links themselves are tested on a TestFlight build against the real
-  domain, plus a unit test of the AASA route's JSON and of `Router` parsing
-  both URL forms.
+  domain, plus a unit test of the AASA route's JSON (`/i/*` only, per ADR
+  0110) and of `Router` parsing both URL forms.
 
 ### 14.7 Cron, locally
 
@@ -1550,7 +1655,7 @@ curl -s -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/t
 
 With the dev clock set, this is how reminders, the briefing, the unpaid nudge
 and request deadlines are tested. Running it twice proves idempotency: the
-second run sends nothing (the outbox does not grow). A send it re-checks
+second run sends nothing (the outbox and the threads do not grow). A send it re-checks
 under an existing `Notice` key is counted `skipped`; a request the first run
 already moved is no longer due, so it is not counted at all.
 
@@ -1559,10 +1664,12 @@ already moved is no longer due, so it is not counted at all.
 | Target | Runs | Needs backend |
 |---|---|---|
 | `NailSpaTests` (XCTest) | Pure logic, `APIClient` against a stub `URLProtocol`, `Router` parsing | No — runs in CI |
-| `NailSpaUITests` (XCUITest) | One smoke test per flow (below), launched with `-UITestPersona <id> -APIBaseURL <the harness's server>`; signs in through the dev route, no UI taps on Apple/Google | Yes — local stack, run by `scripts/ios-test.sh` |
+| `NailSpaUITests` (XCUITest) | One smoke test per flow (below), launched with `-UITestPersona <id> -APIBaseURL <the harness's server>`; signs in through the dev route, no UI taps on Sign in with Apple | Yes — local stack, run by `scripts/ios-test.sh` |
 
-Smoke flows: newcomer onboarding (phone `000000` → terms → redeem invite →
-client home); client books, reschedules and cancels; level-1 creates an invite;
+Smoke flows (per ADR 0110): newcomer onboarding (terms → redeem invite →
+client home); client books, reschedules and cancels; the address window (dev
+clock at 16:59 the day before: no **Show address**; at 17:00: the button and
+the address); level-1 creates an invite link;
 member answers a vouch; requester sees pending; owner approves a card; owner
 marks completed/paid/no-show; client ↔ owner message; removed user sees the
 neutral screen; tapping a push routes to the right screen (the test sends the

@@ -1,6 +1,6 @@
 # 0032. One admission stage, computed on the server; clients render it
 
-- Status: Accepted
+- Status: Accepted; the `needs_phone` stage removed by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §2.5](../architecture.md#25-admission-state-machine), [ux-design §3.1](../ux-design.md#31-role-routing-both-platforms), [0014](0014-one-ios-app-two-modes.md)

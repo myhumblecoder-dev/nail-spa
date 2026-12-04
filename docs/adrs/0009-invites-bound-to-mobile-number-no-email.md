@@ -1,6 +1,6 @@
 # 0009. Invites require the friend's mobile number; no email invites in v1
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §5.3](../architecture.md#53-invites), [architecture §1 table (Email)](../architecture.md#1-system-overview), [PRD §4.2](../PRD.md#42-door-1--invite), [0047](0047-invite-codes-hashed-single-use.md), [0033](0033-phone-verification-required.md)

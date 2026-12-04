@@ -1,6 +1,6 @@
 # 0091. The website is a landing page; the iOS app is the only client
 
-- Status: Accepted
+- Status: Accepted; `/m/[id]` deleted and the AASA lists `/i/*` only, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Owner (BotGuild AI LLC), orchestrator; written by server-engineer (S5.2)
 - Related: supersedes the website and Android parts of [0013](0013-native-swiftui-app-plus-nextjs-website.md) and the web-fallback part of [0024](0024-universal-links-with-web-fallback.md); [0037](0037-no-enumeration.md), [0072](0072-web-colours-only-ux-tokens.md), [architecture §13](../architecture.md#13-repository-layout), [ux-design §3.2](../ux-design.md#32-website-landing-page)

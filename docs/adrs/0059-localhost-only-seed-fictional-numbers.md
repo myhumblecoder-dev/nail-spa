@@ -1,6 +1,6 @@
 # 0059. The seed runs only against localhost and uses fictional phone numbers
 
-- Status: Accepted
+- Status: Accepted; the owner bootstrap reference (now `OWNER_EMAIL`) amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §14.4](../architecture.md#144-seed-pnpm-dbseed), [0017](0017-db-push-guarded-to-production-additive-only.md), [0057](0057-local-first-testing-with-fakes.md)

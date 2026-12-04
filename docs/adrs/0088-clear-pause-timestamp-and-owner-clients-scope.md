@@ -1,6 +1,6 @@
 # 0088. Clear-pause is timestamped so undoing an older no-show can't erase a newer one; removal and the client list's scope
 
-- Status: Accepted
+- Status: Accepted; removal blocks the Apple `sub` and email only and sends no text, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Orchestrator (S9.3 review, issue #30 comment), server-engineer (S8.1)
 - Supersedes: [0083](0083-owner-booking-actions-and-closing-days.md) in part (undoing a no-show takes one off the count only if it was marked after the last clear-pause, where 0083 always took one off, floored at 0). The rest of 0083 stands.

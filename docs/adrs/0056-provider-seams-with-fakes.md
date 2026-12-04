@@ -1,6 +1,6 @@
 # 0056. External services only through provider seams with fakes
 
-- Status: Accepted
+- Status: Accepted; no Twilio seams (APNs, Anthropic and Apple revoke only), amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §14.5](../architecture.md#145-provider-seams-and-fakes), [0057](0057-local-first-testing-with-fakes.md)
