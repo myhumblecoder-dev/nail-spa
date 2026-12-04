@@ -13,8 +13,7 @@ struct NailSpaApp: App {
                 .environment(appState)
                 .environment(appDelegate.router)
                 // Universal links, and `nailspa://` in Debug. A URL that is
-                // not ours (none yet; Google Sign-In's callback in S4.5) is
-                // left for its own handler.
+                // not ours is left alone.
                 .onOpenURL { url in appDelegate.router.open(url: url) }
                 .task { await launch() }
         }
@@ -37,6 +36,12 @@ struct NailSpaApp: App {
         if let persona = DevLaunch.persona(in: arguments),
            await appState.signIn(asPersona: persona) {
             return
+        }
+        // Sign in with Apple minus the sheet, with a testkit token. A failed
+        // one leaves whatever session was stored, as a persona does.
+        if let credential = DevLaunch.appleCredential(in: arguments) {
+            await AppleSignInModel(appState: appState).finish(.success(credential))
+            if appState.me != nil { return }
         }
         // A failed persona sign-in falls through: whatever session was
         // stored is still there, and start() shows it (or sign-in).

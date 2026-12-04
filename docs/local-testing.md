@@ -81,8 +81,8 @@ Run the **NailSpa** scheme (Debug) on any iPhone simulator. Debug builds talk to
 `http://localhost:3000`; to point elsewhere, add the launch argument
 `-APIBaseURL http://<host>:3000` in the scheme.
 
-The sign-in screen shows Apple and Google as usual and, in Debug only, a
-**Developer: sign in as…** list. Pick a persona:
+The sign-in screen shows Sign in with Apple (the only sign-in, ADR 0110) and,
+in Debug only, a **Developer: sign in as…** list. Pick a persona:
 
 | Persona | Lands on |
 |---|---|
@@ -125,6 +125,24 @@ an hour per IP (`signin:ip:<ip>`; without `x-forwarded-for` every local call
 shares `signin:ip:unknown`); the 31st is `429 {"error":"too_many_attempts"}`.
 Clear it with `DELETE FROM "RateLimit"` in your database, or move the dev clock
 an hour on.
+
+**The app's Sign in with Apple with a test token.** Apple's sheet needs an
+Apple ID and a signed build, so in the Simulator a Debug launch argument
+stands in for it: `-DevAppleIdentityToken <jwt>` (and, to play a first
+authorization, `-DevAppleFullName "Nina Park"`). Everything after the sheet is
+the shipping code: the `POST /api/v1/auth/apple` body, the answer's stage on
+screen (ADR 0078) and the in-memory authorization code. The tokens expire in
+10 minutes.
+
+```bash
+xcrun simctl launch --terminate-running-process booted dev.myhumblecoder.nailspa \
+  -DevAppleIdentityToken "$(kit apple 001.newcomer)" -DevAppleFullName "Nina Park"
+# Rae: lands on the neutral removed screen
+xcrun simctl launch --terminate-running-process booted dev.myhumblecoder.nailspa \
+  -DevAppleIdentityToken "$(kit apple dev-apple-sub-rae)"
+```
+
+Add `-APIBaseURL http://localhost:<port>` when your server is not on 3000.
 
 The phone step with `curl` (token `$T` from a sign-in or `POST /api/dev/signin`):
 
@@ -359,7 +377,8 @@ scripts/ios-test.sh ui --reset   # the same with pnpm db:reset (a person only)
 
 Both iOS modes use the first available iPhone simulator, so they work on any
 runtime. UI tests sign in through the dev route with
-`-UITestPersona <id>`, never through Apple or Google.
+`-UITestPersona <id>`, never through Apple's sheet (`SignInUITests` checks
+only that the signed-out screen offers Sign in with Apple and nothing else).
 
 `ui` seeds whatever `DATABASE_URL` points at (environment, then `.env.local`).
 When several people or agents test at once, give each checkout its own
@@ -401,7 +420,10 @@ You can launch the app as a persona by hand too: add
 Each fake can be swapped for the real thing locally to check an integration:
 `SMS_PROVIDER=twilio` (with Twilio test or real credentials and **your own**
 number — the seeded `555-01xx` numbers are fictional), `LLM_PROVIDER=anthropic`
-with `ANTHROPIC_API_KEY`, real Apple/Google sign-in with the Debug client IDs.
+with `ANTHROPIC_API_KEY`. Real Sign in with Apple needs a build signed by the
+team, an App ID with the Sign in with Apple capability, and an Apple ID
+signed in on the Simulator or device; the server then needs
+`AUTH_JWKS_OVERRIDE` removed from `.env.local` so it checks Apple's real keys.
 Real push needs a physical device. Universal links (`https://…/i/…`) need the
 real domain, so they are checked on TestFlight; locally `nailspa://` stands in.
 

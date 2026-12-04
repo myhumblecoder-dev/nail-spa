@@ -24,8 +24,8 @@ BUDDY=/usr/libexec/PlistBuddy
 "$BUDDY" -c "Add :NSAppTransportSecurity dict" "$PLIST"
 "$BUDDY" -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
 
-# Appended rather than replacing CFBundleURLTypes: Google Sign-In's reversed
-# client ID scheme lives there too (architecture §10.1) and must survive.
+# Appended rather than replacing CFBundleURLTypes, so any scheme the checked-in
+# Info.plist declares (none today) survives.
 if ! "$BUDDY" -c "Print :CFBundleURLTypes" "$PLIST" 2>/dev/null | grep -qE '^ *nailspa$'; then
   "$BUDDY" -c "Add :CFBundleURLTypes array" "$PLIST" 2>/dev/null || true
   COUNT=$("$BUDDY" -c "Print :CFBundleURLTypes" "$PLIST" | grep -c "^    Dict {" || true)

@@ -28,6 +28,14 @@ final class AppState {
     /// Implicitly unwrapped only because its 401 hook needs `self`, which
     /// does not exist until every stored property is set.
     @ObservationIgnored private(set) var api: APIClient!
+
+    /// The `authorizationCode` from this launch's Sign in with Apple, for
+    /// account deletion to send so the server can revoke Apple's tokens
+    /// (ADR 0041). Memory only, never the Keychain: it is a credential, it is
+    /// single-use and lives about five minutes, so a stored one would be
+    /// stale by the time anyone deleted. Nil after a relaunch, a sign-out or
+    /// any other sign-in; deletion then has to ask Apple for a fresh one.
+    @ObservationIgnored private(set) var appleAuthorizationCode: String?
     @ObservationIgnored private let tokenStore: TokenStoring
     @ObservationIgnored private static let log = Logger(subsystem: "dev.myhumblecoder.nailspa", category: "app")
 
@@ -35,6 +43,7 @@ final class AppState {
         self.tokenStore = tokenStore
         api = APIClient(baseURL: baseURL, session: session, tokenStore: tokenStore) { [weak self] in
             // The client has already cleared the token.
+            self?.appleAuthorizationCode = nil
             self?.phase = .signedOut
         }
     }
@@ -71,11 +80,22 @@ final class AppState {
         }
     }
 
-    /// Adopts a session token from any sign-in (Apple, Google, or the Debug
+    /// Adopts a session token whose owner `/me` must still say (the Debug
     /// persona picker) and loads who it belongs to.
     func signIn(token: String) async {
+        appleAuthorizationCode = nil
         tokenStore.write(token)
         await refresh()
+    }
+
+    /// Adopts a native sign-in's answer. The stage comes from the answer
+    /// itself, not a `/me` reload (ADR 0078): a blocked identity's token
+    /// authenticates nothing, so `/me` would say "signed out" where the
+    /// answer says "removed".
+    func adoptSignIn(_ reply: SignInReply, appleAuthorizationCode code: String?) {
+        tokenStore.write(reply.token)
+        appleAuthorizationCode = code
+        phase = .signedIn(reply.me)
     }
 
     /// Forgets the session on the phone even when the server cannot be told,
@@ -87,6 +107,7 @@ final class AppState {
             Self.log.notice("Sign-out not confirmed by the server: \(String(describing: error), privacy: .public)")
         }
         tokenStore.clear()
+        appleAuthorizationCode = nil
         phase = .signedOut
     }
 
