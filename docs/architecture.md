@@ -398,7 +398,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
 | `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo, bookingPaused}` (`meDto`; `phoneMasked` like `•••-•••-0101`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`) |
 | `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60, the phone step's rule) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. A phone change is `phone/start` + `phone/check` |
-| `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1), clearing the session cookie on the website. `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked after the commit, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
+| `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1), clearing the session cookie on the website. `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked in `after()`, once the answer is sent, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
 | `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
 | `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes` (our limits, or Twilio's per-code guess limit), `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
@@ -431,7 +431,7 @@ show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
 | `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
-| `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden` |
+| `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden`; an account deleted while the post was in flight → `401 signed_out` |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
 
 ### Owner (`/api/v1/owner/*`, all `requireOwner`)
@@ -502,8 +502,16 @@ The invariants that matter:
   `src/lib/deletion.ts` (`deleteAccount(userId, now, {appleAuthorizationCode})`)
   does it in one transaction under the phone-claim lock and the user's row
   lock. It also deletes the person's own join request and clears the note on
-  their vouch answers (the YES/NO stays), and clears `phoneVerifiedAt` and
-  `smsOptedOutAt`. Upcoming means what removal cancels (`BOOKED`, not yet
+  their vouch answers (the YES/NO stays), clears `phoneVerifiedAt` and
+  `smsOptedOutAt`, and unbinds the invite they redeemed (`toPhone ""`,
+  `usedById null`, still used; `inviteeName`, the inviter's label, stays).
+  Other members' unredeemed invites to the number are left to expire. The
+  number is then free: whoever verifies it next is a new person, so a
+  declined requester can request again (only removal blocks a number). Writes
+  that add something of a user's (messages, devices, vouch answers, join
+  requests) share-lock the user row and refuse a `DELETED` one
+  (`src/lib/liveUser.ts`), so nothing lands on the tombstone after the wipe.
+  Upcoming means what removal cancels (`BOOKED`, not yet
   started), through `bookingService.cancelForRemoval`; Yoyo gets the usual
   "Cancelled" push for each after the commit. `BlockedIdentity` rows are never
   touched. The owner can't delete herself (`owner_cannot_delete`): the
@@ -1127,13 +1135,14 @@ first. Session token in the Keychain,
   JWT that expires, and we mint it per call). Web-only Apple users: revoke is
   best-effort. Confirm against current App Review guidance in M5.
   Built (S12.1, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)):
-  the revoke runs **after** the deletion commits, only for a user with an
-  Apple `Account`; it exchanges the code at `/auth/token` and revokes the
-  refresh token at `/auth/revoke`. Its outcome is one `Notice` row
-  (`apple-revoke:<userId>`, channel `apple`, `sent` or `failed` with an error
-  code such as `no_code` or `token_invalid_grant`, never the code). A failure
-  never blocks or undoes the deletion and is not retried: the code is
-  single-use.
+  the revoke runs in `after()`, once the deletion has committed and the
+  answer is sent, only for a user with an Apple `Account`; it exchanges the
+  code at `/auth/token` and revokes the refresh token at `/auth/revoke`. Its
+  outcome is one `Notice` row (`apple-revoke:<userId>`, channel `apple`,
+  `sent` or `failed` with an error code such as `no_code` or
+  `token_invalid_grant`, never the code). A failure never blocks or undoes
+  the deletion and is not retried: the code is single-use, so a failure is
+  written with `attempts = MAX_ATTEMPTS` and `retryable()` never lists it.
 - `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
   name, email, phone number, user content (messages), customer support. Declare
   `UserDefaults` (`CA92.1`) only if it is used. Must match App Store Connect's

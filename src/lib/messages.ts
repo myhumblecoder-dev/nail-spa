@@ -15,6 +15,7 @@ import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { notify, notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
+import { lockLiveUser } from '@/lib/liveUser'
 import {
   FORMER_CLIENT,
   MESSAGE_SELECT,
@@ -107,11 +108,20 @@ export async function clientThread(
 }
 
 /** `client` is the signed-in member; `body` is already validated. */
-export async function postClientMessage(client: { id: string; name: string | null }, body: string): Promise<MessageDto> {
-  const message = await prisma.message.create({
-    data: { clientId: client.id, fromOwner: false, body },
-    select: MESSAGE_SELECT,
+/**
+ * Null when the client deleted their account meanwhile: the insert checks
+ * under a share lock that they still exist, so a message can't land after a
+ * deletion's wipe (lockLiveUser).
+ */
+export async function postClientMessage(
+  client: { id: string; name: string | null },
+  body: string
+): Promise<MessageDto | null> {
+  const message = await prisma.$transaction(async (tx) => {
+    if (!(await lockLiveUser(tx, client.id))) return null
+    return tx.message.create({ data: { clientId: client.id, fromOwner: false, body }, select: MESSAGE_SELECT })
   })
+  if (!message) return null
   await afterWrite(() =>
     notifyOwner('owner_new_message', {
       key: noticeKey.message(message.id),

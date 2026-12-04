@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
+import { lockLiveUser } from '@/lib/liveUser'
 import { notify } from '@/lib/notify'
 import { identityHmac } from '@/lib/blocklist'
 import { JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
@@ -40,6 +41,8 @@ vi.mock('@/lib/db', () => ({
     notice: { findMany: vi.fn() },
   },
 }))
+// The share-locked liveness check is proven on Postgres (src/lib/deletion.db.test.ts).
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
 // Only the builder is replaced: the owner views use the real facts code.
 vi.mock('./requestCard', async (importOriginal) => ({
@@ -81,6 +84,8 @@ let confirmationSeq = 0
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
+  vi.mocked(lockLiveUser).mockResolvedValue(true)
   vi.stubEnv('IDENTITY_HMAC_KEY', 'test-identity-key')
   rateCount = 1
   confirmationSeq = 0
@@ -179,6 +184,13 @@ describe('submitJoinRequest: right phrase', () => {
       createdAt: NOW,
       deadlineAt: new Date(NOW.getTime() + 48 * HOUR),
     })
+  })
+
+  it('stores nothing for a requester deleted meanwhile, checked under the user lock (review of PR #132)', async () => {
+    vi.mocked(lockLiveUser).mockResolvedValue(false)
+    await expect(submitJoinRequest(nina, body(), NOW, IP)).resolves.toEqual({ stage: 'removed', asks: [] })
+    expect(lockLiveUser).toHaveBeenCalledWith(prisma, nina.id)
+    expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
   })
 
   it('reads the timeout from settings rather than assuming 48', async () => {
@@ -299,7 +311,7 @@ describe('submitJoinRequest: the same work on every path', () => {
   function callLog() {
     const log: string[] = []
     for (const [model, methods] of Object.entries(mockPrisma)) {
-      // $transaction is a function, not a model; submit never opens one.
+      // $transaction is a function, not a model; its body's calls are logged.
       if (typeof methods === 'function') continue
       for (const [method, fn] of Object.entries(methods as Record<string, ReturnType<typeof vi.fn>>)) {
         for (const order of fn.mock.invocationCallOrder) log[order] = `${model}.${method}`
@@ -473,6 +485,14 @@ describe('answerConfirmation', () => {
       },
       data: { answer: 'YES', note: 'Gym friend, lovely.', respondedAt: NOW },
     })
+  })
+
+  it('a member deleted meanwhile is 404 and leaves no note, checked under the user lock (review of PR #132)', async () => {
+    mockPrisma.joinConfirmation.findFirst.mockResolvedValue(confRow() as never)
+    vi.mocked(lockLiveUser).mockResolvedValue(false)
+    expect(await answerConfirmation('persona_l1', 'conf_priya_kara', yes, NOW)).toEqual({ ok: false, status: 404, error: 'not_found' })
+    expect(lockLiveUser).toHaveBeenCalledWith(prisma, 'persona_l1')
+    expect(mockPrisma.joinConfirmation.updateMany).not.toHaveBeenCalled()
   })
 
   it("someone else's id, or a missing one, is 404 and writes nothing", async () => {

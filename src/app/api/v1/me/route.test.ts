@@ -3,24 +3,27 @@ import { DELETE, GET, PATCH } from './route'
 import { prisma } from '@/lib/db'
 import { authenticate, clearSessionCookie } from '@/lib/apiAuth'
 import { now } from '@/lib/clock'
-import { deleteAccount } from '@/lib/deletion'
+import { after } from 'next/server'
+import { deleteAccount, revokeAppleTokens } from '@/lib/deletion'
 import { ME_SELECT } from '@/lib/dto'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    user: { findUnique: vi.fn(), update: vi.fn() },
+    user: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     settings: { upsert: vi.fn() },
   },
 }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn(), clearSessionCookie: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
+vi.mock('next/server', () => ({ after: vi.fn() }))
 // The tombstone itself is proven in src/lib/deletion.test.ts and on Postgres
 // in deletion.db.test.ts; here, the route's guard, body and answers.
-vi.mock('@/lib/deletion', () => ({ deleteAccount: vi.fn() }))
+vi.mock('@/lib/deletion', () => ({ deleteAccount: vi.fn(), revokeAppleTokens: vi.fn() }))
 
 const mockPrisma = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 const mockDelete = vi.mocked(deleteAccount)
+const mockAfter = vi.mocked(after)
 const APP_URL = 'http://localhost:3000'
 const NOW = new Date('2026-12-03T15:00:00Z')
 
@@ -140,7 +143,21 @@ const send = (method: 'PATCH' | 'DELETE', body: unknown, headers: Record<string,
 describe('PATCH /api/v1/me (change name)', () => {
   beforeEach(() => {
     mockAuthenticate.mockResolvedValue({ user: karaUser, via: 'bearer' } as never)
-    mockPrisma.user.update.mockResolvedValue(karaMe as never)
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 1 } as never)
+    mockPrisma.user.findUnique.mockResolvedValue(karaMe as never)
+  })
+
+  it('never writes a name onto a tombstone: the update excludes DELETED rows, and 0 rows is 401 (review of PR #132)', async () => {
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 0 } as never)
+
+    const res = await send('PATCH', { name: 'Kara' })
+    expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'persona_l1', status: { not: 'DELETED' } },
+      data: { name: 'Kara' },
+    })
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
   })
 
   it('stores the cleaned name and answers the /me DTO', async () => {
@@ -159,17 +176,17 @@ describe('PATCH /api/v1/me (change name)', () => {
       isDemo: false,
       bookingPaused: false,
     })
-    expect(mockPrisma.user.update).toHaveBeenCalledWith({
-      where: { id: 'persona_l1' },
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'persona_l1', status: { not: 'DELETED' } },
       data: { name: 'Kara Lee-Wong' },
-      select: ME_SELECT,
     })
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_l1' }, select: ME_SELECT })
   })
 
   it('writes the name and nothing else, whatever else the body carries', async () => {
     await send('PATCH', { name: 'Kara', role: 'OWNER', status: 'ACTIVE', phone: '+15555550199', depth: 0 })
-    expect(mockPrisma.user.update.mock.calls[0][0]).toMatchObject({ data: { name: 'Kara' } })
-    expect(Object.keys(mockPrisma.user.update.mock.calls[0][0].data as object)).toEqual(['name'])
+    expect(mockPrisma.user.updateMany.mock.calls[0][0]).toMatchObject({ data: { name: 'Kara' } })
+    expect(Object.keys(mockPrisma.user.updateMany.mock.calls[0][0].data as object)).toEqual(['name'])
   })
 
   it.each([
@@ -185,7 +202,7 @@ describe('PATCH /api/v1/me (change name)', () => {
     const res = await send('PATCH', body)
     expect(res.status).toBe(400)
     await expect(res.json()).resolves.toMatchObject({ error: 'bad_name', message: expect.any(String) })
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('accepts a one-letter name, as the phone step does', async () => {
@@ -195,47 +212,72 @@ describe('PATCH /api/v1/me (change name)', () => {
   it('is 401 signed_out without a session', async () => {
     mockAuthenticate.mockResolvedValue(null)
     expect((await send('PATCH', { name: 'Kara' })).status).toBe(401)
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('is 403 for a removed member (ADR 0074)', async () => {
     mockAuthenticate.mockResolvedValue({ user: { ...karaUser, status: 'REMOVED' }, via: 'bearer' } as never)
     expect((await send('PATCH', { name: 'Kara' })).status).toBe(403)
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
   it('is 403 bad_origin for a cookie request from another site (ADR 0029)', async () => {
     mockAuthenticate.mockResolvedValue({ user: karaUser, via: 'cookie' } as never)
     const res = await send('PATCH', { name: 'Kara' }, { origin: 'https://evil.example' })
     expect(res.status).toBe(403)
-    expect(mockPrisma.user.update).not.toHaveBeenCalled()
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 })
 
 describe('DELETE /api/v1/me (delete account)', () => {
   beforeEach(() => {
     mockAuthenticate.mockResolvedValue({ user: karaUser, via: 'bearer' } as never)
-    mockDelete.mockResolvedValue({ ok: true, cancelled: [{ id: 'bk_kara_tomorrow', date: '2026-12-04' }], appleRevoke: 'revoked' })
+    mockDelete.mockResolvedValue({ ok: true, cancelled: [{ id: 'bk_kara_tomorrow', date: '2026-12-04' }], appleRevokeDue: true })
   })
 
-  it('deletes with the Apple authorization code and answers {ok: true}', async () => {
+  /** Runs whatever the route handed to after(), as Next does once the response is sent. */
+  const runAfter = async () => {
+    for (const [task] of mockAfter.mock.calls) await (task as () => Promise<unknown>)()
+  }
+
+  it('deletes and answers {ok: true}; the Apple revoke is left to after(), with the code (review of PR #132)', async () => {
     const res = await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 'c-123' })
 
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('private, no-store')
     await expect(res.json()).resolves.toEqual({ ok: true })
-    expect(mockDelete).toHaveBeenCalledWith('persona_l1', NOW, { appleAuthorizationCode: 'c-123' })
+    expect(mockDelete).toHaveBeenCalledWith('persona_l1', NOW)
+    // Nothing called Apple while the request was answered.
+    expect(revokeAppleTokens).not.toHaveBeenCalled()
+    expect(mockAfter).toHaveBeenCalledTimes(1)
+
+    await runAfter()
+    expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, 'c-123')
   })
 
-  it('deletes without an Apple code too (Google users, the website): revocation is best effort', async () => {
+  it('schedules no revoke for someone with no Apple sign-in', async () => {
+    mockDelete.mockResolvedValue({ ok: true, cancelled: [], appleRevokeDue: false })
+    expect((await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 'c-123' })).status).toBe(200)
+    expect(mockAfter).not.toHaveBeenCalled()
+  })
+
+  it('deletes without an Apple code too (the website): the revoke records no_code, best effort', async () => {
     expect((await send('DELETE', { confirm: 'DELETE' })).status).toBe(200)
-    expect(mockDelete).toHaveBeenCalledWith('persona_l1', NOW, { appleAuthorizationCode: null })
+    await runAfter()
+    expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, null)
   })
 
   it('ignores an Apple code that is not a usable string rather than refusing the deletion', async () => {
     await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 42 })
     await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 'x'.repeat(2049) })
-    expect(mockDelete.mock.calls.map((c) => c[2])).toEqual([{ appleAuthorizationCode: null }, { appleAuthorizationCode: null }])
+    await runAfter()
+    expect(vi.mocked(revokeAppleTokens).mock.calls.map((c) => c[2])).toEqual([null, null])
+  })
+
+  it('schedules nothing when the deletion is refused', async () => {
+    mockDelete.mockResolvedValue({ ok: false, status: 404, error: 'not_found', message: 'x' })
+    await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 'c-123' })
+    expect(mockAfter).not.toHaveBeenCalled()
   })
 
   it.each([

@@ -1,9 +1,11 @@
+import { after } from 'next/server'
 import { prisma } from '@/lib/db'
 import { requireSignedIn } from '@/lib/authz'
 import { clearSessionCookie } from '@/lib/apiAuth'
 import { now } from '@/lib/clock'
 import { getSettings } from '@/lib/settings'
-import { deleteAccount } from '@/lib/deletion'
+import { deleteAccount, revokeAppleTokens } from '@/lib/deletion'
+import { renameAccount } from '@/lib/account'
 import { ME_SELECT, meDto } from '@/lib/dto'
 import { personName } from '@/lib/phone'
 
@@ -46,10 +48,9 @@ export async function PATCH(request: Request) {
   const name = personName(body?.name)
   if (!name) return fail(400, 'bad_name', 'Enter your name in letters, up to 60 characters.')
 
-  const [user, settings] = await Promise.all([
-    prisma.user.update({ where: { id: caller.id }, data: { name }, select: ME_SELECT }),
-    getSettings(),
-  ])
+  const [user, settings] = await Promise.all([renameAccount(caller.id, name), getSettings()])
+  // Deleted while this request was in flight: nothing was written.
+  if (!user) return fail(401, 'signed_out')
   return Response.json(meDto(user, settings), { headers: NO_STORE })
 }
 
@@ -66,7 +67,8 @@ const APPLE_CODE_MAX = 2048
  *
  * `200 {ok: true}` only once the tombstone is committed: the app clears its
  * token on that answer. Every session is gone, so the website's cookie is
- * cleared as well.
+ * cleared as well. The Apple revoke (two calls to Apple) runs in after(),
+ * once the answer is sent; its outcome is in the Notice ledger (ADR 0105).
  */
 export async function DELETE(request: Request) {
   const caller = await requireSignedIn(request, { allowRemoved: true })
@@ -79,12 +81,14 @@ export async function DELETE(request: Request) {
   const code = body.appleAuthorizationCode
   const appleAuthorizationCode = typeof code === 'string' && code.length > 0 && code.length <= APPLE_CODE_MAX ? code : null
 
-  const result = await deleteAccount(caller.id, now(), { appleAuthorizationCode })
+  const at = now()
+  const result = await deleteAccount(caller.id, at)
   if (!result.ok) {
     // A double tap: the other request deleted the account while this one waited.
     if (result.error === 'not_found') return fail(401, 'signed_out')
     return fail(result.status, result.error, result.message)
   }
+  if (result.appleRevokeDue) after(() => revokeAppleTokens(caller.id, at, appleAuthorizationCode))
 
   // authenticate() decides by the Authorization header alone when present, so
   // without one this request came in on the website's cookie.

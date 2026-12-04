@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { prisma } from '@/lib/db'
+import { lockLiveUser } from '@/lib/liveUser'
 import { notify, notifyOwner } from '@/lib/notify'
 import type { OwnerThreadDto } from '@/lib/dto'
 import {
@@ -15,10 +16,13 @@ import {
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: vi.fn(),
     user: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() },
     message: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
   },
 }))
+// The share-locked liveness check is proven on Postgres (src/lib/deletion.db.test.ts).
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn(), notifyOwner: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: () => new Date('2026-12-01T15:00:00Z') }))
 
@@ -40,6 +44,8 @@ const row = (id: string, over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
+  vi.mocked(lockLiveUser).mockResolvedValue(true)
   db.message.updateMany.mockResolvedValue({ count: 0 })
   db.message.findMany.mockResolvedValue([])
 })
@@ -124,6 +130,15 @@ describe('clientThread', () => {
 })
 
 describe('postClientMessage', () => {
+  it('stores nothing and tells nobody for a deleted account, checked under the user lock (review of PR #132)', async () => {
+    vi.mocked(lockLiveUser).mockResolvedValue(false)
+
+    await expect(postClientMessage({ id: 'persona_l1', name: 'Kara Lee' }, 'hi')).resolves.toBeNull()
+    expect(lockLiveUser).toHaveBeenCalledWith(prisma, 'persona_l1')
+    expect(db.message.create).not.toHaveBeenCalled()
+    expect(notifyOwner).not.toHaveBeenCalled()
+  })
+
   it('stores the message in the caller’s thread and pushes Yoyo with key message:<id>', async () => {
     db.message.create.mockResolvedValue(row('msg_new', { body: 'Can I do almond shape?' }) as never)
 

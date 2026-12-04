@@ -4,11 +4,13 @@ import { notifyOwner } from '@/lib/notify'
 import { cancelForRemoval } from '@/lib/bookingService'
 import { getProviders } from '@/lib/providers'
 import { CLAIM_LOCK } from '@/lib/accountLink'
-import { deleteAccount, TOMBSTONE } from './deletion'
+import { MAX_ATTEMPTS } from '@/lib/notices'
+import { deleteAccount, revokeAppleTokens, TOMBSTONE } from './deletion'
 
 // The transaction's real behaviour (tombstone row, freed day, untouched
-// invitee and block list) is proven on Postgres in deletion.db.test.ts. Here:
-// what is refused, what is wiped, and what happens after the commit.
+// invitee and block list, writes racing it) is proven on Postgres in
+// deletion.db.test.ts. Here: what is refused, what is wiped, and what happens
+// after the commit.
 
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -24,6 +26,7 @@ vi.mock('@/lib/db', () => ({
     clientNote: { deleteMany: vi.fn() },
     joinRequest: { deleteMany: vi.fn() },
     joinConfirmation: { updateMany: vi.fn() },
+    invite: { updateMany: vi.fn() },
     blockedIdentity: { deleteMany: vi.fn(), createMany: vi.fn() },
     notice: { create: vi.fn() },
   },
@@ -65,13 +68,11 @@ beforeEach(() => {
     m.deleteMany.mockResolvedValue({ count: 1 } as never)
   }
   db.joinConfirmation.updateMany.mockResolvedValue({ count: 1 } as never)
+  db.invite.updateMany.mockResolvedValue({ count: 1 } as never)
   db.notice.create.mockResolvedValue({} as never)
   vi.mocked(cancelForRemoval).mockResolvedValue([{ id: 'bk_kara_tomorrow', date: '2026-12-04' }])
   vi.mocked(getProviders).mockReturnValue({ appleRevoke: { revoke } } as never)
-  revoke.mockImplementation(async () => {
-    afterCommit.push(committed ? 'revoke' : 'revoke-before-commit')
-    return { ok: true }
-  })
+  revoke.mockResolvedValue({ ok: true })
   vi.mocked(notifyOwner).mockImplementation((async () => {
     afterCommit.push(committed ? 'notify' : 'notify-before-commit')
     return { status: 'sent', channels: ['push'] }
@@ -88,7 +89,6 @@ describe('deleteAccount refusals', () => {
     expect(db.user.update).not.toHaveBeenCalled()
     expect(db.session.deleteMany).not.toHaveBeenCalled()
     expect(cancelForRemoval).not.toHaveBeenCalled()
-    expect(revoke).not.toHaveBeenCalled()
   })
 
   it.each([null, { ...kara, status: 'DELETED' }])('is not_found for a user that is gone or already deleted (%#)', async (row) => {
@@ -141,6 +141,13 @@ describe('deleteAccount: the tombstone (ADR 0040, 0105)', () => {
     })
   })
 
+  it('the invite she joined with stays used but no longer holds her number or points at her (review of PR #132)', async () => {
+    await deleteAccount('persona_l1', AT)
+
+    expect(db.invite.updateMany).toHaveBeenCalledWith({ where: { usedById: 'persona_l1' }, data: { toPhone: '', usedById: null } })
+    expect(db.invite.updateMany.mock.invocationCallOrder[0]).toBeLessThan(db.user.update.mock.invocationCallOrder[0])
+  })
+
   it('never touches the block list (ADR 0039)', async () => {
     await deleteAccount('persona_l1', AT)
     expect(db.blockedIdentity.deleteMany).not.toHaveBeenCalled()
@@ -171,60 +178,59 @@ describe('deleteAccount: the tombstone (ADR 0040, 0105)', () => {
   })
 })
 
-describe('deleteAccount: Apple token revocation (ADR 0041, 0105)', () => {
-  it('revokes with the fresh authorization code after the commit, and records it in the ledger', async () => {
-    const result = await deleteAccount('persona_l1', AT, { appleAuthorizationCode: 'c-123' })
+describe('deleteAccount and the Apple revoke (review of PR #132)', () => {
+  it('never calls Apple itself: it says a revoke is due, and the route runs it after answering', async () => {
+    await expect(deleteAccount('persona_l1', AT)).resolves.toMatchObject({ ok: true, appleRevokeDue: true })
+    expect(revoke).not.toHaveBeenCalled()
+    expect(db.notice.create).not.toHaveBeenCalled()
+  })
+
+  it('no revoke is due for someone with no Apple sign-in', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, accounts: [{ provider: 'google' }] } as never)
+    await expect(deleteAccount('persona_l1', AT)).resolves.toMatchObject({ ok: true, appleRevokeDue: false })
+  })
+})
+
+describe('revokeAppleTokens (ADR 0041, 0105)', () => {
+  it('revokes with the fresh authorization code and records it as sent', async () => {
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('revoked')
 
     expect(revoke).toHaveBeenCalledWith('c-123', AT)
-    expect(afterCommit).toContain('revoke')
-    expect(afterCommit).not.toContain('revoke-before-commit')
     expect(db.notice.create).toHaveBeenCalledWith({
       data: { key: 'apple-revoke:persona_l1', channel: 'apple', status: 'sent', attempts: 1, sentAt: AT, lastError: null },
     })
-    expect(result).toMatchObject({ ok: true, appleRevoke: 'revoked' })
   })
 
-  it('a failed revoke never blocks deletion; the failure is recorded with its code', async () => {
+  it('records a failure with its code, as spent: the code is single-use, so it must never look retryable', async () => {
     revoke.mockResolvedValue({ ok: false, error: 'token_invalid_grant' })
 
-    const result = await deleteAccount('persona_l1', AT, { appleAuthorizationCode: 'c-123' })
-
-    expect(result).toMatchObject({ ok: true, appleRevoke: 'failed' })
-    expect(db.user.update).toHaveBeenCalled()
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('failed')
     expect(db.notice.create).toHaveBeenCalledWith({
-      data: { key: 'apple-revoke:persona_l1', channel: 'apple', status: 'failed', attempts: 1, sentAt: null, lastError: 'token_invalid_grant' },
+      data: {
+        key: 'apple-revoke:persona_l1',
+        channel: 'apple',
+        status: 'failed',
+        attempts: MAX_ATTEMPTS,
+        sentAt: null,
+        lastError: 'token_invalid_grant',
+      },
     })
   })
 
   it('a revoke that throws is recorded as failed too', async () => {
     revoke.mockRejectedValue(new Error('boom'))
-    await expect(deleteAccount('persona_l1', AT, { appleAuthorizationCode: 'c-123' })).resolves.toMatchObject({
-      ok: true,
-      appleRevoke: 'failed',
-    })
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('failed')
     expect(db.notice.create.mock.calls[0][0]).toMatchObject({ data: { status: 'failed', lastError: 'error' } })
   })
 
-  it('an Apple user with no code (the website, best effort) is recorded as failed no_code, without calling Apple', async () => {
-    const result = await deleteAccount('persona_l1', AT)
-
+  it('no code (the website, best effort) is recorded as failed no_code, without calling Apple', async () => {
+    await expect(revokeAppleTokens('persona_l1', AT, null)).resolves.toBe('failed')
     expect(revoke).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ ok: true, appleRevoke: 'failed' })
     expect(db.notice.create.mock.calls[0][0]).toMatchObject({ data: { status: 'failed', lastError: 'no_code' } })
   })
 
-  it('a user with no Apple sign-in revokes nothing and records nothing, code or not', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, accounts: [{ provider: 'google' }] } as never)
-
-    const result = await deleteAccount('persona_l1', AT, { appleAuthorizationCode: 'c-123' })
-
-    expect(revoke).not.toHaveBeenCalled()
-    expect(db.notice.create).not.toHaveBeenCalled()
-    expect(result).toMatchObject({ ok: true, appleRevoke: 'not_apple' })
-  })
-
-  it('a ledger write that fails does not fail the deletion', async () => {
+  it('a ledger write that fails is logged, never thrown (it runs in after())', async () => {
     db.notice.create.mockRejectedValue(new Error('db hiccup'))
-    await expect(deleteAccount('persona_l1', AT, { appleAuthorizationCode: 'c-123' })).resolves.toMatchObject({ ok: true })
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('revoked')
   })
 })

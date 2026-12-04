@@ -27,7 +27,12 @@ const { candidatesFor } = await import('@/lib/blocklist')
 const { authenticate, hashToken } = await import('@/lib/apiAuth')
 const { signInWithIdentity } = await import('@/lib/signIn')
 const { claimVerifiedPhone } = await import('@/lib/accountLink')
-const { deleteAccount } = await import('./deletion')
+const { deleteAccount, revokeAppleTokens, TOMBSTONE } = await import('./deletion')
+const { retryable } = await import('./notices')
+const { renameAccount } = await import('./account')
+const { postClientMessage } = await import('./messages')
+const { registerDeviceToken } = await import('./devices')
+const { answerConfirmation, submitJoinRequest } = await import('./joinRequests')
 
 const RUN = `dbtest-del-${process.pid}-${Date.now()}`
 const inviter = `${RUN}-inviter`
@@ -123,6 +128,15 @@ beforeAll(async () => {
   // As if Kara's number had once been blocked (a removal, then a new account):
   // deletion must leave it alone.
   await prisma.blockedIdentity.createMany({ data: candidatesFor({ phone: karaPhone }).map((e) => ({ ...e, name: 'DB Kara' })) })
+  // The invite Kara joined with (bound to her number), and one another member
+  // sent to the same number that was never used.
+  const week = new Date(Date.now() + 7 * 86_400_000)
+  await prisma.invite.create({
+    data: { id: `${RUN}-inv-used`, codeHash: `${RUN}-used`, inviterId: inviter, inviteeName: 'Kara', toPhone: karaPhone, expiresAt: week, usedAt: new Date(), usedById: kara },
+  })
+  await prisma.invite.create({
+    data: { id: `${RUN}-inv-open`, codeHash: `${RUN}-open`, inviterId: other, inviteeName: 'K', toPhone: karaPhone, expiresAt: week },
+  })
 })
 
 afterAll(async () => {
@@ -156,8 +170,10 @@ describe('deleteAccount (Postgres)', () => {
     const signedIn = () => authenticate(new Request('http://localhost/api/v1/me', { headers: { authorization: `Bearer ${karaToken}` } }))
     expect(await signedIn()).not.toBeNull()
 
-    const result = await deleteAccount(kara, now(), { appleAuthorizationCode: 'c-123' })
-    expect(result).toEqual({ ok: true, cancelled: [{ id: booked.booking.id, date: freeDay }], appleRevoke: 'revoked' })
+    const result = await deleteAccount(kara, now())
+    expect(result).toEqual({ ok: true, cancelled: [{ id: booked.booking.id, date: freeDay }], appleRevokeDue: true })
+    // The route runs this in after(), once the answer is sent.
+    expect(await revokeAppleTokens(kara, now(), 'c-123')).toBe('revoked')
 
     const tomb = await prisma.user.findUniqueOrThrow({ where: { id: kara } })
     expect(tomb).toMatchObject({
@@ -201,6 +217,17 @@ describe('deleteAccount (Postgres)', () => {
     const vouch = await prisma.joinConfirmation.findFirstOrThrow({ where: { memberId: kara } })
     expect(vouch).toMatchObject({ answer: 'YES', note: null })
 
+    // The invite she redeemed no longer holds her number or points at her, but stays used.
+    expect(await prisma.invite.findUniqueOrThrow({ where: { id: `${RUN}-inv-used` } })).toMatchObject({
+      toPhone: '',
+      usedById: null,
+      usedAt: expect.any(Date),
+      inviteeName: 'Kara',
+    })
+    expect(await prisma.invite.findMany({ where: { OR: [{ usedById: kara }, { toPhone: karaPhone, usedAt: { not: null } }] } })).toEqual([])
+    // Another member's unused invite to that number is the inviter's record: untouched, it expires.
+    expect(await prisma.invite.findUniqueOrThrow({ where: { id: `${RUN}-inv-open` } })).toMatchObject({ toPhone: karaPhone, usedAt: null })
+
     expect(await prisma.notice.findUnique({ where: { key: `apple-revoke:${kara}` } })).toMatchObject({ status: 'sent', channel: 'apple' })
     expect(await prisma.notice.findUnique({ where: { key: `owner-booking-cancelled:${booked.booking.id}` } })).not.toBeNull()
   })
@@ -231,7 +258,7 @@ describe('deleteAccount (Postgres)', () => {
   it('a pending requester takes their join request with them', async () => {
     const request = await prisma.joinRequest.findUniqueOrThrow({ where: { requesterId: requester } })
 
-    expect(await deleteAccount(requester, now())).toMatchObject({ ok: true, appleRevoke: 'not_apple' })
+    expect(await deleteAccount(requester, now())).toMatchObject({ ok: true, appleRevokeDue: false })
 
     expect(await prisma.joinRequest.findUnique({ where: { id: request.id } })).toBeNull()
     expect(await prisma.joinConfirmation.count({ where: { requestId: request.id } })).toBe(0)
@@ -258,5 +285,119 @@ describe('deleteAccount (Postgres)', () => {
     const results = await Promise.all([deleteAccount(racer, now()), deleteAccount(racer, now())])
     expect(results.filter((r) => r.ok)).toHaveLength(1)
     expect(results.filter((r) => !r.ok)).toEqual([expect.objectContaining({ error: 'not_found' })])
+  })
+
+  it('a failed Apple revoke stays failed in the ledger but is never offered for retry: the code is single-use', async () => {
+    expect(await revokeAppleTokens(racer, now(), 'fail')).toBe('failed')
+    const row = await prisma.notice.findUniqueOrThrow({ where: { key: `apple-revoke:${racer}` } })
+    expect(row).toMatchObject({ status: 'failed', lastError: 'token_invalid_grant' })
+    expect((await retryable()).map((n) => n.key)).not.toContain(`apple-revoke:${racer}`)
+  })
+})
+
+// A write that runs while a deletion holds the user's row must not leave
+// anything on the tombstone. Inserts only take a KEY SHARE lock on the user
+// (the foreign key), which a deletion's FOR NO KEY UPDATE does not block, so
+// each of these writes must check the user is still there under a lock that
+// does. The deletion is simulated with the same lock and wipes as
+// deleteAccount, held open until the racing write has had its chance.
+describe('writes racing a deletion (Postgres, review of PR #132)', () => {
+  const R = (name: string) => `${RUN}-race-${name}`
+  const raceUsers = ['msg', 'dev', 'name', 'vouch', 'door', 'asker'].map(R)
+  let settingsVersion = 1
+
+  beforeAll(async () => {
+    const settings = await getSettings()
+    settingsVersion = settings.termsVersion
+    const admitted = { status: 'ACTIVE' as const, termsVersion: settingsVersion, termsAcceptedAt: new Date(), admittedAt: new Date(), depth: 1, joinedVia: 'INVITE' as const }
+    for (const id of [R('msg'), R('dev'), R('name'), R('vouch')]) {
+      await prisma.user.create({ data: { id, name: `Race ${id.slice(-5)}`, ...admitted } })
+    }
+    await prisma.user.create({
+      data: { id: R('door'), name: 'Race Door', phone: `+1555${stamp}3`, phoneVerifiedAt: new Date(), termsVersion: settingsVersion },
+    })
+    // Someone who named the vouching member, still waiting on the answer.
+    await prisma.user.create({
+      data: {
+        id: R('asker'),
+        name: 'Race Asker',
+        joinRequest: {
+          create: {
+            nameGiven: 'Race Asker',
+            phraseOk: true,
+            deadlineAt: new Date(Date.now() + 86_400_000),
+            confirmations: { create: { id: R('conf'), namedAs: 'Race Vouch', memberId: R('vouch') } },
+          },
+        },
+      },
+    })
+  })
+
+  afterAll(async () => {
+    await prisma.deviceToken.deleteMany({ where: { token: R('device') } })
+    const leaked = await prisma.message.findMany({ where: { clientId: { in: raceUsers } }, select: { id: true } })
+    await prisma.notice.deleteMany({ where: { key: { in: leaked.map((m) => `message:${m.id}`) } } })
+    await prisma.notice.deleteMany({ where: { key: { in: raceUsers.map((u) => `apple-revoke:${u}`) } } })
+    await prisma.user.deleteMany({ where: { id: { in: raceUsers } } })
+  })
+
+  async function whileDeleting<T>(userId: string, write: () => Promise<T>): Promise<T> {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    let locked!: () => void
+    const holding = new Promise<void>((r) => (locked = r))
+    const deletion = prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`
+        await tx.message.deleteMany({ where: { clientId: userId } })
+        await tx.deviceToken.deleteMany({ where: { userId } })
+        await tx.joinRequest.deleteMany({ where: { requesterId: userId } })
+        await tx.joinConfirmation.updateMany({ where: { memberId: userId, note: { not: null } }, data: { note: null } })
+        await tx.user.update({ where: { id: userId }, data: TOMBSTONE })
+        locked()
+        await gate
+      },
+      { timeout: 20_000 }
+    )
+    await holding
+    const racing = write()
+    // Long enough for an unguarded write to commit before the deletion does.
+    await new Promise((r) => setTimeout(r, 400))
+    release()
+    await deletion
+    return racing
+  }
+
+  it('a message posted during the deletion is refused and leaves nothing', async () => {
+    const result = await whileDeleting(R('msg'), () => postClientMessage({ id: R('msg'), name: 'Race' }, 'hello?'))
+    expect(result).toBeNull()
+    expect(await prisma.message.count({ where: { clientId: R('msg') } })).toBe(0)
+  })
+
+  it('a device registered during the deletion is refused and leaves nothing', async () => {
+    const result = await whileDeleting(R('dev'), () => registerDeviceToken(R('dev'), R('device')))
+    expect(result).toBeNull()
+    expect(await prisma.deviceToken.count({ where: { userId: R('dev') } })).toBe(0)
+  })
+
+  it('a rename during the deletion writes nothing onto the tombstone', async () => {
+    const result = await whileDeleting(R('name'), () => renameAccount(R('name'), 'Back Again'))
+    expect(result).toBeNull()
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: R('name') } })).toMatchObject({ status: 'DELETED', name: null })
+  })
+
+  it('a vouch answer during the deletion is refused: no note outlives the member', async () => {
+    const result = await whileDeleting(R('vouch'), () => answerConfirmation(R('vouch'), R('conf'), { answer: 'YES', note: 'My sister.' }, now()))
+    expect(result).toMatchObject({ ok: false, status: 404 })
+    expect(await prisma.joinConfirmation.findUniqueOrThrow({ where: { id: R('conf') } })).toMatchObject({ answer: null, note: null })
+  })
+
+  it('a join request sent during the deletion is not stored', async () => {
+    const settings = await getSettings()
+    const door = await prisma.user.findUniqueOrThrow({ where: { id: R('door') } })
+    const body = { phrase: settings.secretPhrase, name: 'Race Door', knownMembers: ['Race Vouch', 'Nobody Here'] as [string, string] }
+    const result = await whileDeleting(R('door'), () => submitJoinRequest(door, body, now(), '203.0.113.77'))
+    expect(result).toEqual({ stage: 'removed', asks: [] })
+    expect(await prisma.joinRequest.count({ where: { requesterId: R('door') } })).toBe(0)
   })
 })

@@ -30,11 +30,30 @@ her while she is being deleted.
   - `phoneVerifiedAt` and `smsOptedOutAt` are cleared with the phone;
   - the person's own `JoinRequest` is deleted (with its confirmation rows);
   - the `note` on every vouch answer they gave is cleared; the YES/NO stays,
-    because another requester's card rests on it.
+    because another requester's card rests on it;
+  - the invite they redeemed keeps `usedAt` (it stays used, and the inviter's
+    list still says "joined") but gets `toPhone: ""` and `usedById: null`, so
+    no row holds their number or points at them. Its `inviteeName` stays: it
+    is the label the inviter typed, part of the inviter's own record.
 
   Kept: depth, `invitedById`, `joinedVia`, past bookings, invites they sent
   (unusable, since redeeming needs an `ACTIVE` inviter), and every
-  `BlockedIdentity` row.
+  `BlockedIdentity` row. Other members' unredeemed invites addressed to the
+  number are the inviters' records: they are not touched and expire as usual.
+- **Deletion frees the number.** The phone is wiped and the join request is
+  deleted, so whoever verifies that number next is a new person with no
+  history, unless the number is on the block list. A requester who was
+  declined (not removed) can therefore delete, sign up again and send a new
+  request: "one request per identity, ever" holds per account, and Yoyo sees
+  it as a new request. Only a removal blocks a number for good (ADR 0039).
+- **No write outlives the deletion.** Any write that adds something of the
+  user's (a message, a device token, a vouch answer, a join request) first
+  takes `SELECT … FOR SHARE` on their row and refuses if it is `DELETED`
+  (`src/lib/liveUser.ts`); `PATCH /me` updates only a row that isn't
+  `DELETED`. An insert alone takes only the foreign key's KEY SHARE lock,
+  which deletion's FOR NO KEY UPDATE doesn't block, so without this a write
+  racing a deletion could land after the wipe. A refused write answers `401
+  signed_out` (or the neutral answer the route already gives).
 - **Upcoming visits** are the ones a removal cancels (`BOOKED`, not yet
   started), cancelled by `SYSTEM` through `bookingService.cancelForRemoval`,
   the one path that releases `dayHold`. After the commit Yoyo gets the usual
@@ -44,8 +63,10 @@ her while she is being deleted.
 - **Locks**: deletion takes the phone-claim advisory lock (`CLAIM_LOCK`, the
   one `claimVerifiedPhone` takes) and then the user's row lock, so a link
   either finishes first or finds the number free afterwards.
-- **Apple revoke runs after the commit**, only for a person with an Apple
-  `Account`, through a new provider seam (`getProviders().appleRevoke`,
+- **Apple revoke runs after the answer.** Once the deletion has committed the
+  route answers, and schedules the revoke with Next's `after()`
+  (`revokeAppleTokens`), so the person never waits on two calls to Apple. It
+  runs only for a person with an Apple `Account`, through a new provider seam (`getProviders().appleRevoke`,
   `APPLE_REVOKE_PROVIDER` = `fake` | `apple`, fake by default outside
   production, refused in production like the others). The real provider mints
   a 5-minute ES256 client secret from `AUTH_APPLE_KEY_ID`,
@@ -56,8 +77,9 @@ her while she is being deleted.
   `apple`: `sent`, or `failed` with an error code only (`no_code`,
   `token_invalid_grant`, `not_configured`, `network`, ...), never the code or a
   token. A failure never blocks or undoes the deletion and is not retried (the
-  code can't be reused). An Apple user deleting without a code (the website)
-  is recorded as `failed` / `no_code`.
+  code can't be reused): it is written with `attempts = MAX_ATTEMPTS`, so it
+  stays visible as `failed` but `retryable()` never offers it. An Apple user
+  deleting without a code (the website) is recorded as `failed` / `no_code`.
 - **API**: `DELETE /api/v1/me {confirm: "DELETE", appleAuthorizationCode?}`
   answers `200 {ok: true}` once committed, and clears the session cookie when
   the request came by cookie; a missing or different `confirm` is `400
@@ -73,8 +95,15 @@ her while she is being deleted.
 ## Consequences
 
 - Positive: the studio can't lose its owner by a tap; nothing the person typed
-  survives in a request or a vouch note; a revoke failure shows in the ledger
-  (and in `retryable()`, the health check's list) instead of only a log line.
+  survives in a request or a vouch note, and no invite holds their number; a
+  revoke failure shows in the ledger instead of only a log line, without
+  sitting in the retry list forever.
+- Positive: the delete answer doesn't wait on Apple.
+- Negative: messages, device registration, vouch answers and join requests
+  each take a share lock on the user's row: a little contention with the
+  user's own bookings, which is nothing at this scale.
+- Negative: a revoke that dies with the function after the answer (a crash
+  inside `after()`) leaves no ledger row; the deletion stands.
 - Positive: no schema change. `Notice.channel` is a string; `apple` is a new
   value, not a new column.
 - Negative: an owner who wants out needs the developer until a handover exists.
@@ -93,6 +122,16 @@ her while she is being deleted.
   later proves that number becomes owner of every client's data.
 - **Revoke before the commit**: a deletion that then fails would have revoked
   Apple sign-in for an account that still exists.
+- **Revoke inside the request, before answering** (this PR's first draft):
+  the person waits up to ~20 s on Apple for an outcome they never see.
+- **Exclude `apple-revoke:` keys inside `retryable()`**: works, but puts a
+  special case in the generic ledger; a spent attempt count says the same
+  thing with the ledger's own rule.
+- **Delete the redeemed invite row**: the inviter's list would lose the
+  "joined" entry, and the invite could look unused.
+- **Lock the user `FOR UPDATE` in every write**: also works, but it would
+  serialise a user's own messages and bookings against each other for no
+  gain; `FOR SHARE` conflicts only with the deletion.
 - **Log the revoke failure only**: a log line on Vercel ages out; the ledger
   is where every other outbound failure is visible.
 - **A `RevokeAttempt` table**: an additive schema change for one row per

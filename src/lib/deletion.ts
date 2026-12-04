@@ -5,22 +5,25 @@
 //   upcoming visits CANCELLED by SYSTEM (through bookingService, so dayHold is
 //   released the one way it ever is) · accounts, sessions, device tokens,
 //   messages, Yoyo's notes and their own join request deleted · the words in
-//   their vouch answers cleared · name, phone and email wiped, status DELETED.
+//   their vouch answers cleared · the invite they joined with unbound from
+//   them and their number (still used) · name, phone and email wiped, status
+//   DELETED.
 //
 // The row itself stays as a nameless tombstone so other members' invitedById,
 // the tree and Yoyo's payments log keep pointing at something. Block-list
 // rows are never touched: they have no link to the user, by design (ADR 0039).
 //
-// After the commit: Yoyo hears "Cancelled" for each visit that was given back,
-// and the person's Apple tokens are revoked. Neither can undo the deletion;
-// the revoke's outcome is kept in the Notice ledger.
+// After the commit Yoyo hears "Cancelled" for each visit that was given back.
+// The person's Apple tokens are revoked by the route in after(), once the
+// answer is sent (revokeAppleTokens): it can't undo the deletion, and its
+// outcome is kept in the Notice ledger.
 
 import { prisma } from '@/lib/db'
 import { getSettings } from '@/lib/settings'
 import { cancelForRemoval } from '@/lib/bookingService'
 import { CLAIM_LOCK } from '@/lib/accountLink'
 import { notifyOwner } from '@/lib/notify'
-import { noticeKey } from '@/lib/notices'
+import { MAX_ATTEMPTS, noticeKey } from '@/lib/notices'
 import { getProviders } from '@/lib/providers'
 
 /** What the user row keeps of a person after deletion: nothing that names or reaches them. */
@@ -33,9 +36,8 @@ export const TOMBSTONE = {
   smsOptedOutAt: null,
 } as const
 
-export type AppleRevokeOutcome = 'revoked' | 'failed' | 'not_apple'
-
-export type Deleted = { ok: true; cancelled: { id: string; date: string }[]; appleRevoke: AppleRevokeOutcome }
+/** `appleRevokeDue`: the person signed in with Apple, so the route runs revokeAppleTokens after answering. */
+export type Deleted = { ok: true; cancelled: { id: string; date: string }[]; appleRevokeDue: boolean }
 export type DeleteRefused = { ok: false; status: 400 | 404; error: 'owner_cannot_delete' | 'not_found'; message: string }
 
 const notFound = (): DeleteRefused => ({ ok: false, status: 404, error: 'not_found', message: "We couldn't find that account." })
@@ -49,11 +51,7 @@ const ownerRefused = (): DeleteRefused => ({
   message: "The studio owner's account can't be deleted in the app.",
 })
 
-export async function deleteAccount(
-  userId: string,
-  now: Date,
-  opts: { appleAuthorizationCode?: string | null } = {}
-): Promise<Deleted | DeleteRefused> {
+export async function deleteAccount(userId: string, now: Date): Promise<Deleted | DeleteRefused> {
   const { timezone } = await getSettings()
 
   const result = await prisma.$transaction(
@@ -82,6 +80,10 @@ export async function deleteAccount(
       // Their yes/no on someone else's request stays (that card's facts rest
       // on it); the words they wrote to Yoyo go, like their messages.
       await tx.joinConfirmation.updateMany({ where: { memberId: user.id, note: { not: null } }, data: { note: null } })
+      // The invite they joined with is bound to their number. It stays used
+      // (the inviter's list says "joined"), but no longer holds the number or
+      // points at them. inviteeName stays: it is the inviter's own label.
+      await tx.invite.updateMany({ where: { usedById: user.id }, data: { toPhone: '', usedById: null } })
       await tx.user.update({ where: { id: user.id }, data: TOMBSTONE })
 
       return {
@@ -107,17 +109,19 @@ export async function deleteAccount(
     }
   }
 
-  const appleRevoke = result.hadApple ? await revokeApple(userId, now, opts.appleAuthorizationCode) : 'not_apple'
-  return { ok: true, cancelled: result.cancelled, appleRevoke }
+  return { ok: true, cancelled: result.cancelled, appleRevokeDue: result.hadApple }
 }
 
 /**
- * Best effort by design (ADR 0041): the account is already gone, and the code
- * is single-use and short-lived, so there is no retry. The outcome goes in the
- * Notice ledger (`apple-revoke:<userId>`) with an error code only, so a
- * failure shows up in the health check rather than only in a log line.
+ * Revokes a deleted person's Apple tokens with the code the app sent. Run
+ * after the deletion has committed (the route uses after()). Best effort by
+ * design (ADR 0041): the account is already gone, and the code is single-use
+ * and short-lived, so there is no retry. The outcome goes in the Notice ledger
+ * (`apple-revoke:<userId>`) with an error code only; a failure is written as
+ * spent (attempts = MAX_ATTEMPTS), so it stays visible but is never offered
+ * for a retry that could not work (ADR 0105).
  */
-async function revokeApple(userId: string, now: Date, code: string | null | undefined): Promise<'revoked' | 'failed'> {
+export async function revokeAppleTokens(userId: string, now: Date, code: string | null | undefined): Promise<'revoked' | 'failed'> {
   let outcome: { ok: boolean; error?: string }
   if (!code) {
     outcome = { ok: false, error: 'no_code' }
@@ -136,7 +140,7 @@ async function revokeApple(userId: string, now: Date, code: string | null | unde
         key: noticeKey.appleRevoke(userId),
         channel: 'apple',
         status: outcome.ok ? 'sent' : 'failed',
-        attempts: 1,
+        attempts: outcome.ok ? 1 : MAX_ATTEMPTS,
         sentAt: outcome.ok ? now : null,
         lastError: outcome.ok ? null : (outcome.error ?? 'unknown'),
       },
