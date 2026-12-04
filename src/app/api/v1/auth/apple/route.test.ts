@@ -140,7 +140,7 @@ describe('POST /api/v1/auth/apple', () => {
 
   it('is 401 invalid_token for a Google token sent to the Apple route', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const google = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: BUNDLE_ID })
+    const google = await signTestIdToken({ provider: 'apple', sub: 'g-1', aud: BUNDLE_ID, iss: 'https://accounts.google.com' })
     const res = await post({ identityToken: google })
     expect(res.status).toBe(401)
   })

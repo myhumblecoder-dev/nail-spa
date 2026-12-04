@@ -6,10 +6,9 @@ import { signTestIdToken, testJwks } from './identity.testkit'
 
 // Verification is the whole security boundary of sign-in, so these run the
 // real jose verification against real signatures. Only the key set is local
-// (injected), never fetched from Apple or Google.
+// (injected), never fetched from Apple.
 
 const BUNDLE_ID = 'dev.myhumblecoder.nailspa'
-const GOOGLE_IOS = 'dev-google-ios-client-id'
 const jwks = createLocalJWKSet(JSON.parse(testJwks()))
 const deps = { jwks }
 
@@ -31,6 +30,18 @@ async function rejects(promise: Promise<unknown>) {
 }
 
 describe('verifyIdToken', () => {
+  // Sign in with Apple is the only provider (ADR 0110). A token Google really
+  // issued must not verify, whether it is presented as Apple's or under the
+  // old 'google' name, which still arrives as a plain string from old callers.
+  it.each(['https://accounts.google.com', 'accounts.google.com'])(
+    'refuses a Google-issued token (iss %s) under any provider name',
+    async (iss) => {
+      const token = await signTestIdToken({ provider: 'apple', sub: 'g-1', aud: BUNDLE_ID, iss })
+      await rejects(verifyIdToken('apple', token, { aud: BUNDLE_ID }, deps))
+      await rejects(verifyIdToken('google' as never, token, { aud: BUNDLE_ID }, deps))
+    },
+  )
+
   it('returns the Apple identity with email and verified flag', async () => {
     const token = await apple({ email: 'nina@privaterelay.appleid.com', emailVerified: 'true' })
     await expect(verifyIdToken('apple', token, { aud: BUNDLE_ID }, deps)).resolves.toEqual({
@@ -65,12 +76,10 @@ describe('verifyIdToken', () => {
     ['the string "false"', 'false'],
     ['missing', undefined],
   ] as const)('drops the email entirely when email_verified is %s', async (_label, emailVerified) => {
-    const token = await signTestIdToken({
-      provider: 'google', sub: 'g-1', aud: GOOGLE_IOS, email: 'alice@example.com', emailVerified,
-    })
-    await expect(verifyIdToken('google', token, { aud: GOOGLE_IOS }, deps)).resolves.toEqual({
-      provider: 'google',
-      sub: 'g-1',
+    const token = await apple({ email: 'alice@example.com', emailVerified })
+    await expect(verifyIdToken('apple', token, { aud: BUNDLE_ID }, deps)).resolves.toEqual({
+      provider: 'apple',
+      sub: '001.abc',
     })
   })
 
@@ -89,27 +98,6 @@ describe('verifyIdToken', () => {
   it('rejects a multi-audience token even when ours is among them', async () => {
     await rejects(verifyIdToken('apple', await apple({ aud: [BUNDLE_ID, 'com.other'] }), { aud: BUNDLE_ID }, deps))
     await rejects(verifyIdToken('apple', await apple({ aud: [BUNDLE_ID] }), { aud: BUNDLE_ID }, deps))
-  })
-
-  it("checks Google's azp when present", async () => {
-    const ok = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: GOOGLE_IOS, azp: GOOGLE_IOS })
-    await expect(verifyIdToken('google', ok, { aud: GOOGLE_IOS }, deps)).resolves.toMatchObject({ sub: 'g-1' })
-    const other = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: GOOGLE_IOS, azp: 'someone-elses-client' })
-    await rejects(verifyIdToken('google', other, { aud: GOOGLE_IOS }, deps))
-  })
-
-  it.each(['https://accounts.google.com', 'accounts.google.com'])('accepts Google issuer %s', async (iss) => {
-    const token = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: GOOGLE_IOS, iss })
-    await expect(verifyIdToken('google', token, { aud: GOOGLE_IOS }, deps)).resolves.toEqual({
-      provider: 'google',
-      sub: 'g-1',
-    })
-  })
-
-  it("rejects one provider's token presented as the other's", async () => {
-    const google = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: BUNDLE_ID })
-    await rejects(verifyIdToken('apple', google, { aud: BUNDLE_ID }, deps))
-    await rejects(verifyIdToken('google', await apple({ aud: GOOGLE_IOS }), { aud: GOOGLE_IOS }, deps))
   })
 
   it('rejects a wrong audience', async () => {
@@ -202,8 +190,7 @@ describe('jwksFor (AUTH_JWKS_OVERRIDE)', () => {
     vi.unstubAllGlobals()
   })
 
-  it('keeps one cached remote key set per provider', () => {
+  it('keeps one cached remote key set', () => {
     expect(jwksFor('apple')).toBe(jwksFor('apple'))
-    expect(jwksFor('apple')).not.toBe(jwksFor('google'))
   })
 })

@@ -195,7 +195,7 @@ describe('isBlocked', () => {
     expect(
       isBlocked(
         [
-          { kind: 'google', valueHmac: 'h-google-new' },
+          { kind: 'apple', valueHmac: 'h-apple-new' },
           { kind: 'email', valueHmac: 'h-email-new' },
           { kind: 'phone', valueHmac: 'h-phone-kara' },
         ],
@@ -205,7 +205,7 @@ describe('isBlocked', () => {
   })
 
   it('does not match the same value under a different kind', () => {
-    expect(isBlocked([{ kind: 'google', valueHmac: 'h-apple-kara' }], blocked)).toBe(false)
+    expect(isBlocked([{ kind: 'email', valueHmac: 'h-apple-kara' }], blocked)).toBe(false)
     expect(isBlocked([{ kind: 'email', valueHmac: 'h-phone-kara' }], blocked)).toBe(false)
   })
 

@@ -2,7 +2,7 @@
 
 Every flow in Nail Spa runs on one Mac: the iPhone Simulator talking to a local
 server, with fake text, push, AI and sign-in providers. You do not need Twilio,
-APNs, Apple, Google or Anthropic credentials, and nothing here can touch
+APNs, Apple or Anthropic credentials, and nothing here can touch
 production. Why it is built this way: [architecture.md §14](architecture.md#14-local-development-and-testing).
 
 Use it for day-to-day work, and to reproduce a bug before shipping a fix.
@@ -100,11 +100,12 @@ token for that sub with `src/lib/identity.testkit.ts` and `curl`
 `POST /api/v1/auth/apple` (below): you get `me.stage` `"removed"`. Verifying
 her phone on another account is refused the same neutral way.
 
-**Native sign-in with test tokens** (no Apple or Google account needed,
-ADR 0080). `.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's
-public key set, which the server reads only while dev tools are on. For Google
-also set `AUTH_GOOGLE_IOS_CLIENT_ID` to any string (e.g.
-`dev-google-ios-client-id`).
+**Native sign-in with test tokens** (no Apple account needed, ADR 0080).
+`.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's public key
+set, which the server reads only while dev tools are on, and
+`AUTH_APPLE_BUNDLE_ID`, the audience the testkit signs for. Sign in with Apple
+is the only sign-in: there is no Google route, and a token with any other
+issuer is `401 {"error":"invalid_token"}` (ADR 0110).
 
 ```bash
 kit() { pnpm exec tsx --env-file=.env.local src/lib/identity.testkit.ts "$@"; }
@@ -114,9 +115,6 @@ curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
 # Rae (blocked and removed): 200, me.stage "removed"
 curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
   -d "{\"identityToken\":\"$(kit apple dev-apple-sub-rae)\"}"
-# Google: same response, body field idToken
-curl -s localhost:3000/api/v1/auth/google -H 'content-type: application/json' \
-  -d "{\"idToken\":\"$(kit google g-1)\"}"
 ```
 
 A blocked `sub` with no account gets the same `200` and `"removed"`, with a

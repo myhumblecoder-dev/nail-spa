@@ -130,9 +130,7 @@ export async function submitJoinRequest(
   // people are normally stopped before they get here; this is the backstop.
   const candidates = [
     ...candidatesFor({ phone: user.phone, emails: [user.email, ...accounts.map((a) => a.email)] }),
-    ...accounts.flatMap((a) =>
-      a.provider === 'apple' || a.provider === 'google' ? candidatesFor({ [a.provider]: a.providerAccountId }) : [],
-    ),
+    ...accounts.flatMap((a) => (a.provider === 'apple' ? candidatesFor({ apple: a.providerAccountId }) : [])),
   ]
   const blocked = isBlocked(candidates, await findBlocked(candidates))
 
