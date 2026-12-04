@@ -114,12 +114,12 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.parse(url: URL(string: "nailspa://nope")!), .unknown)
     }
 
-    /// Someone else's URL (Google Sign-In's callback, another domain) is not
+    /// Someone else's URL (another app's scheme, another domain) is not
     /// ours to route: nil, so another handler can take it.
     func testForeignURLsAreNotOurs() {
         let r = router()
         XCTAssertNil(r.parse(url: URL(string: "https://evil.example/i/DEVINVITE0000000000000")!))
-        XCTAssertNil(r.parse(url: URL(string: "com.googleusercontent.apps.123:/oauth2redirect")!))
+        XCTAssertNil(r.parse(url: URL(string: "com.example.other:/callback")!))
         XCTAssertNil(r.parse(url: URL(string: "http://nailspa.example/i/X")!))
     }
 
