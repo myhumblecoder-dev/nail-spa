@@ -35,6 +35,10 @@ final class Router {
     /// changes, if `lastMessageRoute` is about them.
     private(set) var messagePings = 0
     private(set) var lastMessageRoute: AppRoute?
+    /// Bumped when a vouch ask arrives or is tapped, or one is answered, so
+    /// the cards at the top of the client's Visit reload (S7.6; no polling,
+    /// ADR 0012).
+    private(set) var vouchPings = 0
     /// Routes that arrived before stage `active` (signed out, onboarding, or
     /// a cold-launch tap before `/me` answered), applied in order once it is.
     private(set) var pending: [AppRoute] = []
@@ -204,6 +208,7 @@ final class Router {
         // SwiftUI shows as no change at all; the ping is what reloads it.
         pingIfMessage(route)
         pingIfRequest(route)
+        pingIfVouch(route)
     }
 
     /// A push that arrived while the app is open (shown as a banner, not
@@ -215,10 +220,23 @@ final class Router {
         let route = Self.parse(path: path)
         pingIfMessage(route)
         pingIfRequest(route)
+        pingIfVouch(route)
     }
 
     private func pingIfRequest(_ route: AppRoute) {
         if case .ownerRequest = route, case .owner = active { requestPings += 1 }
+    }
+
+    /// Only a client has vouch cards; an owner's confirmation route is just
+    /// an unknown one.
+    private func pingIfVouch(_ route: AppRoute) {
+        if case .confirmation = route, case .client = active { vouchPings += 1 }
+    }
+
+    /// The confirmation screen got an answer through (or learned it was
+    /// already answered or sorted): that card comes off Visit.
+    func vouchAnswered() {
+        vouchPings += 1
     }
 
     // MARK: - People › Requests

@@ -1102,6 +1102,10 @@ first. Session token in the Keychain,
   tab waits and reloads when it appears again. A tap on a message route
   bumps the ping too, since re-selecting the thread already on screen
   changes nothing SwiftUI can see (S10.3, ADR 0012).
+  A `/confirmations/<id>` route for an active client, arriving or tapped,
+  bumps `vouchPings`, and so does an answer on the confirmation screen: the
+  "Quick question" cards on Visit reload
+  ([ADR 0101](adrs/0101-ios-join-form-checks-body-rules-and-vouch-card-opens-confirmation.md)).
 - **Rule:** a detail story that builds an API path from a routed id
   percent-encodes it, even though the Router already restricts ids.
 - If the app is not installed, the same URL is a landing page that says what
@@ -1388,7 +1392,8 @@ host is `localhost` or `127.0.0.1`.** Idempotent: every row has a fixed id. In
 one transaction it upserts the settings row, the menu and the personas (every
 column reset, so a persona that went through a flow starts over), and deletes
 and recreates what the personas own (bookings, invites, requests, messages,
-notes) and the closed days; it clears block-list rows for every seeded phone
+notes) and the closed days; it empties `RateLimit` (so repeated test runs
+never hit a window left from the last one); it clears block-list rows for every seeded phone
 and email except Rae's, and turns off any service not in its menu. Users who
 signed in for real are left alone; if one of their bookings holds a day the
 seed needs, the seed stops and names the booking and date, changing nothing. All
