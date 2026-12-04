@@ -969,6 +969,9 @@ describe('the day-before reminder for a visit booked or moved onto tomorrow afte
       dbDown((args) => args.select?.status === true && !args.select?.client)
 
       expect(await book({ date: TOMORROW })).toMatchObject({ ok: true, booking: { id: 'bk_new' } })
+      // Unknown whether the visit still stands, so nothing is announced.
+      expect(notify).not.toHaveBeenCalled()
+      expect(notifyOwner).not.toHaveBeenCalled()
       expect(error).toHaveBeenCalled()
       error.mockRestore()
     })
@@ -987,6 +990,9 @@ describe('the day-before reminder for a visit booked or moved onto tomorrow afte
         ok: true,
         booking: { id: 'bk_kara_tomorrow', date: TOMORROW },
       })
+      // Unknown whether this change is still the latest, so nothing is announced.
+      expect(notify).not.toHaveBeenCalled()
+      expect(notifyOwner).not.toHaveBeenCalled()
       expect(error).toHaveBeenCalled()
       error.mockRestore()
     })
