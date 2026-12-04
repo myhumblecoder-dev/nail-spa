@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-04
 - Deciders: Owner (BotGuild AI LLC; approved the plan and every recommended answer, Q1–Q14, on 2026-12-04), orchestrator
-- Supersedes: [0009](0009-invites-bound-to-mobile-number-no-email.md), [0031](0031-verified-phone-links-providers.md), [0033](0033-phone-verification-required.md), [0035](0035-owner-bootstrapped-by-owner-phone.md), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0068](0068-address-never-shown-in-app.md), [0086](0086-phone-step-outcomes-and-attempt-limits.md), [0104](0104-twilio-rest-providers-build-check-and-stop-settles.md), [0107](0107-ios-phone-step-one-code-screen-app-owned-copy-and-resend-wait.md), [0108](0108-request-card-text-in-its-own-words.md), in full.
+- Supersedes: [0009](0009-invites-bound-to-mobile-number-no-email.md), [0031](0031-verified-phone-links-providers.md), [0033](0033-phone-verification-required.md), [0035](0035-owner-bootstrapped-by-owner-phone.md), [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0068](0068-address-never-shown-in-app.md), [0086](0086-phone-step-outcomes-and-attempt-limits.md), [0104](0104-twilio-rest-providers-build-check-and-stop-settles.md), [0108](0108-request-card-text-in-its-own-words.md), in full; and [0107](0107-ios-phone-step-one-code-screen-app-owned-copy-and-resend-wait.md) in part: its phone step goes, while its rule that the app owns refusal copy in `ErrorCopy.swift`, keyed by error code, and its `terms_changed` reload rule stand.
 - Amends: [0001](0001-keep-it-simple-v1-non-goals.md), [0003](0003-secret-phrase-request-door.md), [0013](0013-native-swiftui-app-plus-nextjs-website.md), [0020](0020-xcodegen-project-yml.md), [0023](0023-app-review-demo-account.md), [0024](0024-universal-links-with-web-fallback.md), [0026](0026-own-thin-auth-layer-not-authjs.md), [0030](0030-identity-is-provider-sub-no-email-linking.md), [0032](0032-admission-stage-computed-server-side.md), [0036](0036-owner-only-data-location-shape-scope.md), [0037](0037-no-enumeration.md), [0039](0039-block-list-hmac-identity-key.md), [0042](0042-no-app-attest-in-v1.md), [0047](0047-invite-codes-hashed-single-use.md), [0051](0051-push-payloads-carry-route.md), [0055](0055-idempotent-sends-via-notice.md), [0056](0056-provider-seams-with-fakes.md), [0057](0057-local-first-testing-with-fakes.md), [0059](0059-localhost-only-seed-fictional-numbers.md), [0069](0069-identical-neutral-responses.md), [0071](0071-reminder-key-includes-visit-date.md), [0075](0075-notify-channels-retries-and-partial-delivery.md), [0077](0077-client-booking-writes-keys-and-upcoming.md), [0078](0078-blocked-sign-in-gets-unbacked-removed-answer.md), [0080](0080-dev-jwks-override-with-committed-test-key.md), [0082](0082-router-held-routes-and-push-tap-ui-test.md), [0083](0083-owner-booking-actions-and-closing-days.md), [0087](0087-join-request-name-rules-and-deferred-asks.md), [0088](0088-clear-pause-timestamp-and-owner-clients-scope.md), [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md), [0091](0091-website-is-a-landing-page-ios-only-client.md), [0093](0093-messages-api-reply-text-and-read-state.md), [0097](0097-owner-request-decisions.md), [0098](0098-cron-tick-jobs-and-request-deadlines.md), [0100](0100-reminder-and-unpaid-nudge-jobs.md), [0102](0102-evening-briefing-facts-notes-and-rebuild.md), [0105](0105-account-api-deletion-details-and-apple-revoke-ledger.md). The rest of each stands.
 - Related: [PRD §2–§4, §7, §8, §10, §11](../PRD.md), [architecture §2](../architecture.md#2-authentication), [§3](../architecture.md#3-authorization), [§5.3](../architecture.md#53-invites), [§9](../architecture.md#9-notifications), [ux-design §4.1](../ux-design.md#41-invite-accept), [§6](../ux-design.md#6-copy), [0017](0017-db-push-guarded-to-production-additive-only.md), [0019](0019-api-v1-contract-compatible-with-live-ios.md), [0050](0050-apns-direct.md)
 
@@ -56,10 +56,12 @@ promotion run under one Postgres advisory lock, which moves out of
 variables are inert. This is not account linking by email: it promotes the
 signing-in user and never merges two users.
 
-**Names (Q2).** The name comes from Apple's `fullName` when the app has it.
-At invite redeem, a still-null `name` is set to the invite's `inviteeName`.
-The terms screen asks for a name when `me.name` is still null. There is no
-new stage.
+**Names (Q2, as revised by the owner's follow-up ruling).** The name comes
+from Apple's `fullName` at first authorization. If it is missing, the terms
+screen asks for it: the field is required, prefilled with any name the server
+already holds, and saved through `PATCH /api/v1/me` before accepting.
+`Invite.inviteeName` is only the inviter's label, which Yoyo sees; there is
+no name-at-redeem step. There is no new stage.
 
 ### 3. No phone numbers
 
@@ -67,7 +69,7 @@ new stage.
   `phone/check` are deleted, and so is the `needs_phone` stage. The order is
   sign in → terms → admitted. Users at `needs_phone` exist only in local or
   preview data; they move on to the next stage with no migration (Q3).
-- **An invite is a single-use link that expires after 7 days.** The inviter
+- **An invite is a single-use link that expires after 7 days (setting).** The inviter
   gives only a name (Q6: `Invite.inviteeName` stays the inviter's label, "Who's
   this for?") and shares the link through the iOS share sheet. Nothing is
   sent by the server. Whoever redeems it first, inside the existing locked
@@ -95,9 +97,15 @@ new stage.
   notice never writes a second line. System lines are excluded from unread
   counts, and Yoyo sees them in the thread too. A removed or declined
   person's record is their stage screen, not a thread.
-- **Notifications off (Q8).** Accepted. The app asks for permission early
-  (after admission, or at the first booking) and shows a "Notifications are
-  off" banner while they are off.
+- **Owner alerts are push-only (a refinement of Q7).** Yoyo's alerts (new
+  request card, new member, bookings, cancellations, messages, briefing,
+  unpaid nudge) get no in-app record line: her own screens (Today, Calendar,
+  People › Requests, Messages, the briefing) are her record.
+- **Notifications off (Q8).** Accepted. The app asks for permission early:
+  when the person sends a join request or redeems an invite, after
+  admission, or at the first booking, whichever comes first, so the approval
+  and decline pushes have somewhere to go. It shows a "Notifications are off"
+  banner while they are off.
 - We will remove the Twilio providers (`twilioVerify.ts`, `twilioSms.ts`),
   their fakes and env checks (including `scripts/vercel-build.mjs`), STOP and
   opt-out handling, every text fallback, the outbox's text and code kinds,
@@ -119,11 +127,16 @@ new stage.
   to the caller. It answers `200 {address, addressNote}` with `Cache-Control:
   private, no-store` inside the window, and one identical `404 {error:
   "not_found"}` for every refused case (not theirs, missing, not confirmed,
-  outside the window, no address set). The address is never logged. For the
-  demo account it answers a fixed placeholder, never the real address (Q10).
-- The control is hidden when no address is set. The address is **never in a
-  push**: the reminder push says "The address is in the app." It never goes
-  into Add to Calendar.
+  outside the window, no address set). The address is never logged.
+- **The demo account is exempt from the window** (Q10, owner's follow-up
+  ruling). For an `isDemo` user, `canShowAddress` is true for any upcoming
+  `BOOKED` visit (not cancelled or a no-show, dated today or later) at any
+  time of day, whether or not Yoyo has set an address, and the route answers
+  the fixed placeholder `DEMO_ADDRESS`. The demo account never sees the real
+  address. Real clients keep the strict 17:00 window.
+- For real clients the control is hidden when no address is set. The address
+  is **never in a push**: the reminder push and its record line both say
+  "The address is in the app." It never goes into Add to Calendar.
 - This supersedes [0068](0068-address-never-shown-in-app.md).
 
 ### Other owner answers

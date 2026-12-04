@@ -228,12 +228,13 @@ Apple sends the email on the **first** authorization only, and the name only to
 the app (`credential.fullName`), also only the first time. So:
 
 - Identity is `(provider, sub)` on `Account`, never the email.
-- **Where the name comes from**, in order: the iOS app sends `fullName` with
-  the token on every sign-in, and the server keeps the first non-empty one;
-  if `name` is still null at the terms step, the terms screen asks for it
-  (text-safe per `personName`, 1–60, saved with `PATCH /api/v1/me`); at invite
-  redeem, a still-null `name` is set to the invite's `inviteeName` (the label
-  the inviter typed). There is no separate name stage.
+- **Where the name comes from:** Apple's `fullName` at first authorization
+  (the iOS app sends it with the token on every sign-in, and the server keeps
+  the first non-empty one). If it is missing, the terms screen asks for it:
+  required, prefilled with any name the server already holds, text-safe per
+  `personName` (1–60), and saved with `PATCH /api/v1/me` before accepting.
+  `Invite.inviteeName` is only the inviter's label, which Yoyo sees; redeem
+  never writes the name. There is no separate name stage.
 - If Apple sends no email for a brand-new `sub`, sign-in still succeeds.
   **Unlike Roughly, an email is not required**: the identity is the Apple
   `sub`.
@@ -242,6 +243,7 @@ the app (`credential.fullName`), also only the first time. So:
   owner bootstrap (§2.4) promotes the signing-in user by email; it never
   links or merges two users.
 
+<a id="24-account-linking-the-phone-is-the-person"></a>
 ### 2.4 Owner bootstrap
 
 *Per ADR 0110.*
@@ -382,6 +384,12 @@ inside the window. The owner sees it in Settings (`GET owner/settings`).
   shared with the `reminders` job (§6.2), so the reminder push and the
   window open together. A visit booked or moved onto tomorrow after 17:00 is
   inside the window at once.
+- **The demo account is exempt from the window** (ADR 0110, owner's
+  follow-up ruling). For an `isDemo` user, `canShowAddress` is true for any
+  upcoming `BOOKED` visit (not `CANCELLED` or `NO_SHOW`, dated today or
+  later) at any time of day, whether or not Yoyo has set an address, and the
+  route answers the fixed placeholder `DEMO_ADDRESS`. The demo account never
+  sees the real address. Real clients keep the strict 17:00 window.
 - **The flag.** `bookingDto` carries `canShowAddress` (additive), computed by
   the same function, so the app shows **Show address** only when the route
   would answer.
@@ -392,8 +400,8 @@ inside the window. The owner sees it in Settings (`GET owner/settings`).
   booking, missing, not confirmed, before or after the window, no address
   set) is one identical `404 {error: "not_found"}`. Both send `Cache-Control:
   private, no-store`. The handler never logs the address or the response
-  body. For the demo account (`isDemo`) it answers a fixed placeholder
-  address on the same window, never the real one.
+  body. For the demo account (`isDemo`) it answers `DEMO_ADDRESS` under the
+  demo rule above, never the real address.
 - **Nowhere else.** No push, in-app record, `.ics`/EventKit event, web page or
   other DTO carries the address. The reminder push says "The address is in
   the app."
@@ -409,6 +417,12 @@ All JSON. `C` = client (active member), `S` = signed in, any stage, `O` = owner,
 `—` = unauthenticated. Every write validates its body with `zod`. Error bodies
 are `{ error: <code>, message?: <user-facing text> }`; clients branch on `error`,
 show `message` (Roughly lesson: a 400 reading "Invalid request" helps nobody).
+Exception, the iOS onboarding steps ([ADR 0107](adrs/0107-ios-phone-step-one-code-screen-app-owned-copy-and-resend-wait.md),
+whose refusal-copy and `terms_changed` parts stand after ADR 0110): for an
+error code the app knows, it shows its own copy from `ErrorCopy.swift`
+(ux-design §6.3) and ignores `message`; for a code it doesn't know, it shows
+`message`, or the generic line when there is none. A `409 terms_changed`
+reloads the terms.
 
 Nothing has shipped, so until the first TestFlight upload (#56) the routes
 and fields ADR 0110 removes can simply go; from that upload on, ADR 0019
@@ -438,7 +452,7 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `POST /api/v1/invites/preview` | — | `{code}` → `{valid: false}` or `{valid: true, inviterFirstName}`; nothing else, so expired, used, revoked, unknown and removed-inviter codes look the same ([ADR 0037](adrs/0037-no-enumeration.md)). POST so the code stays out of logs. `400 invalid_body` without a string code; `429 too_many_requests` over `invite-preview:ip` (30/h) |
-| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, terms accepted (else `409 needs_terms`), and an `ACTIVE` inviter. **The first redeemer wins**: no phone is compared. A still-null `name` is set to the invite's `inviteeName`, and after the commit Yoyo gets an owner push naming the new member and the inviter (§9). An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change. Any failure (expired, used, revoked, unknown, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
+| `POST /api/v1/invites/redeem` | S | `{code}` → `200 {stage, me}`: admit at inviter depth + 1. Needs a **PENDING** redeemer, terms accepted (else `409 needs_terms`), and an `ACTIVE` inviter. **The first redeemer wins**: no phone is compared, and the redeemer's name is left as it is. After the commit Yoyo gets an owner push naming the new member and the inviter (§9). An already-admitted redeemer gets a no-op `200` with their current stage: the invite stays unused and their depth, `invitedById` and `joinedVia` never change. Any failure (expired, used, revoked, unknown, or the inviter removed) is one `403 {error: "invite_not_valid", message}`, shown as the same generic copy ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) |
 | `GET /api/v1/invites` | C | `{invites: [{id, name, state, expiresAt}]}` (`inviteDto`), newest first; state `sent` / `joined` / `expired` / `revoked` |
 | `POST /api/v1/invites` | C (depth < 2) | `{name}` → `201 {invite, link}`: returns the link once, for the share sheet. Nothing is sent. A `phone` key is ignored, not refused. `403 cannot_invite` (level 2), `400 bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). The row stores `toPhone: ""` (the column stays required, schema additive only) |
 | `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite → `200 {invite}`; anyone else's, used or unknown → one `404 not_found` |
@@ -458,7 +472,7 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `GET /api/v1/availability?from&to&excludeBookingId?` | C | `{dates: [{date, state: "bookable" \| "closed" \| "taken"}]}` for every date from tomorrow to the window end (`from`/`to` optional, clamped to that range; not a real `YYYY-MM-DD` → `400 invalid_date`). `closed` wins over `taken`. A day where no active service fits at any start (empty menu, or every service longer than the day) is `closed` too: no dead-end days. Never who holds a day. `excludeBookingId` frees that booking's day only if it is the caller's own (changing a visit); any other id changes nothing |
 | `GET /api/v1/availability/[date]?excludeBookingId?` | C | `{date, starts: [{minute, serviceIds}]}`: start times for that date, each listing the active `serviceIds` that fit (end by close), in menu order; a time no service fits is left out. Matches the UX order day → time → service ([ADR 0067](adrs/0067-booking-order-day-time-service.md)). A date that isn't bookable (closed, taken, nothing on the menu fits, today, past, outside the window, not a date) → one identical `404 {error: "not_bookable"}`. Error responses are `private, no-store` like the successes |
 | `GET /api/v1/bookings` | C | `{upcoming, past}` of `bookingDto` `{id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange, canShowAddress}`: upcoming = `BOOKED` from today, soonest first; past = the rest, latest first (50). `canShowAddress` is the address window (§3). Never the address itself |
-| `GET /api/v1/bookings/[id]/address` | C | Inside the window (§3): `200 {address, addressNote}`. Every refused case: one identical `404 {error: "not_found"}`. `private, no-store`; never logged; the demo account gets a fixed placeholder |
+| `GET /api/v1/bookings/[id]/address` | C | Inside the window (§3): `200 {address, addressNote}`. Every refused case: one identical `404 {error: "not_found"}`. `private, no-store`; never logged; the demo account gets `DEMO_ADDRESS` for any upcoming `BOOKED` visit, at any time (§3) |
 | `POST /api/v1/bookings` | C | `{serviceId, date, startMinute}` → `201 {booking}`. Refusals `{error, message}`: `403 booking_paused`, `409 max_upcoming`, `409 day_closed`, `409 day_taken` (also a lost race on the unique index), `400 too_long_for_start`, `400 outside_window`, `400 service_unavailable`, `400 invalid_body`, `403 forbidden` |
 | `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
@@ -622,22 +636,23 @@ The invariants that matter:
   Stored as `sha256(code)` in `codeHash`. 128 bits makes an unsalted fast hash
   fine; there is nothing to brute-force.
 - **A single-use link, first redeemer wins.** The invite is bound to nothing
-  but its code: whoever redeems it first, before it expires (7 days,
-  `Settings`) and while it isn't revoked, is admitted. A forwarded or leaked
+  but its code: whoever redeems it first, before it expires
+  (`inviteTtlDays` in `Settings`, default 7) and while it isn't revoked, is admitted. A forwarded or leaked
   link admits its first user; the owner accepts that risk and is told who
   joined via whom (below). `toPhone` stays a required column and is written
   `""` (schema additive only; the precedent is ADR 0105).
 - **Delivery:** none from the server. `POST /invites` returns the link once,
   and the app opens the iOS share sheet; the inviter sends it however they
   like. No text, no email.
-- `inviteeName` is the inviter's own label ("Who's this for?"), shown in their
-  list, and it must pass `src/lib/personName.ts`.
+- `inviteeName` is only the inviter's label ("Who's this for?"), shown in their
+  list and to Yoyo; it never becomes the member's name. It must pass
+  `src/lib/personName.ts`.
 - Redemption is one interactive transaction ([ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)):
   lock the inviter `FOR SHARE` while `ACTIVE`; claim the invite with the
   conditional update `updateMany({ where: { id, usedAt: null, revokedAt: null,
   expiresAt: { gt: now } }, data: { usedAt, usedById } })` (count 0 = already
-  used/revoked/expired); admit the user `WHERE status = 'PENDING'`, setting
-  `name = inviteeName` if `name` is null; then delete the person's
+  used/revoked/expired); admit the user `WHERE status = 'PENDING'` (the name
+  is never written here); then delete the person's
   `JoinRequest` (any status; its confirmations cascade), since the invite is a
   separate door and a declined requester may still be invited. Any step that
   finds nothing rolls the whole transaction back. `usedById @unique` forbids
@@ -1026,7 +1041,9 @@ or rename needs a written plan and the owner's OK.
   client's thread with Yoyo (`Message.system = true`, `Message.noticeKey =`
   the notice key, §5.6), written once per key. There is no text channel and no
   fallback: a user with no device or with notifications off gets the record
-  only. Owner alerts are push only, and none is sent about the demo account;
+  only. Owner alerts are push only, with no in-app record (Yoyo's own
+  screens, Today, Calendar, Requests, Messages and the briefing, are her
+  record; ADR 0110's refinement of Q7), and none is sent about the demo account;
   pushes to the demo account's own devices are fine. The channel table is
   in the file's header; the words are in `src/lib/copy.ts`, routes in
   `src/lib/links.ts` ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
@@ -1038,8 +1055,10 @@ or rename needs a written plan and the owner's OK.
   lasting record is its "Quick question" card on Visit, which stays until it
   is answered or closed.
 - **Notifications off** is accepted (ADR 0110, Q8). The app asks for
-  permission early (after admission, or at the first booking) and shows a
-  "Notifications are off" banner while they are off.
+  permission early (when the person sends a join request or redeems an
+  invite, after admission, or at the first booking, whichever comes first,
+  so approval and decline pushes reach them) and shows a "Notifications are
+  off" banner while they are off.
 
 | Event | To | Push | In-app record | Route |
 |---|---|---|---|---|
@@ -1122,13 +1141,15 @@ and text fallback.
 
 Sign in with Apple only; no Google button. Apple sends `fullName` on first
 authorization only; the app forwards it every time and the server keeps the
-first (§2.3). If `me.name` is still null, the terms screen asks for a name
-and saves it with `PATCH /api/v1/me` before accepting. Session token in the
+first (§2.3). If Apple gave no name, the terms screen asks for one
+(required, prefilled with any name the server holds) and saves it with
+`PATCH /api/v1/me` before accepting. Session token in the
 Keychain, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (Roughly
 `TokenStore`).
 
-The app asks for notification permission early (after admission, or at the
-first booking) and shows a "Notifications are off" banner while they are off
+The app asks for notification permission early (when the person sends a join
+request or redeems an invite, after admission, or at the first booking,
+whichever comes first) and shows a "Notifications are off" banner while they are off
 (§9).
 
 ### 10.3 Structure
@@ -1244,8 +1265,9 @@ first booking) and shows a "Notifications are off" banner while they are off
   The reviewer signs in with their own Apple ID and redeems a **reusable demo
   invite code** written in the review notes; its redeemer becomes
   `isDemo = true`. An owner-run script that refuses a local database recreates
-  the code before each submission. The demo account sees a fixed placeholder
-  address in the window, never the real one. Demo bookings never hold a day and are
+  the code before each submission. The demo account is exempt from the
+  address window: it sees the fixed placeholder `DEMO_ADDRESS` on any
+  upcoming `BOOKED` visit at any time, and never the real address (§3). Demo bookings never hold a day and are
   hidden from Yoyo's calendar (`dayHold` stays null), so a reviewer booking on
   Tuesday does not take Tuesday from a real client. Owner mode is explained in
   the review notes with a screen recording; it is restricted to one person by

@@ -1,6 +1,6 @@
 # 0107. iOS phone and terms steps: one code screen for every number, refusal copy owned by the app, and a resend wait that stays inside the server's limits
 
-- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
+- Status: Phone step superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md); refusal copy and `terms_changed` parts stand
 - Date: 2026-12-03
 - Deciders: iOS engineer (S4.4), orchestrator
 - Related: [ux-design §6.3](../ux-design.md#63-rule-refusals-and-errors-in-app), [architecture §4](../architecture.md#4-api-surface), [§8.1](../architecture.md#81-rate-limits-postgres-fixed-windows-srclibratelimitts), [0032](0032-admission-stage-computed-server-side.md), [0033](0033-phone-verification-required.md), [0034](0034-versioned-terms-acceptance.md), [0037](0037-no-enumeration.md), [0038](0038-rate-limits-in-postgres.md), [0069](0069-identical-neutral-responses.md), [0086](0086-phone-step-outcomes-and-attempt-limits.md), [0104](0104-twilio-rest-providers-build-check-and-stop-settles.md)

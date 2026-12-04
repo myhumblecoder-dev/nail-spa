@@ -100,7 +100,7 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 
 *Per ADR 0110.*
 - **Sign in with Apple** only, in the iOS app. No Google, no web sign-in, no phone number.
-- On first sign-in: accept the **terms** (Yoyo's studio terms + BotGuild AI LLC platform terms and privacy policy). If we don't have a name yet, the terms screen asks for one. Acceptance time and version are stored; a new terms version re-asks at next sign-in.
+- On first sign-in: accept the **terms** (Yoyo's studio terms + BotGuild AI LLC platform terms and privacy policy). The name comes from Apple at first sign-in; if Apple doesn't give one, the terms screen asks for it (required, prefilled with any name we already hold). The "Who's this for?" label on an invite is only the inviter's label and never becomes the member's name. Acceptance time and version are stored; a new terms version re-asks at next sign-in.
 - Yoyo becomes the owner by signing in with the Apple ID whose email the studio was set up with.
 - Clients can update their name and **delete their account** in-app (App Store requirement). Deletion cancels upcoming bookings and removes personal data, except block-list entries.
 
@@ -110,7 +110,8 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 - **No text messages and no email.** Invite links are shared by the inviter from the iOS share sheet.
 - **Push notifications (APNs)** for everything: booking confirmations and changes, the day-before reminder ("The address is in the app."), cancellations, join-request questions to members, approval, and Yoyo's alerts (new request card ready, new member, new booking, cancellation, new message, unpaid visits, the evening briefing). Tapping a notification opens the matching screen. A notification never contains the address.
 - **In-app record:** every notification a client gets also appears as a short system line in their thread with Yoyo, so nothing is lost when notifications are off. Yoyo sees those lines too. A removed or declined person's record is the screen the app shows them.
-- **Notifications off:** the app asks for permission early (after admission, or at the first booking) and shows "Notifications are off" while they are. There is no fallback outside the app.
+- **Yoyo's alerts are push only.** Her own screens (Today, Calendar, Requests, Messages, the briefing) are her record.
+- **Notifications off:** the app asks for permission early (when someone sends a join request or redeems an invite, after admission, or at the first booking, whichever comes first) and shows "Notifications are off" while they are. There is no fallback outside the app.
 - **Messages:** one thread per client with Yoyo, in the app. Yoyo replies from her iOS app. The app gives Yoyo no way to phone a client.
 - **Daily briefing** to Yoyo the evening before: tomorrow's client, time, service, and her notes (appended as written; notes are never sent to the AI).
 
@@ -128,7 +129,7 @@ Spending is capped per calendar month, studio time (pattern from Roughly). Clien
 ## 10. Privacy and safety
 
 *Per ADR 0110.*
-- **The address window.** A confirmed client (booked, or completed on the visit day) sees **Show address** on their booking from 17:00 studio time the day before until 23:59 on the visit day, if Yoyo has set an address. Outside that window, or for anyone else, the app gets the same "not found" answer. The address is never in a notification, a calendar entry, the website or a log. Yoyo sees it in Settings. The App Review demo account sees a placeholder, never the real address.
+- **The address window.** A confirmed client (booked, or completed on the visit day) sees **Show address** on their booking from 17:00 studio time the day before until 23:59 on the visit day, if Yoyo has set an address. Outside that window, or for anyone else, the app gets the same "not found" answer. The address is never in a notification, a calendar entry, the website or a log. Yoyo sees it in Settings. The App Review demo account is exempt from the window: it sees a fixed placeholder on any upcoming booked visit at any time, never the real address.
 - No member-name or phrase enumeration on the request page.
 - Invites single-use, expiring, stored hashed. A forwarded link admits whoever uses it first; Yoyo is told who joined and via whom.
 - No phone numbers are collected.

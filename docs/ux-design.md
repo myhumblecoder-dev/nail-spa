@@ -85,13 +85,14 @@ Friendly, short, first-person from Yoyo where it's a personal message, neutral "
 
 ## 3. Information architecture
 
+<a id="31-role-routing-both-platforms"></a>
 ### 3.1 Role routing
 
 *Per ADR 0110.*
 
 ```
 Signed out ─► Sign in with Apple
-   └─► terms not accepted (or new version) ─► Terms (asks for your name if we don't have it)
+   └─► terms not accepted (or new version) ─► Terms (asks for your name if Apple didn't give it)
         └─► role from server:
              owner      ─► Owner app
              client     ─► Client app
@@ -154,7 +155,7 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 
 1. Friend taps the link a member shared with them (Messages, WhatsApp, anything) → `/i/{code}` (the universal link opens the app if installed).
 2. Landing: "Kara invited you to book with Yoyo." → **Sign in with Apple**.
-3. Terms (with "What should Yoyo call you?" if Apple gave us no name) → server redeems the code → "Welcome! You can book now." → My appointment (empty state with **Book a visit**). If the redeem fails (someone else used the link first, or it expired meanwhile), the same generic message as the landing shows: "This invite link isn't working. Ask your friend to send you a new one."
+3. Terms (with a required **Your name** field if Apple gave us no name, prefilled with any name the server already holds; see §4.2a) → server redeems the code → the app asks for notification permission (if not yet asked) → "Welcome! You can book now." → My appointment (empty state with **Book a visit**). If the redeem fails (someone else used the link first, or it expired meanwhile), the same generic message as the landing shows: "This invite link isn't working. Ask your friend to send you a new one."
 
 ```
 ┌───────────────────────────┐
@@ -182,15 +183,15 @@ The preview says only whether the link is usable, plus the inviter's first name 
 
 ### 4.1a Invite a friend
 
-*Per ADR 0110.* The Invite tab: "Invite a friend to book with Yoyo." + one field **Who's this for?** (a name for your own list; the friend never sees it) + **Create link**. The app then opens the iOS share sheet with the link; the inviter picks how to send it. Below the form, the list of their invites with each one's state (Sent · Joined · Expired · Revoked) and **Revoke** on unused ones. Under the button: "The link works once and expires in 7 days. Only share it with the friend you mean." No phone field, and the studio sends nothing.
+*Per ADR 0110.* The Invite tab: "Invite a friend to book with Yoyo." + one field **Who's this for?** (a label for your own list, which Yoyo also sees; it never becomes the friend's name) + **Create link**. The app then opens the iOS share sheet with the link; the inviter picks how to send it. Below the form, the list of their invites with each one's state (Sent · Joined · Expired · Revoked) and **Revoke** on unused ones. Under the button: "The link works once and expires in {inviteTtlDays} days. Only share it with the friend you mean." (`{inviteTtlDays}` is the Settings value, default 7; never hard-coded.) No phone field, and the studio sends nothing.
 
 ### 4.2 Request to join (secret phrase)
 
 *Per ADR 0110.*
 
 1. Signed-in non-member who has accepted the terms, with no invite code → Join screen.
-2. Fields: Secret phrase · Your full name · Someone who knows you · Someone else who knows you. One button **Send request**.
-3. On submit, **always** go to "Request sent" — regardless of phrase or name matches, and even over the rate limit. There is no other outcome (no enumeration).
+2. Fields: Secret phrase · Your full name (prefilled with the name the server holds, from Apple or the terms screen, §4.2a) · Someone who knows you · Someone else who knows you. One button **Send request**.
+3. On submit, **always** go to "Request sent" — regardless of phrase or name matches, and even over the rate limit. There is no other outcome (no enumeration). Right after submitting, the app asks for notification permission (if not yet asked), so the approval or decline reaches them (per ADR 0110).
 4. Re-opening shows "Request sent" with the date; no status changes are shown until Yoyo decides (approval → welcome; decline → neutral screen).
 
 ```
@@ -231,6 +232,10 @@ The preview says only whether the link is usable, plus the inviter's first name 
 ```
 
 Rules: no autocomplete or suggestions on the name fields (no enumeration); no inline "phrase incorrect"; validation only for what the server checks of the body alone: empty fields, the two names being the same, a field over 60 characters, and your own name not being a plain name (letters only; ADR 0087, ADR 0101). No visible lockout: over the server's rate limit the screen still says "Request sent" (the extra tries are quietly filtered).
+
+### 4.2a Terms and your name
+
+*Per ADR 0110.* The name comes from Apple's `fullName` at first sign-in. If Apple didn't give one, the Terms screen shows a required **Your name** field above **I agree**, prefilled with any name the server already holds; it is saved with `PATCH /api/v1/me` before the terms are accepted, and must pass the person-name rule (`bad_name` shows inline under the field). The invite's "Who's this for?" label is never used as the member's name. A `409 terms_changed` reloads the terms with the app's own copy (§6.3; ADR 0107's surviving rule).
 
 ### 4.3 Member confirmation ("Kara Lee says she knows you…")
 
@@ -384,7 +389,7 @@ Removed clients drop out of the client list into a collapsed "Removed" section (
 
 ### 4.10 Notification tap routing
 
-*Per ADR 0110.* Every notification is a push; each client one also leaves a system line in the thread with Yoyo (§6.1).
+*Per ADR 0110.* Every notification is a push; each client one also leaves a system line in the thread with Yoyo (§6.1). Yoyo's own alerts are push only: her screens (Today, Calendar, Requests, Messages, the briefing) are her record.
 
 | Notification | Audience | Opens |
 |---|---|---|
@@ -408,6 +413,8 @@ If the target no longer exists (request decided, booking cancelled), land on the
 
 *Per ADR 0110.* On My appointment, a confirmed visit's card shows **Show address** (secondary button) from 17:00 the day before until the end of the visit day, whenever the server's `canShowAddress` says so. It is hidden when Yoyo hasn't set an address, and absent outside the window (not disabled). A visit booked or moved onto tomorrow after 17:00 shows it straight away.
 
+- **A completed visit on its visit day** (Yoyo marked it done before the day ended) keeps **Show address** on its card until the end of the day, wherever that card is listed: still as the upcoming card, or already under past visits. The app follows `canShowAddress` on each booking, not the list it is in.
+- **The App Review demo account** sees **Show address** on any upcoming booked visit at any time, and it shows a fixed placeholder address, never the real one (ADR 0110).
 - Tap → the address and Yoyo's arrival notes appear on the card. Nothing is saved: the app keeps it in memory only and forgets it when it goes to the background or signs out. (Whether to add Copy or Open in Maps, each of which leaves a copy outside the app, is open: §9.)
 - Any refusal (the window closed meanwhile, the visit was cancelled, the address was removed) shows one neutral line: "The address isn't available right now. Message Yoyo if you need it." + **Message Yoyo**. It never says why.
 - The address never goes into Add to calendar, a notification or the thread.
@@ -440,6 +447,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 
 ## 6. Copy
 
+<a id="61-sms-twilio--keep-under-160-chars-where-possible-always-start-with-the-studio-name-so-its-recognisable"></a>
 ### 6.1 In-app record — the system lines in the client's thread
 
 *Per ADR 0110.* There are no text messages. Every notification a client gets also leaves one short system line in their thread with Yoyo, shown centred in `secondary` caption style with its time, not as a bubble, and never counted unread. Yoyo sees the same lines in that client's thread. They never contain the address or a link. A removed or declined person has no thread; the neutral screen (§5) is their record.
@@ -448,7 +456,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 |---|---|
 | Booking confirmation | `You're booked for {Thu 4 Dec} at {10:30am} — {Gel manicure}, ${45}.` |
 | Booking changed | `Your visit is now {Fri 5 Dec} at {11:00am}.` |
-| Day-before reminder | `See you tomorrow at {10:30am} for {Gel manicure}. The address is on your booking.` |
+| Day-before reminder | `See you tomorrow at {10:30am} for {Gel manicure}. The address is in the app.` |
 | Cancelled by client | `Your visit on {Thu 4 Dec} is cancelled.` |
 | Cancelled by Yoyo | `Yoyo has had to cancel your visit on {Thu 4 Dec}.` |
 | Request approved | `Welcome! You can book your first visit now.` |
@@ -507,6 +515,8 @@ There is no phone step, so no code or phone-number copy (per ADR 0110).
 
 Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing copy.
 
+The app owns this copy: it lives in `ErrorCopy.swift`, keyed by error code, and the app ignores the server's `message` for any code it knows (ADR 0107, whose refusal-copy and `terms_changed` parts stand after ADR 0110).
+
 ---
 
 ## 7. Accessibility
@@ -539,7 +549,7 @@ Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing
 10. **Add-to-calendar events contain no address.**
 11. **Today is never bookable**; no minimum notice and no evening cut-off in v1.
 12. **Filtered requests** (wrong phrase, blocked) never reach Yoyo; declining doesn't block, removing does.
-13. **An invite is a link the inviter shares** from the share sheet; it works once, for whoever opens it first, and expires in 7 days. No phone number and no email (per ADR 0110).
+13. **An invite is a link the inviter shares** from the share sheet; it works once, for whoever opens it first, and expires after `inviteTtlDays` (a setting, default 7). No phone number and no email (per ADR 0110).
 14. **One generic message for every unusable invite link** (expired, used, revoked, unknown): "This invite link isn't working. Ask your friend to send you a new one." (ADR 0037).
 15. **Every notification is a push plus a system line in the thread** (per ADR 0110); there are no texts.
 

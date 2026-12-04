@@ -654,7 +654,7 @@ Feature: Phone verification
 ### S3.4 — Terms acceptance and re-acceptance
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S2.4" -->
 
-> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** terms no longer require a verified phone, and the terms screen asks for a name when `me.name` is null (S3, I2).
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** terms no longer require a verified phone, and the terms screen asks for a name (required, prefilled) when Apple gave none; redeem never writes the name (S3, I2).
 
 **As the** studio **I want** everyone to accept the current studio + platform terms, and accept again when they change **so that** acceptance time and version are on record.
 
@@ -1003,7 +1003,7 @@ Feature: Web stage routing
 ### S6.1 — Invite API: create, list, revoke, preview, redeem
 <!-- issue: milestone="M2 Membership" labels="story,server" depends="S2.4,S2.5,S3.3,S3.4" -->
 
-> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** an invite is a single-use link: `POST /invites {name}` (a `phone` key is ignored), nothing is texted, the first redeemer wins with no phone match, a null name is filled from `inviteeName`, and Yoyo gets a "New member: Lee, via Kara" push (S2).
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** an invite is a single-use link: `POST /invites {name}` (a `phone` key is ignored), nothing is texted, the first redeemer wins with no phone match, `inviteeName` stays only the inviter's label (no name-at-redeem), and Yoyo gets a "New member: Lee, via Kara" push (S2).
 
 **As a** level-1 member (or Yoyo) **I want** to invite a friend by name and mobile number **so that** only that person, on that number, can join through my link.
 
@@ -2380,7 +2380,7 @@ Feature: Briefing
 ### S11.5 — iOS push: permission, registration, tap smoke test and tomorrow preview
 <!-- issue: milestone="M4 Communication" labels="story,ios" depends="S11.1,S11.4,S4.3" -->
 
-> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** ask for notification permission early (after admission, or at the first booking) and show a "Notifications are off" banner (I5).
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** ask for notification permission early (on sending a join request or redeeming an invite, after admission, or at the first booking) and show a "Notifications are off" banner (I5).
 
 **As an** iPhone user **I want** to allow notifications once and have taps open the right screen; as Yoyo, to see tomorrow's briefing on Today **so that** the app keeps me informed without searching.
 
@@ -2595,7 +2595,7 @@ Feature: iOS account
 ### S13.1 — Legal pages, privacy manifest and App Review pack
 <!-- issue: milestone="M5 Launch" labels="story,web,ios,docs" depends="S5.1,S9.2,S12.3" -->
 
-> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the privacy manifest declares no phone number; the review pack uses a reusable demo invite code (redeemed with any Apple ID, which becomes `isDemo`) and the demo sees a placeholder address (S8).
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the privacy manifest declares no phone number; the review pack uses a reusable demo invite code (redeemed with any Apple ID, which becomes `isDemo`) and the demo account is exempt from the address window: a fixed placeholder on any upcoming booked visit, at any time (S4, S8).
 
 **As** BotGuild AI LLC **I want** privacy, terms and support pages, an accurate privacy manifest and a demo account with review notes **so that** App Review can reach every feature and our disclosures match what we do.
 
