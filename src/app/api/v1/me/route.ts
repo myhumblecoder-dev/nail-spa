@@ -7,7 +7,7 @@ import { getSettings } from '@/lib/settings'
 import { deleteAccount, revokeAppleTokens } from '@/lib/deletion'
 import { renameAccount } from '@/lib/account'
 import { ME_SELECT, meDto } from '@/lib/dto'
-import { personName } from '@/lib/phone'
+import { personName } from '@/lib/personName'
 
 const NO_STORE = { 'cache-control': 'private, no-store' }
 
@@ -35,17 +35,17 @@ export async function GET(request: Request) {
 }
 
 /**
- * `{name}`: changes my name, by the phone step's rule (1–60 characters,
- * nothing a text could be turned into a link or a different message with:
- * src/lib/personName.ts). Only the name is ever written. Answers `meDto`.
- * A phone change goes through phone/start and phone/check (ADR 0033).
+ * `{name}`: changes my name (1–60 characters, nothing a message could be
+ * turned into a link or a different message with: src/lib/personName.ts).
+ * Only the name is ever written. Answers `meDto`. Any stage but removed: the
+ * terms screen calls it when `me.name` is null, before accepting (ADR 0110).
  */
 export async function PATCH(request: Request) {
   const caller = await requireSignedIn(request)
   if (caller instanceof Response) return caller
 
   const body = await request.json().catch(() => null)
-  const name = personName(body?.name)
+  const name = personName(body?.name, { min: 1 })
   if (!name) return fail(400, 'bad_name', 'Enter your name in letters, up to 60 characters.')
 
   const [user, settings] = await Promise.all([renameAccount(caller.id, name), getSettings()])

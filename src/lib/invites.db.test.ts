@@ -8,7 +8,7 @@
  * her dev device (`pnpm db:seed`).
  *
  * The database is shared with other work, so every row here carries a per-run
- * id (and per-run phone numbers) and only those are removed.
+ * id and only those are removed.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dirname, join } from 'node:path'
@@ -36,24 +36,17 @@ const RACERS = 8
 const TERMS = 1
 const NOW = new Date()
 const DAY = 24 * 60 * 60 * 1000
-let seq = 0
-
-// Unique per run so parallel runs and the seed never collide on User.phone.
-function phone() {
-  seq += 1
-  const n = (process.pid * 100 + seq) % 10_000_000
-  return `+1999${String(n).padStart(7, '0')}`
-}
 
 async function member(name: string, depth: number) {
   return prisma.user.create({
-    data: { id: `${RUN}-${name}`, name, status: 'ACTIVE', depth, joinedVia: 'INVITE', phone: phone(), phoneVerifiedAt: NOW, termsVersion: TERMS },
+    data: { id: `${RUN}-${name}`, name, status: 'ACTIVE', depth, joinedVia: 'INVITE', termsVersion: TERMS },
   })
 }
 
+// No phone and no phoneVerifiedAt: there is no phone step (ADR 0110).
 async function pending(name: string, displayName = name) {
   return prisma.user.create({
-    data: { id: `${RUN}-${name}`, name: displayName, status: 'PENDING', phone: phone(), phoneVerifiedAt: NOW, termsVersion: TERMS },
+    data: { id: `${RUN}-${name}`, name: displayName, status: 'PENDING', termsVersion: TERMS },
   })
 }
 
@@ -76,8 +69,6 @@ const redeemer = (u: {
   id: string
   status: string
   name: string | null
-  phone: string | null
-  phoneVerifiedAt: Date | null
   termsVersion: number | null
 }) => ({ ...u, status: u.status as 'PENDING' })
 
@@ -118,6 +109,16 @@ describe('redeemInvite (Postgres)', () => {
     expect(await redeemInvite(redeemer(nina), `${RUN}-a`, NOW, TERMS)).toEqual({ kind: 'admitted' })
     expect(await userRow(nina.id)).toMatchObject({ status: 'ACTIVE', depth: 2, invitedById: kara.id, joinedVia: 'INVITE' })
     expect(await inviteRow(inv.id)).toMatchObject({ usedById: nina.id })
+  })
+
+  it('admits a user who never verified a phone (ADR 0110: no phone step)', async () => {
+    const kara = await member('kara-nophone', 1)
+    const nina = await pending('nina-nophone')
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: nina.id } })).toMatchObject({ phone: null, phoneVerifiedAt: null })
+    await invite('nophone', kara.id)
+
+    expect(await redeemInvite(redeemer(nina), `${RUN}-nophone`, NOW, TERMS)).toEqual({ kind: 'admitted' })
+    expect(await userRow(nina.id)).toMatchObject({ status: 'ACTIVE', depth: 2, invitedById: kara.id, joinedVia: 'INVITE' })
   })
 
   it(`${RACERS} different people redeeming one link at once: exactly one wins, the rest get not_valid`, async () => {

@@ -25,9 +25,9 @@ enum Role {
   CLIENT
 }
 
-/// Admission is a combination of this and two gates on User:
-/// phoneVerifiedAt and termsVersion. `admissionStage()` in
-/// src/lib/membership.ts turns all three into the one stage the clients see.
+/// Admission is a combination of this, User.termsVersion and the join request.
+/// `admissionStage()` in src/lib/membership.ts turns them into the one stage
+/// the clients see. There is no phone gate (ADR 0110).
 enum MemberStatus {
   /// Signed in, not admitted: no redeemed invite, no approved request.
   PENDING
@@ -53,17 +53,19 @@ model User {
   role   Role         @default(CLIENT)
   status MemberStatus @default(PENDING)
 
-  /// What Yoyo calls them. Seeded from the provider (Apple sends it only on the
-  /// first authorization) and confirmed by the person at the phone step.
+  /// What Yoyo calls them. From Apple's fullName (sent only on the first
+  /// authorization), else typed on the terms screen (PATCH /api/v1/me, ADR
+  /// 0110). Null until then, which tells the app to ask.
   name  String?
-  /// Contact email from the first provider. Not unique: Apple's Hide My Email
-  /// gives a different relay address than Google would, and one person may
-  /// link both. Per-provider emails live on Account.
+  /// Apple-verified email from the first sign-in, never a key (ADR 0030). Not
+  /// unique: Hide My Email relays differ per app. Also what the owner
+  /// bootstrap matches against OWNER_EMAIL (ADR 0110).
   email String?
 
-  /// E.164, e.g. "+15551234567". Proven by a Twilio Verify code. Unique because
-  /// the phone is the real identity here: it is what invites are bound to and
-  /// what links a second sign-in provider to an existing member.
+  /// Unused since ADR 0110 (no phone step): nothing writes a phone or
+  /// phoneVerifiedAt any more, and nothing gates on them. Kept because schema
+  /// changes are additive only (ADR 0017); old rows may still hold an E.164
+  /// number, which deletion wipes. Owner screens stop showing it in S7.
   phone           String?   @unique
   phoneVerifiedAt DateTime?
   /// Set when Twilio reports the number has replied STOP (error 21610).
@@ -122,7 +124,8 @@ model User {
   @@index([status, role])
 }
 
-/// One row per sign-in identity ("apple" | "google") linked to a user.
+/// One row per sign-in identity linked to a user: "apple" (ADR 0110; old
+/// "google" rows may remain and can no longer sign in).
 model Account {
   id                String   @id @default(cuid())
   userId            String
@@ -177,7 +180,7 @@ model DeviceToken {
 /// A plain sha256 of a phone number is brute-forced in minutes, hence the key.
 model BlockedIdentity {
   id        String   @id @default(cuid())
-  /// "phone" | "email" | "apple" | "google". Hashed by src/lib/blocklist.ts
+  /// "phone" | "email" | "apple" (old "google" rows are inert, ADR 0110). Hashed by src/lib/blocklist.ts
   /// (identityHmac); membership.isBlocked compares {kind, valueHmac} pairs.
   kind      String
   valueHmac String
@@ -198,8 +201,8 @@ model Invite {
   inviterId   String
   inviter     User      @relation("InvitesSent", fields: [inviterId], references: [id], onDelete: Cascade)
   inviteeName String
-  /// E.164. Redemption requires the redeemer's verified phone to equal this,
-  /// so a forwarded or sold link is useless to anyone else.
+  /// Always "" since ADR 0110: an invite is a link bound to nothing but its
+  /// code. Kept required because schema changes are additive only.
   toPhone     String
   expiresAt   DateTime
   revokedAt   DateTime?
@@ -227,7 +230,7 @@ enum RequestStatus {
 model JoinRequest {
   id              String        @id @default(cuid())
   /// One request per identity, ever. A decline is final for that account; a
-  /// new account needs a new phone number, and the phone is unique.
+  /// new request needs a new Apple ID (ADR 0110 accepts that).
   requesterId     String        @unique
   requester       User          @relation(fields: [requesterId], references: [id], onDelete: Cascade)
   status          RequestStatus @default(CONFIRMING)

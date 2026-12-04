@@ -9,8 +9,9 @@ import { InvalidIdTokenError, verifyIdToken, type Provider } from '@/lib/identit
 import { signInWithIdentity } from '@/lib/signIn'
 import { SIGNIN_LIMIT, clientIp, hit } from '@/lib/rateLimit'
 
-// The one handler behind POST /api/v1/auth/{apple,google} (architecture §2.2,
-// §4): the iOS app posts the provider's ID token and gets our session token.
+// The handler behind POST /api/v1/auth/apple (architecture §2.2, §4; Sign in
+// with Apple is the only provider, ADR 0110): the iOS app posts Apple's ID
+// token and gets our session token.
 // The app holds no provider secret and neither do we.
 
 const TOKEN = z.string().min(1).max(10_000)
@@ -20,7 +21,6 @@ const FULL_NAME = z.string().max(200).nullish()
 
 const ROUTES = {
   apple: { body: z.object({ identityToken: TOKEN, fullName: FULL_NAME }), field: 'identityToken', audEnv: 'AUTH_APPLE_BUNDLE_ID' },
-  google: { body: z.object({ idToken: TOKEN, fullName: FULL_NAME }), field: 'idToken', audEnv: 'AUTH_GOOGLE_IOS_CLIENT_ID' },
 } as const
 
 const NO_STORE = { 'cache-control': 'private, no-store' }
@@ -36,8 +36,6 @@ const NOBODY_REMOVED: MeUser = {
   name: null,
   role: 'CLIENT',
   status: 'REMOVED',
-  phone: null,
-  phoneVerifiedAt: null,
   termsVersion: null,
   depth: null,
   isDemo: false,
@@ -75,7 +73,7 @@ export async function nativeSignIn(request: Request, provider: Provider): Promis
     return fail(401, 'invalid_token')
   }
 
-  const [result, settings] = await Promise.all([signInWithIdentity(identity, { fullName }), getSettings()])
+  const [result, settings] = await Promise.all([signInWithIdentity(identity, { fullName, now: at }), getSettings()])
 
   if (result.kind === 'blocked') {
     // No user and no Session row: a random token that authenticates nothing,

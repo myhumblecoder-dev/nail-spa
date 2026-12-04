@@ -20,7 +20,7 @@ vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
 const db = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
-const admitted = { status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const admitted = { status: 'ACTIVE', termsVersion: 1 }
 const yoyo = { id: 'persona_owner', role: 'OWNER', ...admitted }
 const mia = { id: 'persona_l2', role: 'CLIENT', ...admitted }
 const settings = { timezone: 'America/New_York', bookingWindowDays: 28, termsVersion: 1 }

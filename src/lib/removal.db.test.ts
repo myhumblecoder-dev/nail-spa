@@ -33,7 +33,7 @@ const misser = `${RUN}-misser`
 const users = [inviter, removed, misser]
 // A per-run number in the 555 fiction range, so nothing real is texted and runs don't collide.
 const phone = `+1555${String(Date.now()).slice(-7)}`
-const sub = `${RUN}-google-sub`
+const sub = `${RUN}-apple-sub`
 
 let freeDay = ''
 
@@ -48,7 +48,7 @@ async function cleanup() {
     },
   })
   await prisma.booking.deleteMany({ where: { clientId: { in: users } } })
-  const entries = candidatesFor({ phone, emails: [`${RUN}@example.com`], google: sub })
+  const entries = candidatesFor({ phone, emails: [`${RUN}@example.com`], apple: sub })
   await prisma.blockedIdentity.deleteMany({ where: { OR: entries.map(({ kind, valueHmac }) => ({ kind, valueHmac })) } })
   await prisma.user.deleteMany({ where: { id: { in: [removed, misser] } } })
   await prisma.user.deleteMany({ where: { id: inviter } })
@@ -80,7 +80,7 @@ beforeAll(async () => {
       joinedVia: 'INVITE',
       invitedById: inviter,
       ...admitted,
-      accounts: { create: { provider: 'google', providerAccountId: sub, email: `${RUN}@example.com` } },
+      accounts: { create: { provider: 'apple', providerAccountId: sub, email: `${RUN}@example.com` } },
       sessions: { create: { tokenHash: `${RUN}-session`, expires: new Date(Date.now() + 86_400_000) } },
       deviceTokens: { create: { token: `${RUN}-device` } },
     },
@@ -110,7 +110,7 @@ describe('removeClient (Postgres)', () => {
     expect(await prisma.session.count({ where: { userId: removed } })).toBe(0)
     expect(await prisma.deviceToken.count({ where: { userId: removed } })).toBe(0)
 
-    const candidates = candidatesFor({ phone, emails: [`${RUN}@example.com`], google: sub })
+    const candidates = candidatesFor({ phone, emails: [`${RUN}@example.com`], apple: sub })
     expect(await findBlocked(candidates)).toHaveLength(3)
 
     expect(await prisma.user.findUniqueOrThrow({ where: { id: inviter } })).toEqual(inviterBefore)

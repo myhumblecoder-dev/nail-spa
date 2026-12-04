@@ -19,8 +19,8 @@ const mockPrisma = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
 const NOW = new Date('2026-12-01T15:00:00Z')
-const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
-const priya = { id: 'persona_requester', role: 'CLIENT', status: 'PENDING', phoneVerifiedAt: NOW, termsVersion: 1 }
+const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', termsVersion: 1 }
+const priya = { id: 'persona_requester', role: 'CLIENT', status: 'PENDING', termsVersion: 1 }
 
 // What a whole row would carry if the select were dropped: none of it may reach Kara.
 const row = {

@@ -39,8 +39,6 @@ const ninaRow = {
   name: 'Nina Park',
   role: 'CLIENT',
   status: 'PENDING',
-  phone: null,
-  phoneVerifiedAt: null,
   termsVersion: null,
   depth: null,
   isDemo: false,
@@ -74,7 +72,7 @@ afterEach(() => {
 })
 
 describe('POST /api/v1/auth/apple', () => {
-  it('signs in a first-time Apple user: 200 {token, expires, me} at needs_phone', async () => {
+  it('signs in a first-time Apple user: 200 {token, expires, me} at needs_terms (no phone step, ADR 0110)', async () => {
     mockSignIn.mockResolvedValue({ kind: 'user', userId: 'u-nina' })
     mockPrisma.user.findUnique.mockResolvedValue(ninaRow as never)
 
@@ -86,11 +84,12 @@ describe('POST /api/v1/auth/apple', () => {
     expect(body).toEqual({
       token: 'tok-123',
       expires: EXPIRES.toISOString(),
-      me: expect.objectContaining({ id: 'u-nina', name: 'Nina Park', stage: 'needs_phone', canInvite: false }),
+      me: expect.objectContaining({ id: 'u-nina', name: 'Nina Park', stage: 'needs_terms', canInvite: false }),
     })
     expect(mockSignIn).toHaveBeenCalledWith(
       { provider: 'apple', sub: '001.abc', email: 'n@privaterelay.appleid.com', emailVerified: true },
-      { fullName: 'Nina Park' }
+      // `now` from clock.ts, for the owner bootstrap's admittedAt.
+      { fullName: 'Nina Park', now: expect.any(Date) }
     )
     expect(mockSession).toHaveBeenCalledWith('u-nina')
   })
@@ -101,7 +100,7 @@ describe('POST /api/v1/auth/apple', () => {
 
     const res = await post({ identityToken: await appleToken({ email: 'rae@example.com', emailVerified: 'false' }) })
     expect(res.status).toBe(200)
-    expect(mockSignIn).toHaveBeenCalledWith({ provider: 'apple', sub: '001.abc' }, { fullName: undefined })
+    expect(mockSignIn).toHaveBeenCalledWith({ provider: 'apple', sub: '001.abc' }, { fullName: undefined, now: expect.any(Date) })
   })
 
   it('answers a blocked identity 200 with stage "removed", the same shape, and no session row', async () => {
@@ -120,7 +119,6 @@ describe('POST /api/v1/auth/apple', () => {
       stage: 'removed',
       canInvite: false,
       termsVersionRequired: 1,
-      phoneMasked: null,
       isDemo: false,
       bookingPaused: false,
       requestSentOn: null,
@@ -140,7 +138,7 @@ describe('POST /api/v1/auth/apple', () => {
 
   it('is 401 invalid_token for a Google token sent to the Apple route', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const google = await signTestIdToken({ provider: 'google', sub: 'g-1', aud: BUNDLE_ID })
+    const google = await signTestIdToken({ provider: 'apple', sub: 'g-1', aud: BUNDLE_ID, iss: 'https://accounts.google.com' })
     const res = await post({ identityToken: google })
     expect(res.status).toBe(401)
   })
@@ -173,7 +171,7 @@ describe('POST /api/v1/auth/apple', () => {
 
     const res = await post({ identityToken: await appleToken(), fullName: null })
     expect(res.status).toBe(200)
-    expect(mockSignIn).toHaveBeenCalledWith(expect.anything(), { fullName: null })
+    expect(mockSignIn).toHaveBeenCalledWith(expect.anything(), { fullName: null, now: expect.any(Date) })
   })
 
   it('is 503 when the Bundle ID is not configured, rather than accepting any audience', async () => {

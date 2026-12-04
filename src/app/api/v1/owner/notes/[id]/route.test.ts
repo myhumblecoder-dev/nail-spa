@@ -15,7 +15,7 @@ vi.mock('@/lib/clients', async (orig) => ({
 const db = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
-const admitted = { status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const admitted = { status: 'ACTIVE', termsVersion: 1 }
 const yoyo = { id: 'persona_owner', role: 'OWNER', ...admitted }
 const kara = { id: 'persona_l1', role: 'CLIENT', ...admitted }
 const note = { id: 'note_mia', body: 'Edited', createdAt: '2026-11-24T12:00:00.000Z', updatedAt: '2026-12-01T15:00:00.000Z' }

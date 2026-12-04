@@ -57,13 +57,12 @@ const NOW = new Date('2026-12-01T15:00:00Z')
 const HOUR = 60 * 60 * 1000
 const IP = '203.0.113.7'
 
-// Nina at needs_door: PENDING, verified phone, current terms, no request.
+// Nina at needs_door: PENDING, current terms, no request, no phone (ADR 0110).
 const nina = {
   id: 'persona_newcomer',
   status: 'PENDING' as const,
-  phone: '+15555550104',
+  name: 'Nina Park' as string | null,
   email: 'nina@example.com',
-  phoneVerifiedAt: new Date('2026-11-30T12:00:00Z'),
   termsVersion: 1,
 }
 
@@ -263,25 +262,44 @@ describe('submitJoinRequest: filtered outcomes', () => {
     await expectFiltered(body({ phrase: ' ' }))
   })
 
-  it('a blocked phone is FILTERED', async () => {
-    mockPrisma.blockedIdentity.findMany.mockResolvedValue([
-      { kind: 'phone', valueHmac: identityHmac('phone', nina.phone) },
-    ] as never)
-    await expectFiltered()
+  // Blocking covers the Apple sub and the email only (ADR 0110): a phone
+  // left on a legacy row is never presented, so an old phone block is inert.
+  it('never checks a phone, even one left on a legacy row', async () => {
+    const legacy = { ...nina, phone: '+15555550104', phoneVerifiedAt: new Date('2026-11-30T12:00:00Z') }
+    mockPrisma.blockedIdentity.findMany.mockImplementation((async (args: { where: { OR: { kind: string }[] } }) =>
+      args.where.OR.filter((c) => c.kind === 'phone')) as never)
+    expect(await submitJoinRequest(legacy, body(), NOW, IP)).toMatchObject({ stage: 'request_pending' })
+    const where = mockPrisma.blockedIdentity.findMany.mock.calls[0][0] as unknown as {
+      where: { OR: { kind: string }[] }
+    }
+    expect(where.where.OR.map((c) => c.kind)).not.toContain('phone')
   })
 
   it('a blocked sign-in account is FILTERED', async () => {
     mockPrisma.account.findMany.mockResolvedValue([
-      { provider: 'google', providerAccountId: 'g-sub-1', email: 'other@example.com' },
+      { provider: 'apple', providerAccountId: 'a-sub-1', email: 'other@example.com' },
     ] as never)
     mockPrisma.blockedIdentity.findMany.mockResolvedValue([
-      { kind: 'google', valueHmac: identityHmac('google', 'g-sub-1') },
+      { kind: 'apple', valueHmac: identityHmac('apple', 'a-sub-1') },
     ] as never)
     await expectFiltered()
     const where = mockPrisma.blockedIdentity.findMany.mock.calls[0][0] as unknown as {
       where: { OR: { kind: string }[] }
     }
-    expect(where.where.OR.map((c) => c.kind).sort()).toEqual(['email', 'email', 'google', 'phone'])
+    expect(where.where.OR.map((c) => c.kind).sort()).toEqual(['apple', 'email', 'email'])
+  })
+
+  // Sign in with Apple is the only provider (ADR 0110): a legacy Google
+  // account row is not a sign-in identity any more, so no google candidate.
+  it('builds no google candidate from a legacy Google account', async () => {
+    mockPrisma.account.findMany.mockResolvedValue([
+      { provider: 'google', providerAccountId: 'g-sub-1', email: null },
+    ] as never)
+    await submitJoinRequest(nina, body(), NOW, IP)
+    const where = mockPrisma.blockedIdentity.findMany.mock.calls[0][0] as unknown as {
+      where: { OR: { kind: string }[] }
+    }
+    expect(where.where.OR.map((c) => c.kind)).not.toContain('google')
   })
 
   it('over the IP limit is FILTERED even with the right phrase', async () => {
@@ -365,13 +383,27 @@ describe('submitJoinRequest: one request per account', () => {
 
 describe('submitJoinRequest: only from needs_door', () => {
   it.each([
-    ['needs_phone', { ...nina, phoneVerifiedAt: null }],
     ['needs_terms', { ...nina, termsVersion: null }],
     ['active', { ...nina, status: 'ACTIVE' as const }],
   ])('%s → that stage back, nothing written', async (stage, user) => {
     expect(await submitJoinRequest(user, body(), NOW, IP)).toEqual({ stage, asks: [] })
     expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
     expect(mockPrisma.rateLimit.upsert).not.toHaveBeenCalled()
+  })
+})
+
+// Nobody reaches Yoyo's cards nameless (review of #147). Reachable only by a
+// row that accepted terms before terms/accept needed a name.
+describe('submitJoinRequest: a name first', () => {
+  it('needs_door without a name → needsName, nothing written or counted', async () => {
+    expect(await submitJoinRequest({ ...nina, name: null }, body(), NOW, IP)).toEqual({
+      stage: 'needs_door',
+      asks: [],
+      needsName: true,
+    })
+    expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
+    expect(mockPrisma.rateLimit.upsert).not.toHaveBeenCalled()
+    expect(mockPrisma.blockedIdentity.findMany).not.toHaveBeenCalled()
   })
 })
 

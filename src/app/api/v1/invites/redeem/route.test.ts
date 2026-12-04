@@ -32,8 +32,6 @@ const nina = {
   role: 'CLIENT',
   status: 'PENDING',
   name: 'Nina',
-  phone: '+15555550104',
-  phoneVerifiedAt: NOW,
   termsVersion: 1,
   depth: null,
   isDemo: false,
@@ -89,13 +87,16 @@ describe('POST /api/v1/invites/redeem', () => {
     })
   })
 
-  it('without a verified phone or the current terms: 409 needs_phone / needs_terms', async () => {
-    mockRedeem.mockResolvedValue({ kind: 'needs_phone' })
-    let res = await redeem({ code: DEV })
-    expect([res.status, (await res.json()).error]).toEqual([409, 'needs_phone'])
+  it('without the current terms: 409 needs_terms (there is no phone step, ADR 0110)', async () => {
     mockRedeem.mockResolvedValue({ kind: 'needs_terms' })
-    res = await redeem({ code: DEV })
+    const res = await redeem({ code: DEV })
     expect([res.status, (await res.json()).error]).toEqual([409, 'needs_terms'])
+  })
+
+  it('without a name: 409 needs_name (review of #147)', async () => {
+    mockRedeem.mockResolvedValue({ kind: 'needs_name' })
+    const res = await redeem({ code: DEV })
+    expect([res.status, (await res.json()).error]).toEqual([409, 'needs_name'])
   })
 
   it('a body without a string code is 400 invalid_body', async () => {

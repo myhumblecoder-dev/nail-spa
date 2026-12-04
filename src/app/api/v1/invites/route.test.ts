@@ -28,8 +28,7 @@ const mockAfter = vi.mocked(after)
 
 const NOW = new Date('2026-12-01T15:00:00Z')
 const EXPIRES = new Date('2026-12-08T15:00:00Z')
-const verified = new Date('2026-11-01T12:00:00Z')
-const member = { role: 'CLIENT', status: 'ACTIVE', phoneVerifiedAt: verified, termsVersion: 1 }
+const member = { role: 'CLIENT', status: 'ACTIVE', termsVersion: 1 }
 const kara = { ...member, id: 'persona_l1', name: 'Kara Lee', depth: 1, phone: '+15555550101' }
 const mia = { ...member, id: 'persona_l2', name: 'Mia Chen', depth: 2, phone: '+15555550102' }
 const nina = { ...member, id: 'persona_newcomer', name: 'Nina', status: 'PENDING', depth: null, phone: '+15555550104' }

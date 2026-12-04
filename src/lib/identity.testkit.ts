@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url'
 import { SignJWT, importJWK, type JWK } from 'jose'
 
-// Signs fake Apple and Google ID tokens for tests and for local curl runs
+// Signs fake Apple ID tokens for tests and for local curl runs
 // (docs/local-testing.md, ADR 0080). The server accepts them only when
 // AUTH_JWKS_OVERRIDE holds testJwks() AND devToolsEnabled() is true, which no
 // Vercel build ever is.
@@ -31,11 +31,12 @@ export function testJwks(): string {
   return JSON.stringify({ keys: [{ kty, n, e, kid: TEST_KID, alg: 'RS256', use: 'sig' }] })
 }
 
-export type TestProvider = 'apple' | 'google'
+// Sign in with Apple is the only provider (ADR 0110). A test that needs a
+// foreign provider's token sets `iss` to that provider's issuer.
+export type TestProvider = 'apple'
 
 const ISSUERS: Record<TestProvider, string> = {
   apple: 'https://appleid.apple.com',
-  google: 'https://accounts.google.com',
 }
 
 export type TestTokenOptions = {
@@ -43,8 +44,6 @@ export type TestTokenOptions = {
   sub: string
   /** An array only to test that multi-audience tokens are refused. */
   aud: string | string[]
-  /** Google's authorized party. */
-  azp?: string
   email?: string
   emailVerified?: boolean | 'true' | 'false'
   nonce?: string
@@ -63,7 +62,6 @@ export async function signTestIdToken(opts: TestTokenOptions): Promise<string> {
   if (opts.email !== undefined) claims.email = opts.email
   if (opts.emailVerified !== undefined) claims.email_verified = opts.emailVerified
   if (opts.nonce !== undefined) claims.nonce = opts.nonce
-  if (opts.azp !== undefined) claims.azp = opts.azp
 
   const key = await importJWK(TEST_PRIVATE_JWK, 'RS256')
   return new SignJWT(claims)
@@ -79,23 +77,22 @@ export async function signTestIdToken(opts: TestTokenOptions): Promise<string> {
 // Local runs (docs/local-testing.md):
 //   pnpm exec tsx src/lib/identity.testkit.ts jwks                 the AUTH_JWKS_OVERRIDE line for .env.local
 //   pnpm exec tsx src/lib/identity.testkit.ts apple <sub> [email]  a token for AUTH_APPLE_BUNDLE_ID
-//   pnpm exec tsx src/lib/identity.testkit.ts google <sub> [email] a token for AUTH_GOOGLE_IOS_CLIENT_ID
 async function main([command, sub, email]: string[]) {
   if (command === 'jwks') {
     console.log(`AUTH_JWKS_OVERRIDE='${testJwks()}'`)
     return
   }
-  if ((command === 'apple' || command === 'google') && sub) {
-    const aud = command === 'apple' ? process.env.AUTH_APPLE_BUNDLE_ID : process.env.AUTH_GOOGLE_IOS_CLIENT_ID
+  if (command === 'apple' && sub) {
+    const aud = process.env.AUTH_APPLE_BUNDLE_ID
     if (!aud) {
-      console.error(`Set ${command === 'apple' ? 'AUTH_APPLE_BUNDLE_ID' : 'AUTH_GOOGLE_IOS_CLIENT_ID'} (e.g. via .env.local).`)
+      console.error('Set AUTH_APPLE_BUNDLE_ID (e.g. via .env.local).')
       process.exitCode = 1
       return
     }
     console.log(await signTestIdToken({ provider: command, sub, aud, email, emailVerified: email ? true : undefined }))
     return
   }
-  console.error('usage: identity.testkit.ts jwks | apple <sub> [email] | google <sub> [email]')
+  console.error('usage: identity.testkit.ts jwks | apple <sub> [email]')
   process.exitCode = 1
 }
 

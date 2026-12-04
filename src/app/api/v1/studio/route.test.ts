@@ -9,7 +9,7 @@ vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 const mockPrisma = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
-const member = { id: 'persona_l2', role: 'CLIENT', status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const member = { id: 'persona_l2', role: 'CLIENT', status: 'ACTIVE', termsVersion: 1 }
 const settingsRow = {
   id: 1,
   studioName: 'Nail Spa',

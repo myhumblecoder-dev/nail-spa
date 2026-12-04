@@ -2,7 +2,7 @@
 
 Every flow in Nail Spa runs on one Mac: the iPhone Simulator talking to a local
 server, with fake text, push, AI and sign-in providers. You do not need Twilio,
-APNs, Apple, Google or Anthropic credentials, and nothing here can touch
+APNs, Apple or Anthropic credentials, and nothing here can touch
 production. Why it is built this way: [architecture.md §14](architecture.md#14-local-development-and-testing).
 
 Use it for day-to-day work, and to reproduce a bug before shipping a fix.
@@ -90,33 +90,32 @@ in Debug only, a **Developer: sign in as…** list. Pick a persona:
 | Kara (level 1) | Client mode (Visit, Messages, Invite, Account); one upcoming visit tomorrow, one past visit, and a vouch question |
 | Mia (level 2) | Client mode (Visit, Messages, Account; no Invite tab); two no-shows (booking paused) |
 | Priya (requester) | "Thanks, Priya." — the request-sent screen |
-| Nina (newcomer) | Verify your phone — the start of onboarding |
+| Nina (newcomer) | The terms — the start of onboarding (there is no phone step, ADR 0110) |
 | Rae (removed) | The neutral screen: "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." |
 | Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (a reviewer could otherwise make a link that admits anyone) |
 
-Rae is blocked by phone (`+15555550105`), email (`rae@example.com`) and Apple
-`sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). Sign a
-token for that sub with `src/lib/identity.testkit.ts` and `curl`
-`POST /api/v1/auth/apple` (below): you get `me.stage` `"removed"`. Verifying
-her phone on another account is refused the same neutral way.
+Rae is blocked by email (`rae@example.com`) and Apple `sub`
+`dev-apple-sub-rae` (also an apple `Account` row on her user). Sign a token for
+that sub with `src/lib/identity.testkit.ts` and `curl`
+`POST /api/v1/auth/apple` (below): you get `me.stage` `"removed"`. The seed
+still writes an old-style phone block row for her; nothing checks phones any
+more (ADR 0110).
 
-**Native sign-in with test tokens** (no Apple or Google account needed,
-ADR 0080). `.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's
-public key set, which the server reads only while dev tools are on. For Google
-also set `AUTH_GOOGLE_IOS_CLIENT_ID` to any string (e.g.
-`dev-google-ios-client-id`).
+**Native sign-in with test tokens** (no Apple account needed, ADR 0080).
+`.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's public key
+set, which the server reads only while dev tools are on, and
+`AUTH_APPLE_BUNDLE_ID`, the audience the testkit signs for. Sign in with Apple
+is the only sign-in: there is no Google route, and a token with any other
+issuer is `401 {"error":"invalid_token"}` (ADR 0110).
 
 ```bash
 kit() { pnpm exec tsx --env-file=.env.local src/lib/identity.testkit.ts "$@"; }
-# A new person: 200 {token, expires, me} with me.stage "needs_phone"
+# A new person: 200 {token, expires, me} with me.stage "needs_terms" and me.name "Nina Park"
 curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
   -d "{\"identityToken\":\"$(kit apple 001.newcomer)\",\"fullName\":\"Nina Park\"}"
 # Rae (blocked and removed): 200, me.stage "removed"
 curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
   -d "{\"identityToken\":\"$(kit apple dev-apple-sub-rae)\"}"
-# Google: same response, body field idToken
-curl -s localhost:3000/api/v1/auth/google -H 'content-type: application/json' \
-  -d "{\"idToken\":\"$(kit google g-1)\"}"
 ```
 
 A blocked `sub` with no account gets the same `200` and `"removed"`, with a
@@ -144,21 +143,29 @@ xcrun simctl launch --terminate-running-process booted dev.myhumblecoder.nailspa
 
 Add `-APIBaseURL http://localhost:<port>` when your server is not on 3000.
 
-The phone step with `curl` (token `$T` from a sign-in or `POST /api/dev/signin`):
+**A name when Apple sent none.** A first sign-in without `fullName` has
+`me.name` `null`; the terms screen asks for it and saves it with
+`PATCH /api/v1/me` before accepting (ADR 0110). With `curl` (token `$T` from a
+sign-in or `POST /api/dev/signin`):
 
 ```bash
-ph() { curl -s localhost:3000/api/v1/phone/$1 -H 'content-type: application/json' -H "authorization: Bearer $T" -d "$2"; }
-ph start '{"phone":"+15555550104"}'                                   # {"sent":true}, entry in /dev/outbox
-ph check '{"phone":"+15555550104","code":"000000","name":"Nina Park"}' # {"me":{… "stage":"needs_terms"}}
-ph check '{"phone":"+15555550101","code":"000000","name":"K"}'         # from an empty new user: {token, expires, me: Kara}
-ph check '{"phone":"+15555550105","code":"000000","name":"R"}'         # Rae's number: {"me":{… "stage":"removed"}}
+curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
+  -d "{\"identityToken\":\"$(kit apple 001.noname)\"}"                 # me.name null, me.stage "needs_terms"
+curl -s localhost:3000/api/v1/terms/accept -H 'content-type: application/json' \
+  -H "authorization: Bearer $T" -d '{"version":1}'                       # 409 {"error":"needs_name"}
+curl -s -X PATCH localhost:3000/api/v1/me -H 'content-type: application/json' \
+  -H "authorization: Bearer $T" -d '{"name":"Lee Wong"}'                 # me.name "Lee Wong", still "needs_terms"
+curl -s localhost:3000/api/v1/terms/accept -H 'content-type: application/json' \
+  -H "authorization: Bearer $T" -d '{"version":1}'                       # me.stage "needs_door"
 ```
 
-Both are limited per IP, and every local call without `x-forwarded-for`
-shares one bucket (`phone-start:ip:unknown` 20 a day,
-`phone-check:ip:unknown` 50 a day), as well as per user and per number
-(architecture §8.1). A `429 too_many_codes` locally means clear
-`RateLimit` as above, or move the dev clock a day on.
+**The owner bootstrap.** The seed makes Yoyo the owner directly, so locally
+`OWNER_EMAIL` and `OWNER_APPLE_SUB` are inert and can stay empty. On a fresh
+database with no owner, the first Apple sign-in whose verified email equals
+`OWNER_EMAIL` (or whose `sub` equals `OWNER_APPLE_SUB`) comes back as
+`role "OWNER"`; any later match is an ordinary newcomer (architecture §2.4).
+`src/lib/signIn.db.test.ts` runs both, and two racing first sign-ins, on your
+database.
 
 Switch persona from Account → Developer → Sign out (owner: Settings → Developer) and choose again. The website
 has the same list at `http://localhost:3000/dev`.
@@ -167,23 +174,22 @@ has the same list at `http://localhost:3000/dev`.
 
 **Onboarding with an invite** (as Nina)
 
-1. Sign in as Nina. Enter any name and her number `+1 555 555 0104`.
-2. The code is always **`000000`** with the fake provider (it is also in the outbox).
-3. Accept the terms.
-4. Open the seeded invite: `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000`
+1. Sign in as Nina. She starts at the terms (no phone step, ADR 0110).
+2. Accept the terms.
+3. Open the seeded invite: `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000`
    — she is admitted at depth 2, invited by Kara.
-5. Yoyo gets one push, "New member: Nina, via Kara", routed to `/owner/today`:
+4. Yoyo gets one push, "New member: Nina, via Kara", routed to `/owner/today`:
    it is on `/dev/outbox` under her dev device `dev-owner-device`.
 
 An invite is a single-use link bound to nothing but its code (ADR 0110): it
 is not tied to a number, so **whoever redeems it first gets in**, any persona
-or new account past the phone step and the terms, not only the person it was
+or new account past the terms, not only the person it was
 made for. The seeded `DEVINVITE…` link works for anyone once per seed; re-seed
 to use it again. A second person opening a used link, the seeded expired one,
 a revoked one, a made-up code, or one from an inviter who has since been
 removed all get the same message: "This invite link isn't working. Ask your
-friend to send you a new one." Until S3 removes the phone step, redeeming
-still needs a verified phone (`409 needs_phone`).
+friend to send you a new one." Redeeming needs only the current terms
+(`409 needs_terms` before them).
 
 As Kara, making an invite takes only a name (`POST /api/v1/invites`
 `{"name":"Lee Wong"}` → `201 {invite, link}`). The app shares the link from
@@ -442,12 +448,15 @@ checkout's) it stops before seeding; run
 
 **The UI tests spend one-shot seed state, so every `ui` run needs its fresh
 seed** (the script seeds before it runs; the seed also empties `RateLimit`, so
-phone/start's per-number limit never carries over between runs):
+no limit carries over between runs):
 
 - `OnboardingUITests` takes Nina through her phone step (a code to Rae's
   number first, then hers, two wrong codes, a resend, then `000000`, each
   code typed without tapping the field again) and terms on the
-  real screens, to the join form.
+  real screens, to the join form. **Until I2 lands it fails**: the server has
+  no phone step any more (S3, ADR 0110), so Nina starts at the terms and the
+  phone screen it waits for never appears. The same goes for
+  `RequestPendingUITests` run alone.
 - `RequestPendingUITests` sends Nina's one request ever
   (`JoinRequest.requesterId` is unique). It finds her at the join form after
   `OnboardingUITests`; run alone, it drives the phone and terms screens itself.

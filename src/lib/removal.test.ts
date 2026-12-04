@@ -57,7 +57,7 @@ beforeEach(() => {
   db.user.update.mockImplementation((async ({ data }: { data: Record<string, unknown> }) => ({ id: mia.id, ...data })) as never)
   db.session.deleteMany.mockResolvedValue({ count: 2 } as never)
   db.deviceToken.deleteMany.mockResolvedValue({ count: 1 } as never)
-  db.blockedIdentity.createMany.mockResolvedValue({ count: 6 } as never)
+  db.blockedIdentity.createMany.mockResolvedValue({ count: 5 } as never)
   vi.mocked(cancelForRemoval).mockResolvedValue([{ id: 'bk_mia_plus3', date: '2026-12-04' }])
   vi.mocked(notify).mockImplementation((async () => {
     if (!committed) sentBeforeCommit = true
@@ -73,7 +73,7 @@ function lockQuery(): string {
 describe('blockEntriesFor', () => {
   beforeEach(() => vi.stubEnv('IDENTITY_HMAC_KEY', 'test-identity-key'))
 
-  it('the phone, every account email and the profile email, and every provider sub: HMACs only', () => {
+  it('the phone, every account email and the profile email, and the Apple sub: HMACs only', () => {
     const entries = blockEntriesFor(mia)
     expect(entries).toEqual(
       expect.arrayContaining([
@@ -81,12 +81,17 @@ describe('blockEntriesFor', () => {
         { kind: 'email', valueHmac: identityHmac('email', 'mia@example.com') },
         { kind: 'email', valueHmac: identityHmac('email', 'mia.chen@gmail.com') },
         { kind: 'email', valueHmac: identityHmac('email', 'relay@privaterelay.appleid.com') },
-        { kind: 'google', valueHmac: identityHmac('google', 'google-sub-mia') },
         { kind: 'apple', valueHmac: identityHmac('apple', 'apple-sub-mia') },
       ]),
     )
-    expect(entries).toHaveLength(6)
+    expect(entries).toHaveLength(5)
     expect(JSON.stringify(entries)).not.toMatch(/5555550102|mia@example|google-sub-mia/)
+  })
+
+  // Sign in with Apple is the only provider (ADR 0110): a legacy Google
+  // account row can never sign in again, so its sub is not blocked.
+  it('writes no google entry for a legacy Google account', () => {
+    expect(blockEntriesFor(mia).map((e) => e.kind)).not.toContain('google')
   })
 
   it('skips what is missing and never lists one identity twice', () => {
@@ -94,14 +99,13 @@ describe('blockEntriesFor', () => {
       phone: null,
       email: 'kara@example.com',
       accounts: [
-        { provider: 'google', providerAccountId: 'g1', email: 'KARA@example.com' },
-        { provider: 'google', providerAccountId: 'g2', email: null },
+        { provider: 'apple', providerAccountId: 'a1', email: 'KARA@example.com' },
+        { provider: 'apple', providerAccountId: 'a1', email: null },
       ],
     })
     expect(entries).toEqual([
       { kind: 'email', valueHmac: identityHmac('email', 'kara@example.com') },
-      { kind: 'google', valueHmac: identityHmac('google', 'g1') },
-      { kind: 'google', valueHmac: identityHmac('google', 'g2') },
+      { kind: 'apple', valueHmac: identityHmac('apple', 'a1') },
     ])
   })
 
@@ -146,7 +150,7 @@ describe('removeClient', () => {
     await removeClient('persona_l2', AT)
     const call = db.blockedIdentity.createMany.mock.calls[0][0] as { data: { kind: string; valueHmac: string; name: string }[]; skipDuplicates: boolean }
     expect(call.skipDuplicates).toBe(true)
-    expect(call.data).toHaveLength(6)
+    expect(call.data).toHaveLength(5)
     expect(call.data).toContainEqual({ kind: 'phone', valueHmac: identityHmac('phone', '+15555550102'), name: 'Mia Chen' })
   })
 

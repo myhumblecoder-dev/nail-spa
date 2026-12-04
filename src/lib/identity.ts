@@ -1,11 +1,11 @@
 import { createLocalJWKSet, createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose'
 import { devToolsEnabled } from '@/lib/devTools'
 
-// The one ID-token verifier (ADR 0026, architecture §2.2): native Apple and
-// Google today, the web callbacks later. Signature, issuer, audience and exp
-// are all checked by jose; we never redeem a code and hold no provider secret.
+// The one ID-token verifier (ADR 0026, architecture §2.2). Sign in with Apple
+// is the only provider (ADR 0110). Signature, issuer, audience and exp are all
+// checked by jose; we never redeem a code and hold no provider secret.
 
-export type Provider = 'apple' | 'google'
+export type Provider = 'apple'
 
 export type VerifiedIdentity = {
   provider: Provider
@@ -14,22 +14,18 @@ export type VerifiedIdentity = {
   emailVerified?: boolean
 }
 
-// Google issues both spellings (its docs say to accept either).
 const ISSUERS: Record<Provider, string[]> = {
   apple: ['https://appleid.apple.com'],
-  google: ['https://accounts.google.com', 'accounts.google.com'],
 }
 
 const JWKS_URLS: Record<Provider, URL> = {
   apple: new URL('https://appleid.apple.com/auth/keys'),
-  google: new URL('https://www.googleapis.com/oauth2/v3/certs'),
 }
 
 // Module-level so the key set is cached across requests in a warm instance;
 // jose refetches only on an unknown kid (keys rotate) or after its cooldown.
 const remote: Record<Provider, JWTVerifyGetKey> = {
   apple: createRemoteJWKSet(JWKS_URLS.apple),
-  google: createRemoteJWKSet(JWKS_URLS.google),
 }
 
 /**
@@ -57,8 +53,8 @@ export class InvalidIdTokenError extends Error {
 }
 
 /**
- * Verifies a provider ID token for one expected audience: the Bundle ID for
- * native Apple, the iOS client ID for native Google (architecture §2.2).
+ * Verifies an Apple ID token for one expected audience: the Bundle ID for
+ * native Apple (architecture §2.2).
  * `nonce`, when given, must equal the token's claim exactly (web flows).
  * `deps.jwks` replaces the key set in tests.
  */
@@ -70,13 +66,16 @@ export async function verifyIdToken(
 ): Promise<VerifiedIdentity> {
   // An unset audience must never mean "any audience".
   if (!aud) throw new InvalidIdTokenError('no expected audience configured')
+  // A provider we don't know has no issuer list; jose would then skip the
+  // issuer check, so refuse before it gets the chance.
+  if (!Object.hasOwn(ISSUERS, provider)) throw new InvalidIdTokenError(`unsupported provider ${String(provider)}`)
 
   let payload
   try {
     ;({ payload } = await jwtVerify(token, deps.jwks ?? jwksFor(provider), {
       issuer: ISSUERS[provider],
       audience: aud,
-      // Both providers sign with RS256; pinning it shuts out alg confusion.
+      // Apple signs with RS256; pinning it shuts out alg confusion.
       algorithms: ['RS256'],
       requiredClaims: ['exp', 'iat', 'sub'],
       // A sign-in token is used within seconds of issue; an old one is a
@@ -92,10 +91,6 @@ export async function verifyIdToken(
   // jose accepts an aud array that merely contains ours; a token minted for
   // several clients is not one we asked for.
   if (payload.aud !== aud) throw new InvalidIdTokenError('aud is not exactly ours')
-  // Google: the client the token was issued to, when it says.
-  if (provider === 'google' && payload.azp !== undefined && payload.azp !== aud) {
-    throw new InvalidIdTokenError('azp is not ours')
-  }
   if (typeof payload.sub !== 'string' || payload.sub === '') throw new InvalidIdTokenError('no subject')
   if (nonce !== undefined && payload.nonce !== nonce) throw new InvalidIdTokenError('nonce mismatch')
 
@@ -103,7 +98,7 @@ export async function verifyIdToken(
   // Only a provider-verified email exists for us. An unverified claim is
   // anyone's to make, so storing it or matching it against the block list
   // would let a stranger lock out its real owner (ADR 0078). Apple sends
-  // email_verified as a boolean or the string "true"; Google as a boolean.
+  // email_verified as a boolean or the string "true".
   const verified = payload.email_verified === true || payload.email_verified === 'true'
   if (verified && typeof payload.email === 'string' && payload.email !== '') {
     identity.email = payload.email
