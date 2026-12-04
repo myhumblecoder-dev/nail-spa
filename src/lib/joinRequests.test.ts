@@ -26,7 +26,7 @@ import {
   type JoinRequestBody,
 } from './joinRequests'
 import { CONFIRMATION_SELECT } from './dto'
-import { buildRequestCard } from './requestCard'
+import { buildRequestCard, computeFacts } from './requestCard'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -723,8 +723,8 @@ describe('firstYes (ADR 0070)', () => {
   it('is the member whose YES was earliest, whatever order the rows are in', () => {
     expect(
       firstYes([
-        { memberId: 'persona_l2', answer: 'YES', respondedAt: at(2) },
-        { memberId: 'persona_l1', answer: 'YES', respondedAt: at(1) },
+        { id: 'c1', memberId: 'persona_l2', answer: 'YES', respondedAt: at(2) },
+        { id: 'c2', memberId: 'persona_l1', answer: 'YES', respondedAt: at(1) },
       ]),
     ).toBe('persona_l1')
   })
@@ -732,21 +732,65 @@ describe('firstYes (ADR 0070)', () => {
   it('skips a NO, even an earlier one', () => {
     expect(
       firstYes([
-        { memberId: 'persona_l1', answer: 'NO', respondedAt: at(1) },
-        { memberId: 'persona_l2', answer: 'YES', respondedAt: at(2) },
+        { id: 'c1', memberId: 'persona_l1', answer: 'NO', respondedAt: at(1) },
+        { id: 'c2', memberId: 'persona_l2', answer: 'YES', respondedAt: at(2) },
       ]),
     ).toBe('persona_l2')
   })
 
-  it('skips a YES whose member is gone (memberId set null)', () => {
-    expect(firstYes([{ memberId: null, answer: 'YES', respondedAt: at(1) }])).toBeNull()
+  it('two YES answers in the same instant: the lower confirmation id, whatever order the rows are in (#117)', () => {
+    const a = { id: 'conf_a', memberId: 'persona_l2', answer: 'YES' as const, respondedAt: at(1) }
+    const b = { id: 'conf_b', memberId: 'persona_l1', answer: 'YES' as const, respondedAt: at(1) }
+    expect(firstYes([a, b])).toBe('persona_l2')
+    expect(firstYes([b, a])).toBe('persona_l2')
+  })
+
+  it("agrees with the card's confirmedBy on a tie, in either row order (#117)", () => {
+    const card = (rows: { id: string; memberId: string }[]) =>
+      computeFacts(
+        {
+          nameGiven: 'Jamie Ortiz',
+          deadlineAt: NOW,
+          confirmations: rows.map((r) => ({
+            id: r.id,
+            namedAs: r.memberId,
+            member: { id: r.memberId, name: r.memberId },
+            answer: 'YES' as const,
+            note: null,
+            respondedAt: at(1),
+          })),
+          removedNames: [],
+          blockedNames: [],
+        },
+        NOW,
+      ).confirmedBy?.id
+    const rows = [
+      { id: 'conf_b', memberId: 'persona_l1' },
+      { id: 'conf_a', memberId: 'persona_l2' },
+    ]
+    for (const order of [rows, [...rows].reverse()]) {
+      const answered = order.map((r) => ({ ...r, answer: 'YES' as const, respondedAt: at(1) }))
+      expect(firstYes(answered)).toBe(card(order))
+      expect(firstYes(answered)).toBe('persona_l2')
+    }
+  })
+
+  it('skips a YES whose member row is gone (memberId set null by a hard delete)', () => {
+    expect(firstYes([{ id: 'c1', memberId: null, answer: 'YES', respondedAt: at(1) }])).toBeNull()
+  })
+
+  it('a REMOVED or DELETED confirmer still counts: deletion is a tombstone, so memberId stays (ADR 0070)', () => {
+    // firstYes sees only ids; a tombstoned member keeps hers, and stays the inviter.
+    expect(firstYes([{ id: 'c1', memberId: 'tombstoned_member', answer: 'YES', respondedAt: at(1) }])).toBe(
+      'tombstoned_member',
+    )
   })
 
   it('is null with no YES at all', () => {
     expect(
       firstYes([
-        { memberId: 'persona_l1', answer: 'NO', respondedAt: at(1) },
-        { memberId: 'persona_l2', answer: null, respondedAt: null },
+        { id: 'c1', memberId: 'persona_l1', answer: 'NO', respondedAt: at(1) },
+        { id: 'c2', memberId: 'persona_l2', answer: null, respondedAt: null },
       ]),
     ).toBeNull()
   })
@@ -874,8 +918,8 @@ describe('decideRequest', () => {
     decidedAt: null,
     requesterId: 'seed_requester_jamie',
     confirmations: [
-      { memberId: 'persona_l2', answer: 'YES', respondedAt: new Date(NOW.getTime() - DAY) },
-      { memberId: 'persona_l1', answer: 'YES', respondedAt: new Date(NOW.getTime() - 2 * DAY) },
+      { id: 'conf_mia', memberId: 'persona_l2', answer: 'YES', respondedAt: new Date(NOW.getTime() - DAY) },
+      { id: 'conf_kara', memberId: 'persona_l1', answer: 'YES', respondedAt: new Date(NOW.getTime() - 2 * DAY) },
     ],
     ...over,
   })
@@ -916,9 +960,22 @@ describe('decideRequest', () => {
     expect(mockPrisma.$transaction.mock.invocationCallOrder[0]).toBeLessThan(mockNotify.mock.invocationCallOrder[0])
   })
 
+  it('reads the answers in first-YES order, respondedAt then id, so the tie-break is the same rule as the card (#117)', async () => {
+    await decideRequest('req_jamie', 'approve', NOW)
+    expect(mockPrisma.joinRequest.findUnique).toHaveBeenCalledWith({
+      where: { id: 'req_jamie' },
+      select: expect.objectContaining({
+        confirmations: {
+          select: { id: true, memberId: true, answer: true, respondedAt: true },
+          orderBy: [{ respondedAt: 'asc' }, { id: 'asc' }],
+        },
+      }),
+    })
+  })
+
   it('approve with no YES: invitedById null, still via REQUEST', async () => {
     mockPrisma.joinRequest.findUnique.mockResolvedValue(
-      head({ confirmations: [{ memberId: 'persona_l1', answer: 'NO', respondedAt: NOW }] }) as never,
+      head({ confirmations: [{ id: 'conf_kara', memberId: 'persona_l1', answer: 'NO', respondedAt: NOW }] }) as never,
     )
     await decideRequest('req_jamie', 'approve', NOW)
     expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
