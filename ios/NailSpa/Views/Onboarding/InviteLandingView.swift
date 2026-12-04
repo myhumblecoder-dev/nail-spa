@@ -39,7 +39,7 @@ struct InviteLandingView: View {
             // Not for declined or removed people: they can't ask, and the two
             // must look the same (ux-design §3.1).
             if !closedBehind {
-                Text("Have the secret phrase? You can ask to join instead.")
+                Text(InviteCopy.secretPhraseHint)
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -102,14 +102,16 @@ enum ErrorCopy {
     /// who can't invite, ADR 0066); if `/me` was stale it reads as generic,
     /// and the tab goes on the next reload.
     static func invite(_ error: Error) -> String {
-        guard case .server(let status, let code, let message)? = error as? APIError else { return generic }
+        guard case .server(let status, let code, _)? = error as? APIError else { return generic }
         switch code {
         case "bad_name": return inviteBadName
         case "too_many_invites", "too_many_attempts": return tooManyInvites
         case "cannot_invite": return generic
         default:
             if status == 429 { return tooManyInvites }
-            return message ?? generic
+            // A code this build doesn't know: the app's own words, never
+            // the server's (ADR 0107).
+            return generic
         }
     }
 }

@@ -22,10 +22,10 @@ extension APIClient {
 
     // MARK: - The inviter
 
-    /// Mine, newest first.
-    func invites() async throws -> [Invite] {
-        let list: InviteList = try await send("/api/v1/invites")
-        return list.invites
+    /// Mine, newest first, and the setting's `inviteTtlDays` when the server
+    /// sends it.
+    func invites() async throws -> InviteList {
+        try await send("/api/v1/invites")
     }
 
     /// `{name}` → the invite and its link, returned once for the share sheet.

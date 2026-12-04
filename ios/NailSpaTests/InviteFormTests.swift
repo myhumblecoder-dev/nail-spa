@@ -50,18 +50,23 @@ final class InviteFormTests: XCTestCase {
         )
     }
 
-    /// The client API does not send `inviteTtlDays`; an invite's `expiresAt`
-    /// is created + inviteTtlDays, so the days are read off the one just made.
-    func testTheDaysComeFromTheNewInvitesExpiry() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let inSeven = iso.string(from: now.addingTimeInterval(7 * 86_400 - 2))
-        XCTAssertEqual(InviteCopy.ttlDays(expiresAt: inSeven, now: now), 7)
-        let inThirty = iso.string(from: now.addingTimeInterval(30 * 86_400))
-        XCTAssertEqual(InviteCopy.ttlDays(expiresAt: inThirty, now: now), 30)
-        XCTAssertNil(InviteCopy.ttlDays(expiresAt: "", now: now))
-        XCTAssertNil(InviteCopy.ttlDays(expiresAt: iso.string(from: now.addingTimeInterval(-60)), now: now))
+    /// A server without `inviteTtlDays` yet: the safety line still shows,
+    /// with no day count rather than a guessed or computed one (review of
+    /// #140: `expiresAt` against the phone's clock read 5 or 37 days).
+    func testWithoutTheSettingTheFootnoteDropsOnlyTheDayCount() {
+        XCTAssertEqual(
+            InviteCopy.footnote(days: nil),
+            "The link works once. Only share it with the friend you mean."
+        )
+        XCTAssertEqual(
+            InviteCopy.footnote(days: 7),
+            "The link works once and expires in 7 days. Only share it with the friend you mean."
+        )
+    }
+
+    /// ux-design §4.1: the landing's hint under an unusable link.
+    func testTheLandingHintIsUXDesignsWords() {
+        XCTAssertEqual(InviteCopy.secretPhraseHint, "Have the secret phrase? Request to join")
     }
 
     // MARK: - Refusals, keyed by code (architecture §4)
@@ -79,8 +84,10 @@ final class InviteFormTests: XCTestCase {
         )
     }
 
-    func testAnUnknownRefusalShowsTheServersWordsAndAnythingElseIsGeneric() {
-        XCTAssertEqual(ErrorCopy.invite(APIError.server(status: 400, code: "new_rule", message: "Something new.")), "Something new.")
+    /// ADR 0107: the app owns refusal copy. A code this build doesn't know
+    /// reads as generic, never as the server's own words.
+    func testAnUnknownRefusalAndAnythingElseIsGeneric() {
+        XCTAssertEqual(ErrorCopy.invite(APIError.server(status: 400, code: "new_rule", message: "Something new.")), ErrorCopy.generic)
         XCTAssertEqual(ErrorCopy.invite(APIError.badStatus(502)), ErrorCopy.generic)
         XCTAssertEqual(ErrorCopy.invite(URLError(.notConnectedToInternet)), ErrorCopy.generic)
     }
@@ -198,11 +205,33 @@ final class InviteAPITests: XCTestCase {
           {"name":"No id","state":"sent"}
         ]}
         """)
-        let invites = try await client.invites()
+        let invites = try await client.invites().invites
         XCTAssertEqual(last?.url?.absoluteString, "http://localhost:3000/api/v1/invites")
         XCTAssertEqual(invites.map(\.id), ["i1", "i2", "i3"])
         XCTAssertEqual(invites.map(\.state), [.sent, .joined, .unknown])
         XCTAssertEqual(invites.first?.name, "Lee Wong")
+    }
+
+    /// The setting rides on the list (additive, review of #140): read when
+    /// sent, nil from a server that doesn't send it yet.
+    func testTheListCarriesTheSettingsDaysWhenTheServerSendsThem() async throws {
+        respond(200, #"{"invites":[],"inviteTtlDays":7}"#)
+        let withDays = try await client.invites()
+        XCTAssertEqual(withDays.inviteTtlDays, 7)
+        XCTAssertEqual(withDays.invites, [])
+
+        respond(200, #"{"invites":[]}"#)
+        let without = try await client.invites()
+        XCTAssertNil(without.inviteTtlDays, "a server without the field")
+
+        // Not a usable number of days: as if it were missing, and the list
+        // still loads.
+        respond(200, #"{"invites":[],"inviteTtlDays":0}"#)
+        let zero = try await client.invites()
+        XCTAssertNil(zero.inviteTtlDays)
+        respond(200, #"{"invites":[],"inviteTtlDays":"7"}"#)
+        let text = try await client.invites()
+        XCTAssertNil(text.inviteTtlDays)
     }
 
     func testCreatingPostsOnlyTheNameAndReturnsTheLink() async throws {

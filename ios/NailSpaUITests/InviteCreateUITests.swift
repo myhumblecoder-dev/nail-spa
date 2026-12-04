@@ -25,6 +25,9 @@ final class InviteCreateUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Invite a friend to book with Yoyo."].exists)
         XCTAssertTrue(app.staticTexts["Who's this for?"].exists)
         XCTAssertFalse(app.textFields["invite.number"].exists, "a phone field is still there")
+        // The safety line is under Create link before anything is shared,
+        // with the setting's days (the seed's inviteTtlDays is 7).
+        assertFootnote(app)
         attachScreenshot("invite-tab")
 
         let sentBefore = try UITestAPI.outbox().count
@@ -49,10 +52,7 @@ final class InviteCreateUITests: XCTestCase {
         XCTAssertTrue(share.exists, "no Share button")
         XCTAssertTrue(share.label.contains("Share"))
         XCTAssertFalse(app.staticTexts["invite.problem"].exists)
-        // The setting's days (the seed's inviteTtlDays is 7), from the API.
-        let footnote = app.staticTexts["invite.footnote"]
-        XCTAssertTrue(footnote.exists, "no footnote")
-        XCTAssertEqual(footnote.label, "The link works once and expires in 7 days. Only share it with the friend you mean.")
+        assertFootnote(app)
         // At the top of her list, unused.
         XCTAssertTrue(row(containing: "Lee Wong, Sent", in: app).waitForExistence(timeout: UITestApp.timeout), "no Sent row for Lee Wong")
         attachScreenshot("invite-sent")
@@ -114,6 +114,15 @@ final class InviteCreateUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    /// ux-design §4.1a's footnote, with the days the server's setting says.
+    private func assertFootnote(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let footnote = app.staticTexts["invite.footnote"]
+        XCTAssertTrue(footnote.waitForExistence(timeout: UITestApp.timeout), "no footnote", file: file, line: line)
+        let sevenDays = "The link works once and expires in 7 days. Only share it with the friend you mean."
+        let met = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", sevenDays), object: footnote)
+        XCTAssertEqual(XCTWaiter.wait(for: [met], timeout: UITestApp.timeout), .completed, "footnote: \(footnote.label)", file: file, line: line)
+    }
 
     private func openInviteTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let tab = app.tabBars.buttons["Invite"]

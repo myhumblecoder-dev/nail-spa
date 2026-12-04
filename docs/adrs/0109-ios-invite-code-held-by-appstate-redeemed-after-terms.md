@@ -3,6 +3,7 @@
 - Status: Accepted
 - Date: 2026-12-04
 - Deciders: iOS engineer (S6.3), orchestrator
+- Supersedes: [0082](0082-router-held-routes-and-push-tap-ui-test.md) in part (the held invite code: AppState holds it, not the Router's queue of held routes, and the Router no longer queues invite routes). The rest of 0082 stands.
 - Related: [ux-design §4.1](../ux-design.md#41-invite-accept), [§4.1a](../ux-design.md#41a-invite-a-friend), [ux-design §5](../ux-design.md#5-states), [architecture §2.5](../architecture.md#25-admission-state-machine), [§5.3](../architecture.md#53-invites), [§10.4](../architecture.md#104-links), [§14.8](../architecture.md#148-ios-tests), [0024](0024-universal-links-with-web-fallback.md), [0032](0032-admission-stage-computed-server-side.md), [0037](0037-no-enumeration.md), [0058](0058-dev-tools-guarded-dev-only.md), [0066](0066-invite-hidden-for-level-2.md), [0074](0074-removed-members-refused-by-default.md), [0080](0080-dev-jwks-override-with-committed-test-key.md), [0082](0082-router-held-routes-and-push-tap-ui-test.md), [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 
 ## Context
@@ -71,13 +72,19 @@ spend her onboarding and her one join request in the same run.
   (`personName` at its default of 2 characters) and sends `{name}` only. On
   `201` the app opens the iOS share sheet with the returned link at once;
   "Invite sent" with **Share** stays afterwards. The footnote "The link
-  works once and expires in {inviteTtlDays} days…" takes its days from the
-  new invite's `expiresAt` (the client API does not send the setting), so
-  it shows once a link has been created and never hard-codes 7. Refusals
-  are keyed by code in `ErrorCopy.invite` (`bad_name` inline;
-  `too_many_invites` and any other 429 read as the daily limit;
-  `cannot_invite` reads as generic and reloads `/me`, which takes the tab
-  away). The list labels states Sent, Joined, Expired and Revoked, and
+  works once and expires in {inviteTtlDays} days. Only share it with the
+  friend you mean." shows from the first load, under Create link, because
+  it is the safety line for forwarded links. Its days are the setting as
+  the server sends it with the invite list (an additive, optional
+  `inviteTtlDays`); the phone never works them out (an `expiresAt` against
+  the phone's clock reads wrong whenever the clocks differ) and never
+  hard-codes 7. Without the field, the line keeps its warning and drops
+  only the day count: "The link works once. Only share it with the friend
+  you mean." Refusals are keyed by code in `ErrorCopy.invite` (`bad_name`
+  inline; `too_many_invites` and any other 429 read as the daily limit;
+  `cannot_invite`, and any code this build doesn't know, read as generic,
+  never the server's own words, ADR 0107; `cannot_invite` also reloads
+  `/me`, which takes the tab away). The list labels states Sent, Joined, Expired and Revoked, and
   offers the **Revoke** swipe only on Sent. The view takes only an
   `APIClient`, so People's "+" can reuse it (S8.2).
 - **New people for UI tests.** The invite UI tests make brand-new people
@@ -97,9 +104,8 @@ spend her onboarding and her one join request in the same run.
 - Negative: `scripts/ios-test.sh ui` now needs `AUTH_JWKS_OVERRIDE` in
   `.env.local` (it is in `.env.example`; a missing one fails the invite
   tests with a message saying so). A held code does not survive the app
-  being killed; the person taps the link again. Until a link has been
-  created in the session, the footnote has no days to show; an additive
-  `inviteTtlDays` on a client DTO would let it show before the first link.
+  being killed; the person taps the link again. Against a server from
+  before `inviteTtlDays`, the footnote names no day count.
 - Follow-ups: S8.2 opens `InviteView` from People's "+". I2 removes the
   phone screen and the `needs_phone` case from the waiting stages, and adds
   the terms-screen name field (the UI tests' new people bring Apple's name).
@@ -116,5 +122,8 @@ spend her onboarding and her one join request in the same run.
   her before admission, and admitting her breaks the others.
 - **Hard-code "7 days" in the footnote:** wrong the day Yoyo changes the
   setting (ux-design §4.1a forbids it).
+- **Read the days off a new invite's `expiresAt`:** the subtraction uses
+  the phone's clock, so a phone two days off read 5 days, and a moved dev
+  clock 37 (review of #140); and nothing shows before the first link.
 - **A ShareLink as the only way to share:** SwiftUI can't open it from code,
   and ux-design has Create link open the sheet itself.

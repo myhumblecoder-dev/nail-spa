@@ -393,13 +393,20 @@ struct Invite: Decodable, Equatable, Identifiable {
 
 struct InviteList: Decodable {
     let invites: [Invite]
+    /// The setting's `inviteTtlDays`, for the footnote under Create link
+    /// (ux-design §4.1a). Additive on the server, so optional: nil from a
+    /// server that doesn't send it, or sends something that isn't a
+    /// positive whole number, and the footnote then names no day count.
+    let inviteTtlDays: Int?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         invites = try c.decodeIfPresent(Lossy<Invite>.self, forKey: .invites)?.items ?? []
+        let days = try? c.decodeIfPresent(Int.self, forKey: .inviteTtlDays)
+        inviteTtlDays = days.flatMap { $0 > 0 ? $0 : nil }
     }
 
-    private enum CodingKeys: String, CodingKey { case invites }
+    private enum CodingKeys: String, CodingKey { case invites, inviteTtlDays }
 }
 
 /// `POST /api/v1/invites`. Built only by `InviteForm.validated()`.

@@ -28,20 +28,18 @@ final class InviteStore {
     /// created (ux-design §4.1a: "The app then opens the iOS share sheet"):
     /// sharing it is the only way it reaches the friend (ADR 0110).
     private(set) var sharing: CreatedInvite?
-    /// The setting's `inviteTtlDays`, once a created invite has shown it
-    /// (`InviteCopy.ttlDays`); nil until then, and the footnote waits.
+    /// The setting's `inviteTtlDays`, as the list load last sent it; nil
+    /// before the first load and from a server without the field.
     private(set) var ttlDays: Int?
 
     @ObservationIgnored private let api: APIClient
-    @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let refreshMe: @MainActor () async -> Void
     @ObservationIgnored private static let log = Logger(subsystem: "dev.myhumblecoder.nailspa", category: "invites")
 
     /// `refreshMe` runs after a `403 cannot_invite`: `/me` was stale, and
     /// reloading it takes the tab away (ADR 0066).
-    init(api: APIClient, now: @escaping () -> Date = Date.init, refreshMe: @escaping @MainActor () async -> Void = {}) {
+    init(api: APIClient, refreshMe: @escaping @MainActor () async -> Void = {}) {
         self.api = api
-        self.now = now
         self.refreshMe = refreshMe
     }
 
@@ -53,7 +51,9 @@ final class InviteStore {
 
     func refresh() async {
         do {
-            invites = try await api.invites()
+            let list = try await api.invites()
+            invites = list.invites
+            ttlDays = list.inviteTtlDays
             load = .loaded
         } catch {
             Self.log.error("GET /api/v1/invites failed: \(String(describing: error), privacy: .public)")
@@ -74,7 +74,6 @@ final class InviteStore {
                 let created = try await api.createInvite(body)
                 sent = created
                 sharing = created
-                if let days = InviteCopy.ttlDays(expiresAt: created.invite.expiresAt, now: now()) { ttlDays = days }
                 form = InviteForm()
                 invites.removeAll { $0.id == created.invite.id }
                 invites.insert(created.invite, at: 0)

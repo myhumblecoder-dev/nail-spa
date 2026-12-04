@@ -77,14 +77,12 @@ struct InviteView: View {
         Task { await store.send() }
     }
 
-    /// "The link works once and expires in {inviteTtlDays} days…": only once
-    /// the days are known, never a guessed 7 (`InviteStore.ttlDays`).
-    @ViewBuilder
+    /// "The link works once and expires in {inviteTtlDays} days…", there
+    /// from the start: it is the warning that goes with every link. The days
+    /// are the server's setting; without them the line names none.
     private var footnote: some View {
-        if let days = store.ttlDays {
-            Text(InviteCopy.footnote(days: days))
-                .accessibilityIdentifier("invite.footnote")
-        }
+        Text(InviteCopy.footnote(days: store.ttlDays))
+            .accessibilityIdentifier("invite.footnote")
     }
 
     // MARK: - Invite sent

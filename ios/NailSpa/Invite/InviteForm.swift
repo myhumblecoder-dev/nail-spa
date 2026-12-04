@@ -40,25 +40,17 @@ enum InviteCopy {
     static let create = "Create link"
     static let revoke = "Revoke"
 
-    /// `{inviteTtlDays}` is the setting (default 7), never hard-coded.
-    static func footnote(days: Int) -> String {
-        "The link works once and expires in \(days) days. Only share it with the friend you mean."
-    }
+    /// ux-design §4.1: under "This invite link isn't working…" on the landing.
+    static let secretPhraseHint = "Have the secret phrase? Request to join"
 
-    /// The setting's days, read off an invite just created: the client API
-    /// does not send `inviteTtlDays`, and a new invite expires exactly that
-    /// many days after it is made. Rounded, so the second or two between the
-    /// server's clock and this one don't matter. Nil when there is no answer.
-    static func ttlDays(expiresAt: String, now: Date) -> Int? {
-        guard let expires = parse(expiresAt) else { return nil }
-        let days = Int((expires.timeIntervalSince(now) / 86_400).rounded())
-        return days > 0 ? days : nil
-    }
-
-    private static func parse(_ iso: String) -> Date? {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return withFraction.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+    /// The safety line under Create link, there before anything is shared
+    /// (ux-design §4.1a). `{inviteTtlDays}` is the setting as the server
+    /// sends it, never hard-coded and never worked out on the phone. Without
+    /// it (a server from before the field), the line keeps its warning and
+    /// drops only the day count, rather than show a wrong number.
+    static func footnote(days: Int?) -> String {
+        guard let days else { return "The link works once. Only share it with the friend you mean." }
+        return "The link works once and expires in \(days) days. Only share it with the friend you mean."
     }
 }
 
