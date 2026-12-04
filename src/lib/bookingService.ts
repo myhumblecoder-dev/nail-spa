@@ -27,6 +27,7 @@ import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { getSettings, type Settings } from '@/lib/settings'
 import { studioDateAndMinute } from '@/lib/studioTime'
+import { hasAddress } from '@/lib/addressWindow'
 import {
   applyNoShow,
   canBook,
@@ -323,7 +324,7 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
     ])
     await remindIfLate(client, booking, clock)
   })
-  return { ok: true, booking: bookingDto(booking, clock) }
+  return { ok: true, booking: bookingDto(booking, clock, hasAddress(settings)) }
 }
 
 /**
@@ -400,7 +401,7 @@ export async function changeBooking(
       await remindIfLate(client, booking, clock)
     })
   }
-  return { ok: true, booking: bookingDto(booking, clock) }
+  return { ok: true, booking: bookingDto(booking, clock, hasAddress(settings)) }
 }
 
 /**
@@ -462,7 +463,7 @@ export async function cancelBooking(clientId: string, bookingId: string): Promis
         data: { clientId: client.id, clientName: clientName(client), date: booking.date },
       }),
   ])
-  return { ok: true, booking: bookingDto(booking, clock) }
+  return { ok: true, booking: bookingDto(booking, clock, hasAddress(settings)) }
 }
 
 // ---- Yoyo's booking actions ---------------------------------------------------------
@@ -630,6 +631,7 @@ export async function listBookings(clientId: string): Promise<{ upcoming: Bookin
     .filter((b) => !isUpcoming(b))
     .sort((a, b) => byDate(b, a))
     .slice(0, PAST_LIMIT)
-  const dto = (b: BookingRow) => bookingDto(b, clock)
+  const addressSet = hasAddress(settings)
+  const dto = (b: BookingRow) => bookingDto(b, clock, addressSet)
   return { upcoming: upcoming.map(dto), past: past.map(dto) }
 }

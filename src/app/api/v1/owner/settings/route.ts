@@ -1,7 +1,7 @@
 import { requireOwner } from '@/lib/authz'
 import { getSettings, ownerSettingsDto, updateSettings } from '@/lib/settings'
 
-// Owner-only: the only response with the phrase and the address (ADR 0003, 0068).
+// Owner-only: the only response with the phrase, and with the address at any time (ADR 0003, 0110).
 const NO_STORE = { 'cache-control': 'private, no-store' }
 
 /** `{settings: OwnerSettingsDto}`. */

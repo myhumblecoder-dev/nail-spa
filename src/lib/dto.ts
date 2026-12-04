@@ -1,6 +1,7 @@
 import type { Invite, Prisma, Settings } from '@prisma/client'
 import { admissionStage, canInvite, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
+import { addressWindowOpenAt } from '@/lib/addressWindow'
 import { maskPhone } from '@/lib/phone'
 import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
@@ -11,8 +12,10 @@ import type { CardFacts } from '@/lib/requestCard'
 // row (ADR 0036). Each builder names its output fields one by one, so a field
 // added to the schema, or a row handed in whole, cannot ride along.
 // Owner-only, never in a client DTO: notes, invitedBy/invitedById, depth,
-// noShowCount, other people's phones, the phrase, the address (ADR 0068),
-// request facts.
+// noShowCount, other people's phones, the phrase, request facts. The address
+// and its note are in no DTO here either: a client gets them only from
+// GET /api/v1/bookings/[id]/address, inside the address window (ADR 0110);
+// a booking carries just the yes/no, canShowAddress.
 
 /** What `/me` reads: enough to compute the stage, nothing owner-only. */
 export const ME_SELECT = {
@@ -75,7 +78,7 @@ export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion' | 't
   }
 }
 
-/** `GET /api/v1/studio`. Never the address, its note (ADR 0068) or the phrase. */
+/** `GET /api/v1/studio`. Never the address, its note (ADR 0110) or the phrase. */
 export type StudioDto = Pick<
   Settings,
   | 'studioName'
@@ -143,8 +146,8 @@ export function serviceDto(service: ServiceDto): ServiceDto {
 
 /**
  * One of the caller's own bookings. The snapshots, never the live service
- * (ADR 0046), and never the address (ADR 0068), the client, the day hold or
- * how often it was changed.
+ * (ADR 0046), and never the address (only whether it may be shown, ADR 0110),
+ * the client, the day hold or how often it was changed.
  */
 export const BOOKING_SELECT = {
   id: true,
@@ -172,10 +175,19 @@ export type BookingDto = {
   canPay: boolean
   /** Change and Cancel are offered: booked and not today or earlier (ADR 0007). */
   canChange: boolean
+  /**
+   * Show the "Show address" control: the address window is open for this
+   * visit and Yoyo has an address on file (ADR 0110). The address itself comes
+   * only from `GET /api/v1/bookings/[id]/address`, which checks again.
+   */
+  canShowAddress: boolean
 }
 
-/** `at` is the studio's today and minute of day now (studioTime.studioDateAndMinute). */
-export function bookingDto(booking: BookingRow, at: { today: string; minute: number }): BookingDto {
+/**
+ * `at` is the studio's today and minute of day now (studioTime.studioDateAndMinute).
+ * `addressSet` is `hasAddress(settings)`: the yes/no, never the address.
+ */
+export function bookingDto(booking: BookingRow, at: { today: string; minute: number }, addressSet: boolean): BookingDto {
   return {
     id: booking.id,
     date: booking.date,
@@ -187,6 +199,7 @@ export function bookingDto(booking: BookingRow, at: { today: string; minute: num
     paid: booking.paidAt !== null,
     canPay: owesPayment(booking, at),
     canChange: canClientChange(booking, at.today),
+    canShowAddress: addressSet && addressWindowOpenAt(booking, at),
   }
 }
 

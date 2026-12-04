@@ -4,8 +4,9 @@
 //
 // Rules the tests hold this file to:
 // - Every text starts with the studio name (ADR 0049), taken from Settings.
-// - The address appears only in reminderText (ADR 0068). Builders take the
-//   studio as `StudioNames`, so no other builder can even reach it.
+// - The address appears only in reminderText (until SMS is removed, ADR 0110).
+//   Builders take the studio as `StudioNames`, so no other builder can even
+//   reach it. In the app it comes only from GET /api/v1/bookings/[id]/address.
 // - Pushes never carry the address (lock-screen privacy).
 //
 // Not here: the verification code text. Twilio Verify sends its own template
@@ -63,7 +64,7 @@ export function bookingChangedText(studio: StudioNames, v: { date: string; start
   return say(studio, `your visit is now ${formatStudioDate(v.date)} at ${formatTime(v.startMinute)}. See you then!`)
 }
 
-/** The one text that carries the address (ADR 0068). */
+/** The one message that carries the address (ADR 0110 removes it with SMS). */
 export function reminderText(
   studio: StudioWithAddress,
   v: { startMinute: number; serviceName: string; link: string }
@@ -221,16 +222,12 @@ export function ownerSignInAddedPush(studio: StudioNames): PushCopy {
 }
 
 /**
- * Never the address (lock screen). When the reminder text did not reach the
- * client (opted out, no phone, the send failed) the push cannot point at it,
- * so it sends them to the owner instead (owner decision, ADR 0100).
+ * Never the address (lock screen). It points at the app, where the address
+ * window opens at the same hour as this push (ADR 0110), so it reads the same
+ * whatever happened to the reminder text.
  */
-export function reminderPush(
-  studio: StudioNames,
-  v: { startMinute: number; serviceName: string; textDelivered: boolean }
-): PushCopy {
-  const where = v.textDelivered ? 'The address is in your texts.' : `Message ${studio.ownerName} for the address.`
-  return { title: 'See you tomorrow', body: `${formatTime(v.startMinute)} · ${v.serviceName}. ${where}` }
+export function reminderPush(_studio: StudioNames, v: { startMinute: number; serviceName: string }): PushCopy {
+  return { title: 'See you tomorrow', body: `${formatTime(v.startMinute)} · ${v.serviceName}. The address is in the app.` }
 }
 
 export function messageFromOwnerPush(studio: StudioNames, v: { text: string }): PushCopy {

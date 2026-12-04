@@ -9,7 +9,7 @@ const Body = z.object({
   startMinute: z.number().int().min(0).max(24 * 60 - 1),
 })
 
-/** `{upcoming, past}`: the caller's own bookings as `bookingDto`s. Never the address (ADR 0068). */
+/** `{upcoming, past}`: the caller's own bookings as `bookingDto`s. Never the address, only `canShowAddress` (ADR 0110). */
 export async function GET(request: Request) {
   const user = await requireMember(request)
   if (user instanceof Response) return user

@@ -571,7 +571,7 @@ describe('notify: the reminder push is worded after the text attempt (ADR 0100, 
     expect(pushed()).toBe(WITHOUT)
   })
 
-  describe('the words (owner decision, ADR 0100)', () => {
+  describe('the words (ADR 0110: one wording, whatever happened to the text)', () => {
     beforeEach(() => vi.mocked(EVENTS.reminder.pushCopy!).mockRestore())
     const pushedEntry = () => list({ to: 'tok-kara' })[0]
     const noAddress = (body: string) => {
@@ -579,43 +579,23 @@ describe('notify: the reminder push is worded after the text attempt (ADR 0100, 
       expect(body).not.toContain(settings.addressNote)
     }
 
-    it('text delivered: "The address is in your texts."', async () => {
-      db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-
-      await notify('persona_l1', 'reminder', { key, data })
-
-      expect(pushedEntry()).toMatchObject({
-        body: 'See you tomorrow: 10:30am · Gel manicure. The address is in your texts.',
-        route: '/bookings/b1',
-      })
-      noAddress(pushedEntry().body)
-    })
-
     it.each([
+      ['the text went out', {}, undefined],
       ['opted out of texts', { smsOptedOutAt: new Date() }, undefined],
       ['no phone', { phone: null }, undefined],
       ['the text failed', {}, { ok: false, error: 'Twilio 30003' }],
       ['Twilio reports 21610 (STOP) on this send', {}, { ok: false, optedOut: true, error: '21610' }],
-    ])('%s: "Message Yoyo for the address.", same route, no address', async (_label, user, smsResult) => {
+    ])('%s: "The address is in the app.", same route, no address (ADR 0110)', async (_label, user, smsResult) => {
       db.user.findUnique.mockResolvedValue({ ...kara, ...user, deviceTokens: [device] } as never)
       if (smsResult) sendText.mockResolvedValue(smsResult as never)
 
       await notify('persona_l1', 'reminder', { key, data })
 
       expect(pushedEntry()).toMatchObject({
-        body: 'See you tomorrow: 10:30am · Gel manicure. Message Yoyo for the address.',
+        body: 'See you tomorrow: 10:30am · Gel manicure. The address is in the app.',
         route: '/bookings/b1',
       })
       noAddress(pushedEntry().body)
-    })
-
-    it("uses the owner's name from Settings", async () => {
-      vi.mocked(getSettings).mockResolvedValue({ ...settings, ownerName: 'Mai' } as never)
-      db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
-
-      await notify('persona_l1', 'reminder', { key, data })
-
-      expect(pushedEntry().body).toBe('See you tomorrow: 10:30am · Gel manicure. Message Mai for the address.')
     })
   })
 
