@@ -3,7 +3,9 @@
  * to a known world, from docs/architecture.md §14.4.
  *
  * Localhost only (ADR 0059): the guard runs before anything is imported that
- * could open a connection. Every phone is in the fictional 555-01xx range.
+ * could open a connection. There are no phone numbers (ADR 0110), except
+ * Kara's, kept in the fictional 555-01xx range only while the text channel
+ * lives (S5a removes both).
  *
  * Re-runnable without a reset. Every row has a fixed id; the seed upserts the
  * personas and the studio settings, and deletes and recreates everything the
@@ -34,7 +36,6 @@ const DEV_INVITE_CODE = 'DEVINVITE0000000000000'
 // Also printed, so the "can't be used" message is one `simctl openurl` away.
 const EXPIRED_INVITE_CODE = 'DEVEXPIRED000000000000'
 
-const NINA_PHONE = '+15555550104'
 const RAE_APPLE_SUB = 'dev-apple-sub-rae'
 
 const HOUR = 3600_000
@@ -148,24 +149,25 @@ async function main() {
 
         // ---- People (parents before children, for invitedById) ----
         const admitted = (days: number) => ({
-          phoneVerifiedAt: ago(days * DAY),
           termsAcceptedAt: ago(days * DAY),
           termsVersion: 1,
           admittedAt: ago(days * DAY),
         })
         const mia = applyNoShow(applyNoShow({ noShowCount: 0, bookingPaused: false }, studio.noShowLimit), studio.noShowLimit)
         const users = [
-          { id: P.owner, role: 'OWNER', status: 'ACTIVE', name: 'Yoyo', phone: '+15555550100', depth: 0, joinedVia: 'OWNER_BOOTSTRAP', invitedById: null, ...admitted(400) },
+          { id: P.owner, role: 'OWNER', status: 'ACTIVE', name: 'Yoyo', depth: 0, joinedVia: 'OWNER_BOOTSTRAP', invitedById: null, ...admitted(400) },
+          // Kara's number is the one left (ADR 0110): notify.db.test.ts still
+          // proves a text goes out once, until S5a removes the text channel.
           { id: P.kara, name: 'Kara Lee', email: 'kara@example.com', phone: '+15555550101', depth: 1, joinedVia: 'INVITE', invitedById: P.owner, ...admitted(200) },
-          { id: P.mia, name: 'Mia Chen', email: 'mia@example.com', phone: '+15555550102', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(90), ...mia },
+          { id: P.mia, name: 'Mia Chen', email: 'mia@example.com', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(90), ...mia },
           // Depth 2 (as an approved request): the App Review account must never be
           // able to make an invite link, which would let a reviewer bring anyone in.
-          { id: P.demo, name: 'App Review', phone: '+15555550106', depth: 2, joinedVia: 'REQUEST', invitedById: null, isDemo: true, ...admitted(30) },
-          { id: P.rae, status: 'REMOVED', name: 'Rae', email: 'rae@example.com', phone: '+15555550105', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(120), removedAt: ago(20 * DAY) },
-          { id: P.priya, status: 'PENDING', name: 'Priya Shah', phone: '+15555550103', phoneVerifiedAt: ago(HOUR), termsAcceptedAt: ago(HOUR), termsVersion: 1 },
+          { id: P.demo, name: 'App Review', depth: 2, joinedVia: 'REQUEST', invitedById: null, isDemo: true, ...admitted(30) },
+          { id: P.rae, status: 'REMOVED', name: 'Rae', email: 'rae@example.com', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(120), removedAt: ago(20 * DAY) },
+          { id: P.priya, status: 'PENDING', name: 'Priya Shah', termsAcceptedAt: ago(HOUR), termsVersion: 1 },
           // The start of onboarding (ADR 0110: no phone step): needs_terms.
           { id: P.nina, status: 'PENDING', name: 'Nina' },
-          { id: JAMIE, status: 'PENDING', name: 'Jamie Ortiz', phone: '+15555550123', phoneVerifiedAt: ago(3 * DAY), termsAcceptedAt: ago(3 * DAY), termsVersion: 1 },
+          { id: JAMIE, status: 'PENDING', name: 'Jamie Ortiz', termsAcceptedAt: ago(3 * DAY), termsVersion: 1 },
         ] as const
         for (const u of users) {
           // Every column the seed cares about, reset on update as well, so a
@@ -395,23 +397,19 @@ async function main() {
         })
 
         // ---- Rae's block list rows: HMACs only (ADR 0039) ----
-        // A tester who removed Kara or Mia leaves block rows for their phone or
-        // email; clear every seeded identity but Rae's so they can sign in again.
-        const others = users
-          .filter((u) => u.id !== P.rae)
-          .map((u) => ({ phone: 'phone' in u ? u.phone : null, email: 'email' in u ? u.email : null }))
-        const unblock = [
-          ...candidatesFor({ emails: others.map((u) => u.email) }),
-          ...[...others.map((u) => u.phone), NINA_PHONE].flatMap((phone) => candidatesFor({ phone })),
-        ]
+        // A tester who removed Kara or Mia leaves block rows for their email;
+        // clear every seeded identity but Rae's so they can sign in again.
+        const others = users.filter((u) => u.id !== P.rae).map((u) => ('email' in u ? u.email : null))
+        const unblock = candidatesFor({ emails: others })
         await tx.blockedIdentity.deleteMany({ where: { OR: unblock.map(({ kind, valueHmac }) => ({ kind, valueHmac })) } })
 
+        // Her email and Apple sub: blocking covers only those (ADR 0110).
         const blocked = [
-          { id: 'blk_rae_phone', kind: 'phone', value: '+15555550105' },
           { id: 'blk_rae_email', kind: 'email', value: 'rae@example.com' },
           { id: 'blk_rae_apple', kind: 'apple', value: RAE_APPLE_SUB },
         ] as const
-        await tx.blockedIdentity.deleteMany({ where: { id: { in: blocked.map((b) => b.id) } } })
+        // blk_rae_phone: the inert row an older seed wrote, gone on re-seed.
+        await tx.blockedIdentity.deleteMany({ where: { id: { in: [...blocked.map((b) => b.id), 'blk_rae_phone'] } } })
         for (const b of blocked) {
           const valueHmac = identityHmac(b.kind, b.value)
           await tx.blockedIdentity.upsert({

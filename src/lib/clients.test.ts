@@ -32,7 +32,6 @@ const AT = new Date('2026-12-01T15:00:00Z')
 const summary = (over: Partial<OwnerClientDto>): OwnerClientDto => ({
   id: 'x',
   name: 'X',
-  phone: null,
   status: 'ACTIVE',
   levelLabel: 'Friend',
   depth: 1,
@@ -46,9 +45,9 @@ const summary = (over: Partial<OwnerClientDto>): OwnerClientDto => ({
   ...over,
 })
 
-const kara = summary({ id: 'persona_l1', name: 'Kara Lee', phone: '+15555550101', lastVisit: '2026-11-01' })
-const mia = summary({ id: 'persona_l2', name: 'Mia Chen', phone: '+15555550102', lastVisit: '2026-11-24' })
-const abby = summary({ id: 'c_abby', name: 'abby Stone', phone: '+15555550199', lastVisit: null })
+const kara = summary({ id: 'persona_l1', name: 'Kara Lee', lastVisit: '2026-11-01' })
+const mia = summary({ id: 'persona_l2', name: 'Mia Chen', lastVisit: '2026-11-24' })
+const abby = summary({ id: 'c_abby', name: 'abby Stone', lastVisit: null })
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -62,11 +61,11 @@ describe('filterClients', () => {
     expect(filterClients([kara, mia, abby], 'mIa').map((c) => c.id)).toEqual(['persona_l2'])
   })
 
-  it('matches phone digits however they are typed, from three digits', () => {
-    expect(filterClients([kara, mia, abby], '(555) 555-0102').map((c) => c.id)).toEqual(['persona_l2'])
-    expect(filterClients([kara, mia, abby], '0199').map((c) => c.id)).toEqual(['c_abby'])
-    // Two digits would match everyone's area code noise.
-    expect(filterClients([kara, mia, abby], '01')).toEqual([])
+  it('searches by name only: digits never find a client, even one whose row still holds a phone (ADR 0110)', () => {
+    const legacy = { ...mia, phone: '+15555550102' } as OwnerClientDto
+    expect(filterClients([kara, legacy, abby], '(555) 555-0102')).toEqual([])
+    expect(filterClients([kara, legacy, abby], '0102')).toEqual([])
+    expect(filterClients([kara, legacy, abby], '555')).toEqual([])
   })
 
   it('an empty query is everyone', () => {
@@ -88,7 +87,6 @@ describe('listClients', () => {
   const row = (id: string, name: string, status: string, removedAt: Date | null = null) => ({
     id,
     name,
-    phone: null,
     status,
     depth: 2,
     joinedVia: 'INVITE',
@@ -221,7 +219,6 @@ describe('getClient', () => {
     const detail = await getClient('persona_l2')
     expect(detail).toMatchObject({
       id: 'persona_l2',
-      phone: '+15555550102',
       levelLabel: 'Friend of Kara Lee',
       noShowCount: 2,
       bookingPaused: true,
@@ -232,6 +229,8 @@ describe('getClient', () => {
       history: [{ id: 'bk_mia_no_show_2', status: 'NO_SHOW' }],
       vouchers: null,
     })
+    // The row still holds a legacy phone; Yoyo's view never shows it (ADR 0110).
+    expect(detail).not.toHaveProperty('phone')
     expect(db.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { clientId: 'persona_l2' }, orderBy: [{ date: 'desc' }, { startMinute: 'desc' }] }),
     )

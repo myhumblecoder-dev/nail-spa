@@ -126,35 +126,21 @@ export function requestWarnings(input: {
   return warnings
 }
 
-// Deliberately small: the studio's clients are local, and Twilio Verify is the real
-// check that a number works. This only has to make the same number compare equal.
-export function normalizePhone(input: string, defaultCountry: 'US' = 'US'): string | null {
-  const digits = input.replace(/\D/g, '')
-  if (input.trim().startsWith('+')) {
-    return digits.length >= 8 && digits.length <= 15 ? `+${digits}` : null
-  }
-  if (defaultCountry === 'US') {
-    if (digits.length === 10) return `+1${digits}`
-    if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`
-  }
-  return null
-}
-
 export function normalizeEmail(input: string): string {
   return input.trim().toLowerCase()
 }
 
-// The kinds we write and check (prisma/schema.prisma, ADR 0039). Old 'google'
-// rows may still sit in BlockedIdentity; nothing presents that kind any more
-// (ADR 0110), so they never match.
-export type BlockKind = 'phone' | 'email' | 'apple'
+// The kinds we write and check (prisma/schema.prisma, ADR 0039). Old 'phone'
+// and 'google' rows may still sit in BlockedIdentity; nothing presents those
+// kinds any more (ADR 0110), so they never match.
+export type BlockKind = 'email' | 'apple'
 export type BlockEntry = { kind: BlockKind; valueHmac: string }
 
-// Pure set membership. Callers normalise (normalizePhone/normalizeEmail; provider subs are
+// Pure set membership. Callers normalise (normalizeEmail; provider subs are
 // opaque and compared as given) and HMAC under IDENTITY_HMAC_KEY first, in blocklist.ts,
 // because the stored rows are HMACs and never the identities themselves.
-// Every identity the person presents is a candidate, so a new provider account cannot
-// slip past a blocked phone or email.
+// Every identity the person presents is a candidate, so a new Apple ID cannot
+// slip past a blocked email.
 export function isBlocked(candidates: BlockEntry[], blocked: BlockEntry[]): boolean {
   const keys = new Set(blocked.map((b) => `${b.kind}:${b.valueHmac}`))
   return candidates.some((c) => keys.has(`${c.kind}:${c.valueHmac}`))

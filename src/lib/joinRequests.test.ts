@@ -690,7 +690,6 @@ const jamieRow = (over: Record<string, unknown> = {}) => ({
   decidedAt: null,
   facts: jamieFacts,
   summary: 'One of two named clients confirmed.',
-  requester: { phone: '+15555550123' },
   confirmations: [
     {
       namedAs: 'Kara Lee',
@@ -714,7 +713,6 @@ const priyaRow = () =>
     deadlineAt: new Date(NOW.getTime() + 47 * HOUR),
     facts: null,
     summary: null,
-    requester: { phone: '+15555550103' },
     confirmations: [
       { namedAs: 'Kara Lee', answer: null, note: null, respondedAt: null, member: { id: 'persona_l1', name: 'Kara Lee' } },
       { namedAs: 'Jen S.', answer: null, note: null, respondedAt: null, member: null },
@@ -856,7 +854,6 @@ describe('listOwnerRequests', () => {
       {
         id: 'req_jamie',
         name: 'Jamie Ortiz',
-        phoneMasked: '•••-•••-0123',
         createdAt: JAMIE_AT.toISOString(),
         deadlineAt: JAMIE_DEADLINE.toISOString(),
         decidedAt: null,
@@ -910,20 +907,22 @@ describe('getOwnerRequest', () => {
     )
   })
 
-  it('the card: full phone, the facts (no storage bookkeeping), the summary and whether AI wrote it', async () => {
+  it('the card: the facts (no storage bookkeeping), the summary and whether AI wrote it, and no phone (ADR 0110)', async () => {
     mockPrisma.joinRequest.findFirst.mockResolvedValue(jamieRow() as never)
     const card = await getOwnerRequest('req_jamie', NOW)
     const { summarySource, ...facts } = jamieFacts
     expect(summarySource).toBe('ai')
     expect(card).toMatchObject({
       id: 'req_jamie',
-      phone: '+15555550123',
-      phoneMasked: '•••-•••-0123',
       facts,
       summary: 'One of two named clients confirmed.',
       summaryIsAi: true,
     })
     expect(card!.facts).not.toHaveProperty('summarySource')
+    expect(Object.keys(card!).filter((k) => /phone/i.test(k))).toEqual([])
+    // The card reads nothing about the requester's account.
+    const { select } = mockPrisma.joinRequest.findFirst.mock.calls[0][0] as { select: Record<string, unknown> }
+    expect(select).not.toHaveProperty('requester')
   })
 
   it('summaryIsAi is the stored source, not a comparison with the template (ADR 0095)', async () => {

@@ -512,11 +512,10 @@ describe('ownerClientDto', () => {
     ],
   }
 
-  it("shows Yoyo the full phone, the level, member since, last and next visit and the no-show state", () => {
+  it('shows Yoyo the level, member since, last and next visit and the no-show state', () => {
     expect(ownerClientDto(mia as never, today)).toEqual({
       id: 'persona_l2',
       name: 'Mia Chen',
-      phone: '+15555550102',
       status: 'ACTIVE',
       levelLabel: 'Friend of Kara Lee',
       depth: 2,
@@ -528,6 +527,13 @@ describe('ownerClientDto', () => {
       noShowCount: 2,
       bookingPaused: true,
     })
+  })
+
+  it('carries no phone, even for a legacy row that holds one, and never selects it (ADR 0110)', () => {
+    const dto = ownerClientDto(mia as never, today)
+    expect(Object.keys(dto).filter((k) => /phone/i.test(k))).toEqual([])
+    expect(JSON.stringify(dto)).not.toContain('5555550102')
+    expect(Object.keys(OWNER_CLIENT_SELECT).filter((k) => /phone/i.test(k))).toEqual([])
   })
 
   it('has no isDemo: the demo account never reaches the owner client routes (owner ruling)', () => {
@@ -675,11 +681,10 @@ describe('owner request cards (S7.4, ux §4.6, ADR 0095)', () => {
   // Fields a raw row could carry that a card must never pass on.
   const leaky = <T extends object>(r: T) => ({ ...r, phraseOk: false, requesterId: 'seed_requester_jamie', ownerNotifiedAt: at })
 
-  it('the list card: counts, masked phone, no phone, no facts, no summary', () => {
+  it('the list card: counts, no phone, no facts, no summary', () => {
     expect(ownerRequestCardDto(leaky(row()) as never, facts)).toStrictEqual({
       id: 'req_jamie',
       name: 'Jamie Ortiz',
-      phoneMasked: '•••-•••-0123',
       createdAt: '2026-11-28T15:00:00.000Z',
       deadlineAt: '2026-11-30T15:00:00.000Z',
       decidedAt: null,
@@ -691,9 +696,9 @@ describe('owner request cards (S7.4, ux §4.6, ADR 0095)', () => {
     })
   })
 
-  it('the detail adds the full phone, the facts without summarySource, and summaryIsAi', () => {
+  it('the detail adds the facts without summarySource, and summaryIsAi', () => {
     const dto = ownerRequestDto(leaky(row()) as never, facts)
-    expect(dto).toMatchObject({ phone: '+15555550123', summary: 'One of two confirmed.', summaryIsAi: true })
+    expect(dto).toMatchObject({ summary: 'One of two confirmed.', summaryIsAi: true })
     expect(dto.facts).toStrictEqual(facts)
     expect(dto).not.toHaveProperty('phraseOk')
     expect(dto).not.toHaveProperty('requesterId')
@@ -705,12 +710,15 @@ describe('owner request cards (S7.4, ux §4.6, ADR 0095)', () => {
     expect(ownerRequestDto(row({ facts: null, summary: null }) as never, facts).summaryIsAi).toBe(false)
   })
 
-  it('a requester with no phone left (deleted account) masks to null', () => {
-    expect(ownerRequestDto(row({ requester: { phone: null } }) as never, facts)).toMatchObject({ phone: null, phoneMasked: null })
+  it('neither the card nor the detail carries a phone, even when the row holds one (ADR 0110)', () => {
+    for (const dto of [ownerRequestCardDto(leaky(row()) as never, facts), ownerRequestDto(leaky(row()) as never, facts)]) {
+      expect(Object.keys(dto).filter((k) => /phone/i.test(k))).toEqual([])
+      expect(JSON.stringify(dto)).not.toContain('5555550123')
+    }
   })
 
-  it("OWNER_REQUEST_SELECT never reads the phrase result or the requester's other fields", () => {
+  it("OWNER_REQUEST_SELECT never reads the phrase result or anything about the requester's account", () => {
     expect(OWNER_REQUEST_SELECT).not.toHaveProperty('phraseOk')
-    expect(OWNER_REQUEST_SELECT.requester).toStrictEqual({ select: { phone: true } })
+    expect(OWNER_REQUEST_SELECT).not.toHaveProperty('requester')
   })
 })

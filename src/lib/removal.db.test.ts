@@ -2,13 +2,14 @@
  * Removal and clear-pause against the local Docker Postgres (`pnpm test:db`):
  * the real transaction, the real unique dayHold index and the real block list.
  *
- * Shared database: this file makes its own users (ids and phones per run),
+ * Shared database: this file makes its own users (ids per run),
  * books only a free day in the window and far-past days nobody holds, and
  * deletes what it made. Needs `pnpm db:seed` (services, settings).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createHmac } from 'node:crypto'
 import { config } from 'dotenv'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -31,9 +32,16 @@ const inviter = `${RUN}-inviter`
 const removed = `${RUN}-removed`
 const misser = `${RUN}-misser`
 const users = [inviter, removed, misser]
-// A per-run number in the 555 fiction range, so nothing real is texted and runs don't collide.
+// A legacy phone on the row (ADR 0110: nothing collects one any more), in the
+// 555 fiction range and per run. It must never become a block row.
 const phone = `+1555${String(Date.now()).slice(-7)}`
 const sub = `${RUN}-apple-sub`
+// The row a phone block would have been (the old 'phone' kind's HMAC), made by
+// hand because blocklist.ts no longer knows the kind.
+const phoneBlock = () => ({
+  kind: 'phone',
+  valueHmac: createHmac('sha256', process.env.IDENTITY_HMAC_KEY ?? '').update(phone, 'utf8').digest('hex'),
+})
 
 let freeDay = ''
 
@@ -48,7 +56,7 @@ async function cleanup() {
     },
   })
   await prisma.booking.deleteMany({ where: { clientId: { in: users } } })
-  const entries = candidatesFor({ phone, emails: [`${RUN}@example.com`], apple: sub })
+  const entries = [...candidatesFor({ emails: [`${RUN}@example.com`], apple: sub }), phoneBlock()]
   await prisma.blockedIdentity.deleteMany({ where: { OR: entries.map(({ kind, valueHmac }) => ({ kind, valueHmac })) } })
   await prisma.user.deleteMany({ where: { id: { in: [removed, misser] } } })
   await prisma.user.deleteMany({ where: { id: inviter } })
@@ -94,7 +102,7 @@ afterAll(async () => {
 })
 
 describe('removeClient (Postgres)', () => {
-  it('cancels the upcoming visit and frees its day, signs them out everywhere, blocks every identity, leaves the inviter alone', async () => {
+  it('cancels the upcoming visit and frees its day, signs them out everywhere, blocks the email and Apple sub, leaves the inviter alone', async () => {
     const booked = await createBooking(removed, { serviceId: 'svc_gel', date: freeDay, startMinute: (await getSettings()).dayStartMinute })
     if (!booked.ok) throw new Error(`setup booking failed: ${booked.error}`)
     const inviterBefore = await prisma.user.findUniqueOrThrow({ where: { id: inviter } })
@@ -110,8 +118,11 @@ describe('removeClient (Postgres)', () => {
     expect(await prisma.session.count({ where: { userId: removed } })).toBe(0)
     expect(await prisma.deviceToken.count({ where: { userId: removed } })).toBe(0)
 
-    const candidates = candidatesFor({ phone, emails: [`${RUN}@example.com`], apple: sub })
-    expect(await findBlocked(candidates)).toHaveLength(3)
+    const candidates = candidatesFor({ emails: [`${RUN}@example.com`], apple: sub })
+    expect((await findBlocked(candidates)).map((b) => b.kind).sort()).toEqual(['apple', 'email'])
+    // Blocking covers the Apple sub and the email only (ADR 0110): the phone
+    // the row still holds is never written.
+    expect(await prisma.blockedIdentity.count({ where: phoneBlock() })).toBe(0)
 
     expect(await prisma.user.findUniqueOrThrow({ where: { id: inviter } })).toEqual(inviterBefore)
     // The neutral text went through the ledger.
