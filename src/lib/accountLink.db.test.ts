@@ -243,6 +243,53 @@ describe('claimVerifiedPhone (database)', () => {
     expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'ACTIVE', phone: mine })
   })
 
+  // The unique phone index can't settle this one: nobody writes a phone, and
+  // every racer is the same user. Only CLAIM_LOCK makes the second claim see
+  // that the first already merged the caller away (issue #129). Without it the
+  // later racers read a caller that is about to vanish, decide to link too,
+  // and fail deleting a row that is already gone: a 500 instead of signed_out.
+  //
+  // Whether the racers' reads overlap depends on timing, so one round only
+  // sometimes catches a missing lock (in a full `pnpm test:db` run, about one
+  // run in five). Many rounds, each with a fresh member and user, make it
+  // near-certain; with the lock, every round is the same quick serial merge.
+  const ROUNDS = 20
+  it(`merges an empty user into the member once when the same claim arrives ${RACERS} times at once (${ROUNDS} rounds)`, async () => {
+    const failures: string[] = []
+    for (let round = 0; round < ROUNDS; round++) {
+      const phone = freshPhone()
+      const member = await makeUser({ status: 'ACTIVE', phone, phoneVerifiedAt: NOW, depth: 1, joinedVia: 'INVITE' })
+      const providerAccountId = `${RUN}-double-submit-${round}`
+      const empty = await makeUser({ status: 'PENDING', accounts: { create: { provider: 'apple', providerAccountId } } })
+      noticeKeys.push(`sign-in-added:${empty}`)
+
+      const settled = await Promise.allSettled(
+        Array.from({ length: RACERS }, () => claimVerifiedPhone({ userId: empty, phone, name: 'Twice', now: NOW, ownerPhone: null }))
+      )
+
+      // Every racer answers (none throws): one links, the rest find the caller gone.
+      const kinds = settled.map((s) => (s.status === 'fulfilled' ? s.value.kind : `threw ${String(s.reason).split('\n')[0]}`)).sort()
+      const account = await prisma.account.findUnique({ where: { provider_providerAccountId: { provider: 'apple', providerAccountId } } })
+      const outcome = {
+        kinds,
+        emptyGone: (await prisma.user.findUnique({ where: { id: empty } })) === null,
+        accountOnMember: account?.userId === member,
+        // One link, one new session, one text.
+        sessions: await prisma.session.count({ where: { userId: member } }),
+        texts: outbox({ to: phone }).filter((e) => e.kind === 'sms').length,
+      }
+      const expected = {
+        kinds: ['linked', ...Array<string>(RACERS - 1).fill('signed_out')],
+        emptyGone: true,
+        accountOnMember: true,
+        sessions: 1,
+        texts: 1,
+      }
+      if (JSON.stringify(outcome) !== JSON.stringify(expected)) failures.push(`round ${round}: ${JSON.stringify(outcome)}`)
+    }
+    expect(failures).toEqual([])
+  })
+
   it(`bootstraps exactly one owner when ${RACERS} people verify OWNER_PHONE at once`, async () => {
     const owners = await prisma.user.findMany({ where: { role: 'OWNER' }, select: { id: true } })
     await prisma.user.updateMany({ where: { id: { in: owners.map((o) => o.id) } }, data: { role: 'CLIENT' } })
