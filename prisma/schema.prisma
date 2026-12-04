@@ -305,9 +305,11 @@ model Settings {
   termsVersion        Int      @default(1)
   studioTerms         String   @default("")
   venmoHandle         String?
-  /// Sent only in the day-before reminder text of a BOOKED booking, and shown
-  /// to the owner in Settings. Never in any client response, web or app
-  /// (docs/adrs/0068).
+  /// Shown to the owner in Settings, and to a client only by
+  /// GET /api/v1/bookings/[id]/address for their own confirmed visit, from
+  /// 17:00 studio time the day before until the visit day ends
+  /// (docs/adrs/0110). Also in the day-before reminder text until SMS goes.
+  /// Never in a push, a calendar entry or any other client response.
   address             String?
   addressNote         String?
   updatedAt           DateTime @updatedAt

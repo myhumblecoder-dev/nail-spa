@@ -521,13 +521,23 @@ describe('listBookings', () => {
       { ...karaTomorrow, id: 'older', date: '2026-10-01', status: 'COMPLETED' },
     ] as never)
 
-    const { upcoming, past } = await listBookings('persona_l1')
+    const { upcoming, past } = await listBookings({ id: 'persona_l1', isDemo: false })
     expect(db.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { clientId: 'persona_l1' }, select: expect.objectContaining({ id: true }) }),
     )
     expect(upcoming.map((b) => b.id)).toEqual(['today', 'bk_kara_tomorrow'])
     expect(past.map((b) => b.id)).toEqual(['cancelled', 'old', 'older'])
     expect(JSON.stringify({ upcoming, past })).not.toContain('Secret Lane')
+  })
+
+  it('canShowAddress follows the window for a client, and any upcoming visit for the demo account (ADR 0110)', async () => {
+    // Now is 09:00 on 1 Dec in New York; PLUS3 is outside any real window.
+    db.booking.findMany.mockResolvedValue([{ ...karaTomorrow, id: 'later', date: PLUS3 }] as never)
+    const client = await listBookings({ id: 'persona_l1', isDemo: false })
+    expect(client.upcoming[0].canShowAddress).toBe(false)
+    const demo = await listBookings({ id: 'persona_demo', isDemo: true })
+    expect(demo.upcoming[0].canShowAddress).toBe(true)
+    expect(db.booking.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { clientId: 'persona_demo' } }))
   })
 })
 

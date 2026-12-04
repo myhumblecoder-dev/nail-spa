@@ -89,7 +89,7 @@ type EventSpec<D> = {
   sms: boolean | 'fallback'
   push: boolean
   text?: (studio: StudioWithAddress, data: D) => string
-  /** Built after the text attempt, so it can say whether the text arrived (the reminder's "address is in your texts"). */
+  /** Built after the text attempt, so it can say whether the text arrived. No event's words use that since ADR 0110; it goes with SMS. */
   pushCopy?: (studio: StudioWithAddress, data: D, ctx: PushContext) => PushCopy
   route?: (data: D) => string
   /** The client an owner alert is about, for the demo-account skip. */
@@ -130,9 +130,9 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
   reminder: {
     sms: true,
     push: true,
-    // The only builder handed the address (ADR 0068).
+    // The only builder handed the address (until SMS goes, ADR 0110).
     text: (s, d) => copy.reminderText(s, { ...d, link: link(webPath.booking(d.bookingId)) }),
-    pushCopy: (s, d, ctx) => copy.reminderPush(s, { ...d, textDelivered: ctx.textDelivered }),
+    pushCopy: (s, d) => copy.reminderPush(s, d),
     route: (d) => appRoute.booking(d.bookingId),
   },
   booking_cancelled_by_client: textOnly((s, d) => copy.cancelledByClientText(s, { date: d.date, link: link(webPath.book) })),
