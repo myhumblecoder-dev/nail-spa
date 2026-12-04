@@ -89,4 +89,15 @@ final class AppState {
         tokenStore.clear()
         phase = .signedOut
     }
+
+    /// After an approved code. A token means the number linked this sign-in
+    /// to the member who holds it (ADR 0031): the server deleted the session
+    /// this app held, so the new one replaces it in the Keychain before `/me`
+    /// is reloaded with it. Either way the next screen is the stage's.
+    func phoneVerified(_ reply: PhoneCheckReply) async {
+        if let token = reply.token, !token.isEmpty {
+            tokenStore.write(token)
+        }
+        await refresh()
+    }
 }

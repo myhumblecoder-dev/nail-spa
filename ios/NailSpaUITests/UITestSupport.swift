@@ -40,6 +40,83 @@ enum UITestApp {
     }
 }
 
+/// The phone and terms screens, driven as a person would (S4.4). The dev
+/// verify fake accepts only `000000` (architecture §14.5).
+enum UITestOnboarding {
+    static let code = "000000"
+
+    /// Takes a newcomer from wherever she is in onboarding to the join form:
+    /// through the phone step if it shows, then terms if they show. A no-op
+    /// if she is already past them (OnboardingUITests ran first on this seed).
+    static func bringToTheDoor(
+        _ app: XCUIApplication, name: String, number: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let nameField = app.textFields["phone.name"]
+        let agree = app.buttons["terms.agree"]
+        let phrase = app.textFields["join.phrase"]
+        XCTAssertTrue(
+            waitForAny([nameField, agree, phrase]),
+            "neither the phone step, the terms nor the join form showed", file: file, line: line
+        )
+        if nameField.exists {
+            sendCode(app, name: name, number: number, file: file, line: line)
+            enter(code, in: app, file: file, line: line)
+        }
+        if agree.waitForExistence(timeout: phrase.exists ? 0 : UITestApp.timeout) {
+            XCTAssertTrue(app.staticTexts["terms.text"].waitForExistence(timeout: UITestApp.timeout), "no terms text", file: file, line: line)
+            waitUntilEnabled(agree)
+            agree.tap()
+        }
+        XCTAssertTrue(phrase.waitForExistence(timeout: UITestApp.timeout), "no join form", file: file, line: line)
+    }
+
+    /// Fills in the phone step and taps "Send code".
+    static func sendCode(
+        _ app: XCUIApplication, name: String, number: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let nameField = app.textFields["phone.name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: UITestApp.timeout), "no name field", file: file, line: line)
+        replaceText(in: nameField, with: name)
+        replaceText(in: app.textFields["phone.number"], with: number)
+        app.buttons["phone.send"].tap()
+    }
+
+    /// Types a code; six digits submit by themselves.
+    static func enter(_ code: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let field = app.textFields["phone.code"]
+        XCTAssertTrue(field.waitForExistence(timeout: UITestApp.timeout), "no code field", file: file, line: line)
+        waitUntilEnabled(field)
+        field.tap()
+        field.typeText(code)
+    }
+
+    static func replaceText(in field: XCUIElement, with text: String) {
+        XCTAssertTrue(field.waitForExistence(timeout: UITestApp.timeout), "no \(field)")
+        // At the right-hand end, so every character already there can be deleted.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let existing = (field.value as? String) ?? ""
+        // An empty field reports its placeholder as its value.
+        if !existing.isEmpty, existing != field.placeholderValue {
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        }
+        field.typeText(text)
+    }
+
+    static func waitUntilEnabled(_ element: XCUIElement) {
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: element)
+        _ = XCTWaiter.wait(for: [enabled], timeout: UITestApp.timeout)
+    }
+
+    private static func waitForAny(_ elements: [XCUIElement]) -> Bool {
+        let deadline = Date().addingTimeInterval(UITestApp.timeout)
+        while Date() < deadline {
+            if elements.contains(where: \.exists) { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return elements.contains(where: \.exists)
+    }
+}
+
 extension XCTestCase {
     func assertTabSelected(
         _ app: XCUIApplication, _ title: String, file: StaticString = #filePath, line: UInt = #line

@@ -32,10 +32,16 @@ struct RootView: View {
     private func screen(_ screen: Screen) -> some View {
         switch screen {
         case .signIn: SignInView()
+        // After each step `/me` is reloaded and the stage picks the next
+        // screen (ADR 0032); neither view decides where to go.
         case .verifyPhone:
-            StepPlaceholderView(title: "Verify your phone", detail: "Your mobile number gets a 6-digit code.")
+            PhoneView(api: appState.api, name: appState.me?.name) { [appState] reply in
+                await appState.phoneVerified(reply)
+            }
         case .terms:
-            StepPlaceholderView(title: "Studio terms", detail: "Read and agree to Yoyo's studio terms.")
+            TermsView(api: appState.api, baseURL: AppConfig.apiBaseURL) { [appState] in
+                await appState.refresh()
+            }
         case .join: JoinRequestView(name: appState.me?.name)
         case .requestSent: RequestSentView(name: appState.me?.name)
         case .closed: ClosedView()
