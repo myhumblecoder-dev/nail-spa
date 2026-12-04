@@ -64,6 +64,18 @@ enum ErrorCopy {
         }
     }
 
+    /// One line for every way Sign in with Apple can fail but a limit: a bad
+    /// or expired Apple token, the server not set up, the connection. Nothing
+    /// in it says which, so it reveals nothing about the account (ADR 0037)
+    /// and asks only what the person can do. Cancelling the sheet shows nothing.
+    static let signInFailed = "Sign-in didn't go through. Please try again."
+
+    /// `POST /api/v1/auth/apple` and Apple's own failures (S4.5).
+    static func signIn(_ error: Error) -> String {
+        if case .server(429, _, _)? = error as? APIError { return tooMany }
+        return signInFailed
+    }
+
     /// `terms/accept` and `GET /terms` failures.
     static func terms(_ error: Error) -> String {
         if case .server(_, "terms_changed", _)? = error as? APIError { return termsChanged }

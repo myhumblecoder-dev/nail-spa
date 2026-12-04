@@ -506,6 +506,7 @@ Lock-screen privacy: no push ever includes the address; owner message previews f
 | Lost race | Someone just booked that day. Pick another? |
 | Change/cancel on the day | Your visit is today, so please message Yoyo to change it. |
 | Terms changed while on screen | The terms were just updated. Please read them again. |
+| Sign in with Apple didn't complete (Apple's error, a token the server refuses, the connection; cancelling the sheet shows nothing; the sign-in limit shows the "lot of tries" line) | Sign-in didn't go through. Please try again. |
 | Generic network | Something went wrong on our side. Please try again. |
 | Invite: friend is level-2 trying to invite | (never shown — no entry point) |
 | Invite link can't be used (expired, used by someone else, revoked, unknown) | This invite link isn't working. Ask your friend to send you a new one. |

@@ -110,16 +110,3 @@ final class AppleSignInModel {
         }
     }
 }
-
-extension ErrorCopy {
-    /// One line for every way sign-in can fail but a limit: a bad or expired
-    /// Apple token, the server not set up, the connection. Nothing in it says
-    /// which, so it reveals nothing about the account (ADR 0037) and asks
-    /// only what the person can do.
-    static let signInFailed = "Sign-in didn't go through. Please try again."
-
-    static func signIn(_ error: Error) -> String {
-        if case .server(429, _, _)? = error as? APIError { return tooMany }
-        return signInFailed
-    }
-}
