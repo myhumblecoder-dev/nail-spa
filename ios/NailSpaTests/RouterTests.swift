@@ -204,6 +204,55 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.visitReloads, 0)
     }
 
+    // MARK: - Reloading the vouch cards (S7.6, ADR 0012)
+
+    /// A vouch ask that arrives while Visit is showing adds its card now, not
+    /// at the next launch: iOS refreshes on push, with no polling.
+    func testAVouchAskPushWhileOpenReloadsTheCardsWithoutNavigating() {
+        let r = router()
+        r.update(screen: kara)
+        r.clientTab = .messages
+        XCTAssertEqual(r.vouchPings, 0)
+
+        r.received(path: "/confirmations/conf_priya_kara")
+
+        XCTAssertEqual(r.vouchPings, 1)
+        XCTAssertEqual(r.clientTab, .messages, "a banner arriving is not a tap")
+        XCTAssertEqual(r.clientPaths, [:])
+    }
+
+    func testTappingAVouchAskOpensItAndReloadsTheCards() {
+        let r = router()
+        r.update(screen: kara)
+        r.open(path: "/m/conf_priya_kara")
+        XCTAssertEqual(r.clientTab, .visit)
+        XCTAssertEqual(r.clientPaths[.visit], [.confirmation(id: "conf_priya_kara")])
+        XCTAssertEqual(r.vouchPings, 1)
+    }
+
+    /// Answering on the confirmation screen takes that card off Visit.
+    func testAnsweringReloadsTheCards() {
+        let r = router()
+        r.update(screen: kara)
+        r.vouchAnswered()
+        XCTAssertEqual(r.vouchPings, 1)
+    }
+
+    /// The owner has no vouch cards; before stage active there is no Visit.
+    func testOnlyAnActiveClientsVouchCardsReload() {
+        let r = router()
+        r.received(path: "/confirmations/c1")
+        XCTAssertEqual(r.vouchPings, 0)
+        r.update(screen: owner)
+        r.received(path: "/confirmations/c1")
+        r.open(path: "/confirmations/c1")
+        XCTAssertEqual(r.vouchPings, 0)
+        r.update(screen: kara)
+        r.received(path: "/messages")
+        r.received(path: "/bookings/b1")
+        XCTAssertEqual(r.vouchPings, 0)
+    }
+
     // MARK: - Refreshing messages on push (S10.3, ADR 0012)
 
     /// A message push that arrives while the app is open refreshes the open
