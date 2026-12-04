@@ -7,18 +7,18 @@ import { redeemInvite } from '@/lib/invites'
 
 const NO_STORE = { 'cache-control': 'private, no-store' }
 
-// ux-design §4.1: one generic copy for every unusable link, including one
-// sent to a different number, which is only known here, after verification.
+// ux-design §4.1: one generic copy for every unusable link: unknown, expired,
+// revoked, already used by someone else, or from an inviter no longer a member.
 const NOT_VALID = {
   error: 'invite_not_valid',
   message: "This invite link isn't working. Ask your friend to send you a new one.",
 } as const
 
 /**
- * `{code}` → `200 {stage, me}`. Admits a PENDING redeemer whose verified
- * phone is the one invited, at the inviter's depth + 1. An already-admitted
- * member gets the same 200 and nothing changes. Every failure is one
- * `403 invite_not_valid` (ADR 0037, 0047, 0090).
+ * `{code}` → `200 {stage, me}`. Admits the first PENDING redeemer at the
+ * inviter's depth + 1, whoever they are (ADR 0110), and pushes Yoyo who
+ * joined via whom. An already-admitted member gets the same 200 and nothing
+ * changes. Every failure is one `403 invite_not_valid` (ADR 0037, 0047, 0090).
  */
 export async function POST(request: Request) {
   const user = await requireSignedIn(request)

@@ -6,7 +6,6 @@
 //
 // | Event                        | To     | Text       | Push | Route                     |
 // |------------------------------|--------|------------|------|---------------------------|
-// | invite                       | phone  | yes        | -    | -                         |
 // | booking_confirmed            | client | yes        | -    | -                         |
 // | booking_changed              | client | yes        | -    | -                         |
 // | reminder                     | client | yes        | yes  | /bookings/<id>            |
@@ -19,6 +18,7 @@
 // | booking_paused               | client | yes        | -    | -                         |
 // | message_from_owner           | client | if no push | yes  | /messages                 |
 // | owner_request_card           | owner  | if no push | yes  | /owner/requests/<id>      |
+// | owner_new_member             | owner  | -          | yes  | /owner/today              |
 // | owner_new_booking            | owner  | -          | yes  | /owner/calendar/<date>    |
 // | owner_booking_moved          | owner  | -          | yes  | /owner/calendar/<date>    |
 // | owner_booking_cancelled      | owner  | -          | yes  | /owner/calendar/<date>    |
@@ -27,6 +27,9 @@
 // | owner_unpaid_nudge           | owner  | if no push | yes  | /owner/today              |
 // | sign_in_added                | member | yes        | -    | -                         |
 // | owner_sign_in_added          | owner  | -          | yes  | /owner/today              |
+//
+// There is no invite text: the inviter shares the link themselves (ADR 0110),
+// so every recipient is a user id.
 //
 // A text goes only to a phone that has not replied STOP (`smsOptedOutAt`); a
 // push goes to every device token the user has. The App Review demo account
@@ -40,7 +43,7 @@
 // alone never fails the notice (lastError "opted_out", ADR 0104). Otherwise
 // it is `failed` and its channel narrowed to what is still owed, so calling
 // notify again with the same key sends only that. Inline
-// sends (confirmation, invite, Yoyo's approve/decline text) are attempted once
+// sends (confirmation, Yoyo's approve/decline text) are attempted once
 // and a failure stays visible in the ledger; scheduled jobs retry by
 // re-running their due job. The member ask and the cron's decline text are
 // also re-sent by the tick while still owed (jobs.ts, ADR 0098).
@@ -52,11 +55,9 @@ import { claim, markFailed, markSent, type NoticeChannel } from '@/lib/notices'
 import { getProviders, type PushMessage } from '@/lib/providers'
 import { appRoute, isAppRoute, link, webPath } from '@/lib/links'
 import * as copy from '@/lib/copy'
-import { normalizePhone } from '@/lib/membership'
 import type { BriefingVisit, PushCopy, StudioWithAddress } from '@/lib/copy'
 
 export type EventData = {
-  invite: { inviterName: string; expiresOn: string; code: string }
   booking_confirmed: { bookingId: string; date: string; startMinute: number; serviceName: string; priceCents: number }
   booking_changed: { date: string; startMinute: number }
   reminder: { bookingId: string; startMinute: number; serviceName: string }
@@ -69,6 +70,8 @@ export type EventData = {
   booking_paused: Record<string, never>
   message_from_owner: { text: string }
   owner_request_card: { requestId: string; requesterName: string; confirmed: number; asked: number }
+  /** First names that already passed personName, or its neutral fallbacks (invites.ts). */
+  owner_new_member: { memberId: string; memberName: string; inviterName: string }
   owner_new_booking: { clientId: string; clientName: string; date: string; startMinute: number; serviceName: string }
   owner_booking_moved: { clientId: string; clientName: string; date: string; startMinute: number }
   owner_booking_cancelled: { clientId: string; clientName: string; date: string }
@@ -120,9 +123,6 @@ const textOnly = <D>(text: (studio: StudioWithAddress, data: D) => string): Even
 })
 
 export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
-  invite: textOnly((s, d) =>
-    copy.inviteText(s, { inviterName: d.inviterName, expiresOn: d.expiresOn, link: link(webPath.invite(d.code)) })
-  ),
   booking_confirmed: textOnly((s, d) =>
     copy.bookingConfirmationText(s, { ...d, link: link(webPath.booking(d.bookingId)) })
   ),
@@ -173,6 +173,13 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
     // Its own words, as the briefing and the unpaid nudge have (ADR 0108).
     { smsFallback: (s, d) => copy.requestCardText(s, d) }
   ),
+  // Push only, no text fallback and no in-app record (ADR 0110): Today is
+  // her record. Skipped when the new member is the App Review account.
+  owner_new_member: ownerPush(
+    (_s, d) => copy.newMemberPush(d),
+    () => appRoute.ownerToday,
+    { aboutClient: (d) => d.memberId }
+  ),
   owner_new_booking: ownerPush(
     (_s, d) => copy.newBookingPush(d),
     (d) => appRoute.ownerCalendar(d.date),
@@ -222,8 +229,8 @@ export type NotifyResult =
   | { status: 'failed'; channels: Channel[]; delivered: Channel[]; error: string }
   | { status: 'skipped'; reason: SkipReason }
 
-/** A user id, or a phone that may not belong to anyone yet (an invite). */
-export type Recipient = string | { phone: string }
+/** A user id. */
+export type Recipient = string
 
 const recipientSelect = {
   id: true,
@@ -234,7 +241,7 @@ const recipientSelect = {
 } as const
 
 type Target = {
-  userId: string | null
+  userId: string
   phone: string | null
   smsOptedOutAt: Date | null
   isDemo: boolean
@@ -242,31 +249,16 @@ type Target = {
 }
 
 async function resolve(to: Recipient): Promise<Target | null> {
-  if (typeof to === 'string') {
-    const user = await prisma.user.findUnique({ where: { id: to }, select: recipientSelect })
-    return (
-      user && {
-        userId: user.id,
-        phone: user.phone,
-        smsOptedOutAt: user.smsOptedOutAt,
-        isDemo: user.isDemo,
-        devices: user.deviceTokens,
-      }
-    )
-  }
-  // Stored phones are E.164; compare and text in that form only.
-  const phone = normalizePhone(to.phone)
-  if (!phone) return null
-  // A member's opt-out (and the demo account's no-text rule) still holds when
-  // they are texted by number.
-  const user = await prisma.user.findUnique({ where: { phone }, select: recipientSelect })
-  return {
-    userId: user?.id ?? null,
-    phone,
-    smsOptedOutAt: user?.smsOptedOutAt ?? null,
-    isDemo: user?.isDemo ?? false,
-    devices: user?.deviceTokens ?? [],
-  }
+  const user = await prisma.user.findUnique({ where: { id: to }, select: recipientSelect })
+  return (
+    user && {
+      userId: user.id,
+      phone: user.phone,
+      smsOptedOutAt: user.smsOptedOutAt,
+      isDemo: user.isDemo,
+      devices: user.deviceTokens,
+    }
+  )
 }
 
 function errorText(error: unknown): string {
@@ -375,9 +367,7 @@ async function sendSms(
   try {
     const result = await getProviders().sms.sendText(target.phone!, body, key)
     if (result.optedOut) {
-      if (target.userId) {
-        await prisma.user.update({ where: { id: target.userId }, data: { smsOptedOutAt: now() } })
-      }
+      await prisma.user.update({ where: { id: target.userId }, data: { smsOptedOutAt: now() } })
       errors.push('sms: opted_out')
       return 'opted_out'
     }

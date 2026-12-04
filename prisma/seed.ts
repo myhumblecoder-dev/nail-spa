@@ -159,7 +159,7 @@ async function main() {
           { id: P.kara, name: 'Kara Lee', email: 'kara@example.com', phone: '+15555550101', depth: 1, joinedVia: 'INVITE', invitedById: P.owner, ...admitted(200) },
           { id: P.mia, name: 'Mia Chen', email: 'mia@example.com', phone: '+15555550102', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(90), ...mia },
           // Depth 2 (as an approved request): the App Review account must never be
-          // able to send an invite, which would text a number a reviewer types.
+          // able to make an invite link, which would let a reviewer bring anyone in.
           { id: P.demo, name: 'App Review', phone: '+15555550106', depth: 2, joinedVia: 'REQUEST', invitedById: null, isDemo: true, ...admitted(30) },
           { id: P.rae, status: 'REMOVED', name: 'Rae', email: 'rae@example.com', phone: '+15555550105', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(120), removedAt: ago(20 * DAY) },
           { id: P.priya, status: 'PENDING', name: 'Priya Shah', phone: '+15555550103', phoneVerifiedAt: ago(HOUR), termsAcceptedAt: ago(HOUR), termsVersion: 1 },
@@ -284,7 +284,8 @@ async function main() {
               codeHash: hashCode(DEV_INVITE_CODE),
               inviterId: P.kara,
               inviteeName: 'Nina',
-              toPhone: NINA_PHONE,
+              // Bound to nothing but the code (ADR 0110): anyone may redeem it first.
+              toPhone: '',
               createdAt: ago(HOUR),
               expiresAt: ahead(studio.inviteTtlDays * DAY - HOUR),
             },
@@ -293,7 +294,7 @@ async function main() {
               codeHash: hashCode(EXPIRED_INVITE_CODE),
               inviterId: P.kara,
               inviteeName: 'Lee Wong',
-              toPhone: '+15555550107',
+              toPhone: '',
               createdAt: ago((studio.inviteTtlDays + 3) * DAY),
               expiresAt: ago(3 * DAY),
             },
@@ -438,12 +439,12 @@ async function main() {
           ['persona_l1', 'Kara Lee (level 1)', '+15555550101', 'booked tomorrow 10:00; asked about Priya'],
           ['persona_l2', 'Mia Chen (level 2)', '+15555550102', 'two no-shows, booking paused'],
           ['persona_requester', 'Priya Shah', '+15555550103', 'request with the members'],
-          ['persona_newcomer', 'Nina', '(none yet)', 'phone step; invite is to +15555550104'],
+          ['persona_newcomer', 'Nina', '(none yet)', 'phone step, terms, then the dev invite'],
           ['persona_removed', 'Rae (removed)', '+15555550105', 'neutral removed screen'],
           ['persona_demo', 'App Review (demo)', '+15555550106', 'bookings hold no day'],
         ].map(([id, who, phone, state]) => ({ id, who, phone, state })),
       )
-      console.log(`\nDev invite (Kara → Nina): nailspa://i/${DEV_INVITE_CODE}`)
+      console.log(`\nDev invite (Kara, for Nina; first redeemer wins): nailspa://i/${DEV_INVITE_CODE}`)
       console.log(`Expired invite:           nailspa://i/${EXPIRED_INVITE_CODE}`)
       console.log('Phone code with the fake provider: 000000')
     })

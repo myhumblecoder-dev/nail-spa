@@ -3,7 +3,8 @@ import { devOnly } from '@/lib/devTools'
 import { EVENTS, notify, type NotifyEvent } from '@/lib/notify'
 
 const Body = z.object({
-  to: z.union([z.string().min(1), z.object({ phone: z.string().min(1) })]),
+  // A user id. There is no phone recipient: nothing is sent to a bare number (ADR 0110).
+  to: z.string().min(1),
   event: z.string().refine((e): e is NotifyEvent => Object.hasOwn(EVENTS, e)),
   key: z.string().min(1),
   data: z.record(z.string(), z.unknown()).default({}),

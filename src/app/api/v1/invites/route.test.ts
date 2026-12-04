@@ -12,37 +12,19 @@ vi.mock('@/lib/db', () => ({
     rateLimit: { upsert: vi.fn() },
     settings: { upsert: vi.fn() },
     user: { findUnique: vi.fn() },
-    blockedIdentity: { findMany: vi.fn() },
     invite: { create: vi.fn(), findMany: vi.fn() },
   },
 }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
-// after() callbacks are held, so a test can see what ran before the response.
+// Held, so a test can tell nothing is scheduled to run after the response.
 vi.mock('next/server', () => ({ after: vi.fn() }))
 
 const db = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 const mockNotify = vi.mocked(notify)
 const mockAfter = vi.mocked(after)
-
-/** Runs what the route scheduled with after(), as Next does once the response is sent. */
-async function runAfter() {
-  for (const [task] of mockAfter.mock.calls) await (task as () => Promise<void>)()
-  mockAfter.mockClear()
-}
-
-// Every database and send call so far, in order, by model and method.
-function callLog() {
-  const log: string[] = []
-  for (const [model, methods] of Object.entries(db)) {
-    for (const [method, fn] of Object.entries(methods as Record<string, { mock?: { calls: unknown[] } }>)) {
-      if (fn?.mock) for (let i = 0; i < fn.mock.calls.length; i++) log.push(`${model}.${method}`)
-    }
-  }
-  return [...log, ...mockNotify.mock.calls.map(() => 'notify')].sort()
-}
 
 const NOW = new Date('2026-12-01T15:00:00Z')
 const EXPIRES = new Date('2026-12-08T15:00:00Z')
@@ -71,7 +53,6 @@ beforeEach(() => {
   vi.mocked(now).mockReturnValue(NOW)
   db.settings.upsert.mockResolvedValue({ termsVersion: 1, inviteTtlDays: 7, timezone: 'America/New_York' } as never)
   db.user.findUnique.mockResolvedValue(null)
-  db.blockedIdentity.findMany.mockResolvedValue([])
   db.invite.create.mockImplementation((async ({ data }: { data: Record<string, unknown> }) => ({
     id: `inv_${++created}`,
     usedAt: null,
@@ -79,7 +60,6 @@ beforeEach(() => {
     usedById: null,
     ...data,
   })) as never)
-  mockNotify.mockResolvedValue({ status: 'sent', channels: ['sms'] })
   rateCount(1)
   as(kara)
 })
@@ -89,8 +69,8 @@ afterEach(() => {
 })
 
 describe('POST /api/v1/invites', () => {
-  it('Kara invites a friend: 201 {invite, link}, the text carries the link, only the hash is stored', async () => {
-    const res = await post({ name: 'Lee Wong', phone: '+15555550107' })
+  it('Kara makes a link for a friend: 201 {invite, link}, only the hash is stored, nothing is sent', async () => {
+    const res = await post({ name: 'Lee Wong' })
 
     expect(res.status).toBe(201)
     const body = await res.json()
@@ -101,41 +81,50 @@ describe('POST /api/v1/invites', () => {
     const code = body.link.slice('nailspa://i/'.length)
     const data = db.invite.create.mock.calls[0][0].data as Record<string, unknown>
     expect(data.codeHash).toBe(hashCode(code))
+    expect(data.toPhone).toBe('')
     expect(JSON.stringify(data)).not.toContain(code)
+    // ADR 0110: the inviter shares the link; the studio sends nothing, now or after the response.
     expect(mockNotify).not.toHaveBeenCalled()
-    expect(mockAfter).toHaveBeenCalledOnce()
-    await runAfter()
-    expect(mockNotify).toHaveBeenCalledWith({ phone: '+15555550107' }, 'invite', {
-      key: 'invite:inv_1',
-      data: { inviterName: 'Kara', expiresOn: '2026-12-08', code },
-    })
+    expect(mockAfter).not.toHaveBeenCalled()
     expect(res.headers.get('cache-control')).toBe('private, no-store')
   })
 
-  it('email-only invites are 400 phone_required', async () => {
-    const res = await post({ name: 'Lee', email: 'lee@example.com' })
-    expect(res.status).toBe(400)
-    expect(await res.json()).toMatchObject({ error: 'phone_required' })
+  // An app build that still sends {name, phone} (PR #140) gets the same
+  // answer; the phone is never stored, looked up or texted.
+  it('ignores a phone in the body, even a malformed one', async () => {
+    for (const phone of ['+15555550107', '12345', 42]) {
+      vi.clearAllMocks()
+      const res = await post({ name: 'Lee Wong', phone })
+      expect(res.status).toBe(201)
+      expect(db.invite.create.mock.calls[0][0].data).toMatchObject({ toPhone: '' })
+      expect(Object.values(db.invite.create.mock.calls[0][0].data as object)).not.toContain(phone)
+      expect(db.user.findUnique).not.toHaveBeenCalled()
+      expect(mockNotify).not.toHaveBeenCalled()
+    }
+  })
+
+  it('a missing name is 400 bad_name', async () => {
+    for (const body of [{}, { phone: '+15555550107' }, 'not json']) {
+      const res = await post(body)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({
+        error: 'bad_name',
+        message: "Enter your friend's name in letters, up to 60 characters.",
+      })
+    }
     expect(db.invite.create).not.toHaveBeenCalled()
   })
 
-  it('a malformed number is 400 bad_phone', async () => {
-    const res = await post({ name: 'Lee Wong', phone: '12345' })
-    expect(res.status).toBe(400)
-    expect(await res.json()).toMatchObject({ error: 'bad_phone', message: "That doesn't look like a mobile number." })
-  })
-
-  it('a phishing payload as the name is 400 bad_name and texts nothing', async () => {
-    const res = await post({ name: 'Lee. Your account is locked, verify at evil.example', phone: '+15555550107' })
+  it('a phishing payload as the name is 400 bad_name', async () => {
+    const res = await post({ name: 'Lee. Your account is locked, verify at evil.example' })
     expect(res.status).toBe(400)
     expect(await res.json()).toMatchObject({ error: 'bad_name' })
     expect(db.invite.create).not.toHaveBeenCalled()
-    expect(mockNotify).not.toHaveBeenCalled()
   })
 
   it('level 2 (Mia) is 403 cannot_invite, whatever the body', async () => {
     as(mia)
-    for (const body of [{ name: 'Lee Wong', phone: '+15555550107' }, {}]) {
+    for (const body of [{ name: 'Lee Wong' }, {}]) {
       const res = await post(body)
       expect(res.status).toBe(403)
       expect(await res.json()).toEqual({ error: 'cannot_invite' })
@@ -144,51 +133,9 @@ describe('POST /api/v1/invites', () => {
     expect(db.rateLimit.upsert).not.toHaveBeenCalled()
   })
 
-  it('inviting an existing client looks like any invite and sends nothing', async () => {
-    const fresh = await post({ name: 'Lee Wong', phone: '+15555550107' })
-    await runAfter()
-    db.user.findUnique.mockResolvedValue({ status: 'ACTIVE' } as never)
-    mockNotify.mockClear()
-    const existing = await post({ name: 'Mia Chen', phone: '+15555550102' })
-    await runAfter()
-
-    expect(existing.status).toBe(fresh.status)
-    const [a, b] = [await fresh.json(), await existing.json()]
-    expect(Object.keys(b).sort()).toEqual(Object.keys(a).sort())
-    expect(Object.keys(b.invite).sort()).toEqual(Object.keys(a.invite).sort())
-    expect(b.invite.state).toBe('sent')
-    expect(mockNotify).not.toHaveBeenCalled()
-  })
-
-  // Review of PR #106: the response must not wait on anything that depends on
-  // whose number it is, or its timing would tell a member's number apart.
-  it('before the response, a new number and a member, removed or blocked number cost exactly the same calls', async () => {
-    const before = async (setup: () => void, phone: string) => {
-      vi.clearAllMocks()
-      setup()
-      const res = await post({ name: 'Lee Wong', phone })
-      expect(res.status).toBe(201)
-      expect(mockAfter).toHaveBeenCalledOnce()
-      const log = callLog()
-      mockAfter.mockClear()
-      return log
-    }
-    const fresh = await before(() => db.user.findUnique.mockResolvedValue(null), '+15555550107')
-    const member = await before(() => db.user.findUnique.mockResolvedValue({ status: 'ACTIVE' } as never), '+15555550102')
-    const removed = await before(() => db.user.findUnique.mockResolvedValue({ status: 'REMOVED' } as never), '+15555550105')
-    const blocked = await before(
-      () => db.blockedIdentity.findMany.mockResolvedValue([{ kind: 'phone', valueHmac: 'x' }] as never),
-      '+15555550199'
-    )
-    expect(fresh).toEqual(['invite.create', 'rateLimit.upsert', 'settings.upsert', 'settings.upsert'])
-    expect(member).toEqual(fresh)
-    expect(removed).toEqual(fresh)
-    expect(blocked).toEqual(fresh)
-  })
-
   it('the 11th invite in a day is 429, counted per user', async () => {
     rateCount(11)
-    const res = await post({ name: 'Lee Wong', phone: '+15555550107' })
+    const res = await post({ name: 'Lee Wong' })
     expect(res.status).toBe(429)
     expect(await res.json()).toMatchObject({ error: 'too_many_invites' })
     expect(db.rateLimit.upsert.mock.calls[0][0]).toMatchObject({
@@ -199,9 +146,9 @@ describe('POST /api/v1/invites', () => {
 
   it('is 401 signed out and 403 before admission', async () => {
     mockAuthenticate.mockResolvedValue(null)
-    expect((await post({ name: 'Lee Wong', phone: '+15555550107' })).status).toBe(401)
+    expect((await post({ name: 'Lee Wong' })).status).toBe(401)
     as(nina)
-    expect((await post({ name: 'Lee Wong', phone: '+15555550107' })).status).toBe(403)
+    expect((await post({ name: 'Lee Wong' })).status).toBe(403)
     expect(db.invite.create).not.toHaveBeenCalled()
   })
 })

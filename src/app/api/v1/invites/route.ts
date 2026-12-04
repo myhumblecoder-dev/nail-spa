@@ -1,16 +1,13 @@
-import { after } from 'next/server'
 import { requireMember } from '@/lib/authz'
 import { now } from '@/lib/clock'
 import { hit } from '@/lib/rateLimit'
 import { canInvite } from '@/lib/membership'
 import { inviteDto } from '@/lib/dto'
-import { INVITE_CREATE_LIMIT, createInvite, listInvites, parseInviteBody, sendInviteText } from '@/lib/invites'
+import { INVITE_CREATE_LIMIT, createInvite, listInvites, parseInviteBody } from '@/lib/invites'
 
 const NO_STORE = { 'cache-control': 'private, no-store' }
 
 const BODY_MESSAGES = {
-  phone_required: "Enter your friend's mobile number.",
-  bad_phone: "That doesn't look like a mobile number.",
   bad_name: "Enter your friend's name in letters, up to 60 characters.",
 } as const
 
@@ -25,10 +22,10 @@ export async function GET(request: Request) {
 }
 
 /**
- * `{name, phone}` → `201 {invite, link}`. Texts the link to the friend and
- * returns it once for the share sheet. Inviting someone who is already a
- * member answers exactly the same and texts nothing (ADR 0037). Level 2 is
- * refused before anything else is looked at (ADR 0002, 0066).
+ * `{name}` → `201 {invite, link}`. Returns the single-use link once, for the
+ * app's share sheet; the studio sends nothing (ADR 0110). A `phone` in the
+ * body is ignored. Level 2 is refused before anything else is looked at
+ * (ADR 0002, 0066).
  */
 export async function POST(request: Request) {
   const user = await requireMember(request)
@@ -54,10 +51,5 @@ export async function POST(request: Request) {
 
   const result = await createInvite(user, body, at)
   if (!result.ok) return Response.json({ error: result.error }, { status: 403, headers: NO_STORE })
-  // Whether the number may be texted, and the send itself, happen after the
-  // response for every invite alike: neither the lookup nor a provider's
-  // latency can then tell the inviter whose number it is (ADR 0037, 0090).
-  const { text } = result
-  after(() => sendInviteText(text))
   return Response.json({ invite: inviteDto(result.invite, at), link: result.link }, { status: 201, headers: NO_STORE })
 }

@@ -38,17 +38,6 @@ const say = (studio: StudioNames, text: string) => `${studio.studioName}: ${text
 
 // ---- SMS (ux-design §6.1) ---------------------------------------------------
 
-/**
- * ux-design §6.1 has the invite starting with the inviter's name; ADR 0049
- * (every text starts with the studio name) wins, so the studio name leads.
- */
-export function inviteText(studio: StudioNames, v: { inviterName: string; expiresOn: string; link: string }): string {
-  return say(
-    studio,
-    `${v.inviterName} invited you to book nails with ${studio.ownerName}. Your personal link (expires ${formatStudioDate(v.expiresOn)}): ${v.link}`
-  )
-}
-
 export function bookingConfirmationText(
   studio: StudioNames,
   v: { date: string; startMinute: number; serviceName: string; priceCents: number; link: string }
@@ -162,6 +151,15 @@ export function requestCardText(
 
 export function requestCardPush(v: { requesterName: string; confirmed: number; asked: number }): PushCopy {
   return { title: 'New request', body: `${v.requesterName} — ${v.confirmed} of ${v.asked} confirmed. Tap to decide.` }
+}
+
+/**
+ * ux-design §6.2, ADR 0110 (Q5): who came in through an invite, and via whom.
+ * The caller passes first names that already passed personName (invites.ts),
+ * or its neutral fallbacks, so they are used as given.
+ */
+export function newMemberPush(v: { memberName: string; inviterName: string }): PushCopy {
+  return { title: 'New member', body: `${v.memberName}, via ${v.inviterName}` }
 }
 
 export function newBookingPush(v: { clientName: string; date: string; startMinute: number; serviceName: string }): PushCopy {

@@ -17,7 +17,6 @@ const link = 'nailspa://bookings/bk_1'
 // Every SMS in ux-design §6.1 that the studio sends (the code text is Twilio
 // Verify's own template, ADR 0049), built with sample variables.
 const sms: Record<string, string> = {
-  invite: copy.inviteText(studio, { inviterName: 'Kara Lee', expiresOn: '2026-12-04', link: 'nailspa://i/ABC' }),
   bookingConfirmation: copy.bookingConfirmationText(studio, {
     date: '2026-12-04',
     startMinute: 630,
@@ -59,6 +58,7 @@ const push: Record<string, copy.PushCopy> = {
   memberAsk: copy.memberAskPush({ requesterName: 'Kara Lee' }),
   cancelledByOwner: copy.cancelledByOwnerPush(studio, { date: '2026-12-04' }),
   ownerSignInAdded: copy.ownerSignInAddedPush(studio),
+  newMember: copy.newMemberPush({ memberName: 'Lee', inviterName: 'Kara' }),
 }
 
 describe('SMS copy (ux-design §6.1)', () => {
@@ -79,9 +79,6 @@ describe('SMS copy (ux-design §6.1)', () => {
   })
 
   it('reads exactly as agreed', () => {
-    expect(sms.invite).toBe(
-      "Yoyo's: Kara Lee invited you to book nails with Yoyo. Your personal link (expires Fri 4 Dec): nailspa://i/ABC"
-    )
     expect(sms.bookingConfirmation).toBe(
       "Yoyo's: you're booked for Fri 4 Dec at 10:30am — Gel manicure, $45. We'll text the address the day before. Change or cancel: nailspa://bookings/bk_1"
     )
@@ -190,6 +187,7 @@ describe('push copy (ux-design §6.2)', () => {
 
   it('reads exactly as agreed', () => {
     expect(push.requestCard).toEqual({ title: 'New request', body: 'Jamie Ortiz — 1 of 2 confirmed. Tap to decide.' })
+    expect(push.newMember).toEqual({ title: 'New member', body: 'Lee, via Kara' })
     expect(push.newBooking).toEqual({ title: 'New booking', body: 'Jamie · Fri 4 Dec, 10:30am · Gel manicure' })
     expect(push.bookingMoved).toEqual({ title: 'Booking moved', body: 'Jamie moved to Sat 5 Dec, 11:00am' })
     expect(push.ownerCancellation).toEqual({ title: 'Cancelled', body: "Jamie cancelled Fri 4 Dec. That day's open again." })

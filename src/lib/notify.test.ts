@@ -314,33 +314,6 @@ describe('notify: channels', () => {
     expect(push.body).not.toContain(settings.address)
     expect(push.route).toBe('/bookings/b1')
   })
-
-  it('texts a phone that is not a user yet (an invite)', async () => {
-    db.user.findUnique.mockResolvedValue(null)
-
-    const result = await notify(
-      { phone: '+15555550104' },
-      'invite',
-      { key: 'invite:inv1', data: { inviterName: 'Kara Lee', expiresOn: '2026-12-09', code: 'ABC' } }
-    )
-
-    expect(result.status).toBe('sent')
-    expect(list({ to: '+15555550104' })[0].body).toBe(
-      'Nail Spa: Kara Lee invited you to book nails with Yoyo. Your personal link (expires Wed 9 Dec): nailspa://i/ABC'
-    )
-    expect(db.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { phone: '+15555550104' } }))
-  })
-
-  it('does not text a phone that has opted out, even before it is a member', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date() } as never)
-
-    await expect(
-      notify({ phone: '+15555550101' }, 'invite', {
-        key: 'invite:inv1',
-        data: { inviterName: 'Mia', expiresOn: '2026-12-09', code: 'ABC' },
-      })
-    ).resolves.toEqual({ status: 'skipped', reason: 'no_channel' })
-  })
 })
 
 describe('notify: the App Review demo account is never texted', () => {
@@ -368,42 +341,55 @@ describe('notify: the App Review demo account is never texted', () => {
     expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
     expect(sendText).not.toHaveBeenCalled()
   })
+})
 
-  it('does not text the demo number when addressed by phone', async () => {
-    db.user.findUnique.mockResolvedValue({ ...demo } as never)
-
-    await expect(
-      notify({ phone: '+15555550106' }, 'invite', {
-        key: 'invite:d',
-        data: { inviterName: 'Kara', expiresOn: '2026-12-09', code: 'X' },
-      })
-    ).resolves.toEqual({ status: 'skipped', reason: 'demo' })
-    expect(sendText).not.toHaveBeenCalled()
+// ADR 0110: invites are links the inviter shares; the studio sends nothing.
+describe('notify: no invite text', () => {
+  it('has no invite event', () => {
+    expect(Object.hasOwn(EVENTS, 'invite')).toBe(false)
   })
 })
 
-describe('notify: phone recipients are normalised', () => {
-  it('looks up and texts the E.164 form', async () => {
-    db.user.findUnique.mockResolvedValue(null)
+describe('notify: owner_new_member (ADR 0110, Q5)', () => {
+  const ownerWithDevice = { ...owner, deviceTokens: [{ token: 'tok-owner', apnsEnv: 'sandbox' }] }
+  const data = { memberId: 'u_lee', memberName: 'Lee', inviterName: 'Kara' }
 
-    await notify({ phone: '(555) 555-0104' }, 'invite', {
-      key: 'invite:n',
-      data: { inviterName: 'Kara Lee', expiresOn: '2026-12-09', code: 'ABC' },
-    })
+  it('pushes Yoyo "New member: Lee, via Kara", routed to Today, and never texts', async () => {
+    db.user.findFirst.mockResolvedValue({ id: owner.id } as never)
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'u_lee' ? { isDemo: false } : ownerWithDevice) as never)
 
-    expect(db.user.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { phone: '+15555550104' } }))
-    expect(list({ to: '+15555550104' })).toHaveLength(1)
+    const result = await notifyOwner('owner_new_member', { key: 'owner-new-member:inv1', data })
+
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
+    expect(claim).toHaveBeenCalledWith('owner-new-member:inv1', 'push')
+    const [push] = list({ to: 'tok-owner' })
+    expect(push).toMatchObject({ kind: 'push', body: 'New member: Lee, via Kara', route: '/owner/today' })
+    expect(sendText).not.toHaveBeenCalled()
   })
 
-  it('a phone that does not normalise is skipped without a lookup or a claim', async () => {
-    await expect(
-      notify({ phone: 'not a phone' }, 'invite', {
-        key: 'invite:bad',
-        data: { inviterName: 'Kara', expiresOn: '2026-12-09', code: 'X' },
-      })
-    ).resolves.toEqual({ status: 'skipped', reason: 'no_recipient' })
-    expect(db.user.findUnique).not.toHaveBeenCalled()
-    expect(claim).not.toHaveBeenCalled()
+  it('is push only: Yoyo with no device gets no text fallback', async () => {
+    db.user.findFirst.mockResolvedValue({ id: owner.id } as never)
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'u_lee' ? { isDemo: false } : { ...owner, deviceTokens: [] }) as never)
+
+    await expect(notifyOwner('owner_new_member', { key: 'owner-new-member:inv2', data })).resolves.toEqual({
+      status: 'skipped',
+      reason: 'no_channel',
+    })
+    expect(sendText).not.toHaveBeenCalled()
+  })
+
+  it('is skipped when the new member is the App Review demo account', async () => {
+    db.user.findFirst.mockResolvedValue({ id: owner.id } as never)
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'u_lee' ? { isDemo: true } : ownerWithDevice) as never)
+
+    await expect(notifyOwner('owner_new_member', { key: 'owner-new-member:inv3', data })).resolves.toEqual({
+      status: 'skipped',
+      reason: 'demo',
+    })
+    expect(sendPush).not.toHaveBeenCalled()
   })
 })
 
@@ -704,7 +690,6 @@ describe('notify: messages (ADR 0093)', () => {
 
 // One sample per event, so the route check below covers the whole table.
 const samples: { [E in NotifyEvent]: EventData[E] } = {
-  invite: { inviterName: 'Kara Lee', expiresOn: '2026-12-09', code: 'ABC' },
   booking_confirmed: { bookingId: 'b1', date: '2026-12-04', startMinute: 600, serviceName: 'Gel manicure', priceCents: 4500 },
   booking_changed: { date: '2026-12-05', startMinute: 660 },
   reminder: { bookingId: 'b1', startMinute: 600, serviceName: 'Gel manicure' },
@@ -717,6 +702,7 @@ const samples: { [E in NotifyEvent]: EventData[E] } = {
   booking_paused: {},
   message_from_owner: { text: 'See you soon' },
   owner_request_card: { requestId: 'r1', requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 },
+  owner_new_member: { memberId: 'persona_l1', memberName: 'Lee', inviterName: 'Kara' },
   owner_new_booking: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-04', startMinute: 600, serviceName: 'Gel manicure' },
   owner_booking_moved: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-05', startMinute: 660 },
   owner_booking_cancelled: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-04' },
