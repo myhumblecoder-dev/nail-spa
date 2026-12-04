@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { after } from 'next/server'
 import { POST } from './route'
 import { prisma } from '@/lib/db'
+import { lockLiveUser } from '@/lib/liveUser'
 import { authenticate } from '@/lib/apiAuth'
 import { now } from '@/lib/clock'
 import { notify } from '@/lib/notify'
@@ -11,6 +12,7 @@ import { identityHmac } from '@/lib/blocklist'
 // byte-for-byte comparison below covers every outcome end to end.
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: vi.fn(),
     settings: { upsert: vi.fn() },
     joinRequest: { findUnique: vi.fn(), create: vi.fn() },
     user: { findMany: vi.fn() },
@@ -19,6 +21,8 @@ vi.mock('@/lib/db', () => ({
     rateLimit: { upsert: vi.fn() },
   },
 }))
+// The share-locked liveness check is proven on Postgres (src/lib/deletion.db.test.ts).
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
@@ -47,6 +51,8 @@ let deferred: (() => unknown)[] = []
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
+  vi.mocked(lockLiveUser).mockResolvedValue(true)
   vi.stubEnv('IDENTITY_HMAC_KEY', 'test-identity-key')
   rateCount = 1
   deferred = []

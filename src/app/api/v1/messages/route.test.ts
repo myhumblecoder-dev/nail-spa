@@ -92,6 +92,13 @@ describe('POST /api/v1/messages', () => {
     )
   })
 
+  it('is 401 signed_out when the account was deleted while the post was in flight (review of PR #132)', async () => {
+    vi.mocked(postClientMessage).mockResolvedValue(null)
+    const res = await post({ body: 'hi' })
+    expect(res.status).toBe(401)
+    await expect(res.json()).resolves.toEqual({ error: 'signed_out' })
+  })
+
   it('takes up to 2000 characters, trimmed', async () => {
     expect((await post({ body: `  ${'x'.repeat(2000)}  ` })).status).toBe(201)
     expect(postClientMessage).toHaveBeenCalledWith(expect.anything(), 'x'.repeat(2000))

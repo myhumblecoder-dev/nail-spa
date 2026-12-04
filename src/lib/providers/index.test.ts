@@ -7,6 +7,8 @@ import { fakeLlm } from './fake/llm'
 import { anthropicLlm } from './anthropic'
 import { twilioSms } from './twilioSms'
 import { twilioVerify } from './twilioVerify'
+import { appleRevoke } from './appleRevoke'
+import { fakeAppleRevoke } from './fake/appleRevoke'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -71,6 +73,16 @@ describe('selectProviders', () => {
       expect(p.verify).toBe(twilioVerify)
       expect(p.sms).toBe(twilioSms)
     }
+  })
+
+  it('Apple token revocation is fake by default outside production, real in it (S12.1)', () => {
+    expect(selectProviders(dev).appleRevoke).toBe(fakeAppleRevoke)
+    expect(selectProviders(prod).appleRevoke).toBe(appleRevoke)
+    expect(selectProviders({ ...dev, APPLE_REVOKE_PROVIDER: 'apple' }).appleRevoke).toBe(appleRevoke)
+    expect(() => selectProviders({ ...prod, APPLE_REVOKE_PROVIDER: 'fake' })).toThrow(
+      'fake Apple revoke provider is not allowed in production'
+    )
+    expect(() => selectProviders({ ...dev, APPLE_REVOKE_PROVIDER: 'appel' })).toThrow(/APPLE_REVOKE_PROVIDER/)
   })
 
   it('the real LLM is the Anthropic provider (S7.3)', () => {

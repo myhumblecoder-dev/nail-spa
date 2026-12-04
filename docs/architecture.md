@@ -401,8 +401,8 @@ for an error code the app knows, it shows its own copy from `ErrorCopy.swift`
 | `POST /api/auth/{apple,google}/callback` | — (web) | Verify `id_token`, set the session cookie (`sessionCookie`), 303 back |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear cookie) |
 | `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, phoneMasked, isDemo, bookingPaused}` (`meDto`; `phoneMasked` like `•••-•••-0101`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`) |
-| `PATCH /api/v1/me` | S | Change name |
-| `DELETE /api/v1/me` | S | Delete account; body `{confirm: "DELETE"}` (Roughly) |
+| `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60, the phone step's rule) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. A phone change is `phone/start` + `phone/check` |
+| `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1), clearing the session cookie on the website. `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked in `after()`, once the answer is sent, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
 | `POST /api/v1/phone/start` | S | `{phone}` (US only) → Twilio Verify send, `200 {sent: true}` for every well-formed number; `400 bad_phone` for malformed input only; any limit → one `429 too_many_codes` (§8.1) |
 | `POST /api/v1/phone/check` | S | `{phone, code, name}` (name text-safe per `personName`, 1–60; [ADR 0090](adrs/0090-invite-redeem-transaction-and-who-gets-the-text.md)) → `200 {me}`; sets `phone`, `phoneVerifiedAt`, `name`; also a later phone change. Owner bootstrap (§2.5), linking (§2.4): after a link `{token, expires, me}` for the app, the session cookie for the website. `400 bad_code` / `code_expired` / `bad_phone` / `bad_name`, `429 too_many_codes` (our limits, or Twilio's per-code guess limit), `409 phone_in_use`, `403 phone_unavailable` (an admitted member typing a blocked number); a blocked number gives a `PENDING` caller `me.stage "removed"` ([ADR 0086](adrs/0086-phone-step-outcomes-and-attempt-limits.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
@@ -435,7 +435,7 @@ for an error code the app knows, it shows its own copy from `ErrorCopy.swift`
 | `PATCH /api/v1/bookings/[id]` | C | Any of `{serviceId, date, startMinute}` → `200 {booking}`; the old day stays held until the new one is won. Moving never counts the visit itself against `maxUpcoming`. Not mine or missing → `404 not_found`; today → `409 same_day_change`; cancelled/past → `409 not_changeable` ([ADR 0077](adrs/0077-client-booking-writes-keys-and-upcoming.md)) |
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
-| `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden` |
+| `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden`; an account deleted while the post was in flight → `401 signed_out` |
 | `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
 
 ### Owner (`/api/v1/owner/*`, all `requireOwner`)
@@ -491,7 +491,9 @@ The invariants that matter:
   its tests cover the bound.
 - `invitedById` is permanent and owner-only. For an invite it is the inviter.
   For an **approved request** it is the **first member who confirmed YES**
-  (earliest `respondedAt`), with `joinedVia = REQUEST`, so the tree has no
+  (earliest `respondedAt`, a tie going to the lower `JoinConfirmation.id`;
+  the request card's `confirmedBy` uses the same order, `byFirstAnswer` in
+  `src/lib/requestCard.ts`), with `joinedVia = REQUEST`, so the tree has no
   orphans; Yoyo's UI shows "via request (confirmed by Kara Lee)". If nobody
   confirmed and Yoyo approves anyway, it is `null` and the UI shows "via
   request" ([ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)).
@@ -503,6 +505,24 @@ The invariants that matter:
   nameless row; the tree keeps its shape. This satisfies App Store 5.1.1(v)
   (personal data removed) without `SetNull` silently erasing who invited whom.
   `Booking.client` is `onDelete: Restrict` so a hard delete fails loudly.
+  `src/lib/deletion.ts` (`deleteAccount(userId, now, {appleAuthorizationCode})`)
+  does it in one transaction under the phone-claim lock and the user's row
+  lock. It also deletes the person's own join request and clears the note on
+  their vouch answers (the YES/NO stays), clears `phoneVerifiedAt` and
+  `smsOptedOutAt`, and unbinds the invite they redeemed (`toPhone ""`,
+  `usedById null`, still used; `inviteeName`, the inviter's label, stays).
+  Other members' unredeemed invites to the number are left to expire. The
+  number is then free: whoever verifies it next is a new person, so a
+  declined requester can request again (only removal blocks a number). Writes
+  that add something of a user's (messages, devices, vouch answers, join
+  requests) share-lock the user row and refuse a `DELETED` one
+  (`src/lib/liveUser.ts`), so nothing lands on the tombstone after the wipe.
+  Upcoming means what removal cancels (`BOOKED`, not yet
+  started), through `bookingService.cancelForRemoval`; Yoyo gets the usual
+  "Cancelled" push for each after the commit. `BlockedIdentity` rows are never
+  touched. The owner can't delete herself (`owner_cannot_delete`): the
+  bootstrap is inert once an owner existed, so the studio would have none
+  ([ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)).
 - One `JoinRequest` per user, ever (`requesterId @unique`).
 
 ### 5.2 Booking
@@ -946,7 +966,7 @@ iOS-only costly endpoint ever appears.
 | `CRON_SECRET` | Vercel sends it as the cron bearer. |
 | `TWILIO_*` | Account SID, auth token (or API key), Verify service SID, Messaging Service SID. |
 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). |
-| `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5). |
+| `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`; client = `AUTH_APPLE_BUNDLE_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5, `src/lib/providers/appleRevoke.ts`). Missing in production: each deletion still succeeds and records the revoke as `failed` / `not_configured`. |
 | `ANTHROPIC_API_KEY` | |
 
 Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
@@ -971,7 +991,7 @@ or rename needs a written plan and the owner's OK.
   `notify(userId | {phone}, event, {key, data})` → push to each device token
   (APNs env per token), text if the event is text-worthy and `smsOptedOutAt` is
   null. Owner alerts are push (and text only for the request card, the
-  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md); the nudge and the briefing texts have their own words, [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)), and none is sent about the demo account.
+  briefing and the unpaid nudge if she has no device, [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md); the nudge and the briefing texts have their own words, [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md), and so does the request card's, [ADR 0108](adrs/0108-request-card-text-in-its-own-words.md)), and none is sent about the demo account.
   Yoyo's message reply is a push, or a short "replied to your message" text
   when the client has no device ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)); the
   demo account itself is never texted. The
@@ -1120,6 +1140,15 @@ first. Session token in the Keychain,
   Sign in with Apple **key** (`.p8`, does not expire — it is the *client secret*
   JWT that expires, and we mint it per call). Web-only Apple users: revoke is
   best-effort. Confirm against current App Review guidance in M5.
+  Built (S12.1, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)):
+  the revoke runs in `after()`, once the deletion has committed and the
+  answer is sent, only for a user with an Apple `Account`; it exchanges the
+  code at `/auth/token` and revokes the refresh token at `/auth/revoke`. Its
+  outcome is one `Notice` row (`apple-revoke:<userId>`, channel `apple`,
+  `sent` or `failed` with an error code such as `no_code` or
+  `token_invalid_grant`, never the code). A failure never blocks or undoes
+  the deletion and is not retried: the code is single-use, so a failure is
+  written with `attempts = MAX_ATTEMPTS` and `retryable()` never lists it.
 - `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
   name, email, phone number, user content (messages), customer support. Declare
   `UserDefaults` (`CA92.1`) only if it is used. Must match App Store Connect's
@@ -1152,7 +1181,7 @@ first. Session token in the Keychain,
 | Pure rules | Vitest | `membership.ts` (stages, depth, canInvite), `availability.ts` (slots, end-by-14:00, window from tomorrow), `studioTime.ts` (DST), `nameMatch.ts`, `rates()`, invite hashing |
 | Routes | Vitest, `vi.mock('@/lib/db')` / `vi.mock('@/lib/apiAuth')` (Roughly `devices/route.test.ts` pattern) | 401/403/404 shapes, body never chooses the owner of a write, `409 day_taken` on `P2002`, no-enumeration responses identical |
 | Leak guards | Vitest | Every `owner/**/route.ts` handler calls `requireOwner`; client DTO keys exclude owner fields |
-| Database | Local Docker Postgres, opt-in (`pnpm test:db`) | The `dayHold` unique index under two concurrent inserts — the one invariant a mock cannot prove |
+| Database | Real Postgres (`pnpm test:db`): the local Docker one, and a service container in CI's `db` job | What a mock cannot prove: the `dayHold` unique index under concurrent inserts, the phone-claim advisory lock, owner bootstrap, cron jobs and reminders on real rows |
 | Guards | Vitest | Dev routes 404 in production; fake providers refused in production; seed refuses non-localhost |
 | iOS unit | XCTest | Route parsing, stage → screen, slot/date formatting in the studio zone, `APIClient` against a stub `URLProtocol` |
 | iOS end to end | XCUITest against the local stack (§14.8) | One smoke test per flow, via `scripts/ios-test.sh ui` |
@@ -1163,7 +1192,12 @@ CI (mirrors Roughly):
   both; `paths-ignore: ios/**, .github/workflows/ios.yml`; Node 24, pnpm from
   `packageManager`, dummy `DATABASE_URL` for `prisma generate`; runs
   `pnpm install --frozen-lockfile`, `lint`, `build`, `typecheck`,
-  `pnpm exec vitest run` (not `pnpm test -- --run`; Roughly lesson).
+  `pnpm exec vitest run` (not `pnpm test -- --run`; Roughly lesson). A
+  second job, `db` (ADR 0106), runs beside it on the same triggers: a
+  `postgres:16` service container with a healthcheck, a literal `localhost`
+  `DATABASE_URL` checked by `assertLocalDatabase` before anything runs, dummy
+  CI-only values for the variables the tests read (no secrets, no Vercel or
+  Neon URL), then `pnpm db:push`, `pnpm db:seed`, `pnpm test:db`.
 - `.github/workflows/ios.yml` — the exact inverse paths, plus
   `scripts/ios-test.sh` (it drives the job); `macos-26`; `brew install
   xcodegen`, then `scripts/ios-test.sh unit` (`xcodegen generate`, the first
@@ -1179,6 +1213,7 @@ CI (mirrors Roughly):
 
 ```bash
 pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run
+pnpm test:db                  # also run by CI's db job; against your own database
 scripts/ios-test.sh unit      # every iOS change
 scripts/ios-test.sh ui        # iOS flow changes, and API changes a flow uses
 ```
@@ -1436,9 +1471,10 @@ Anthropic SDK directly.
 | Texts | `sendText(phone, body, key)` | Twilio Messaging Service (`providers/twilioSms.ts`, REST via `fetch`) | Console + dev outbox |
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
 | AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage`, recorded as the model it sent (`LLM_MODEL`) |
+| Apple revoke | `revoke(authorizationCode, now)` → `{ok, error?}`, never throws | Apple's `/auth/token` + `/auth/revoke` (`providers/appleRevoke.ts`, `fetch`, client secret minted per call) | Dev outbox entry of kind `revoke`; the code `fail` answers `token_invalid_grant`, so the failure path runs locally |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
-Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER` = `fake` | real):
+Selection (`SMS_PROVIDER`, `PUSH_PROVIDER`, `LLM_PROVIDER`, `APPLE_REVOKE_PROVIDER` = `fake` | real):
 default is **fake when `NODE_ENV !== 'production'`**, real otherwise. In
 production a `fake` value **throws at startup** — a misconfigured production
 must fail loudly, not text nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
@@ -1446,9 +1482,9 @@ fake. Locally each real provider can be switched on singly (e.g.
 `SMS_PROVIDER=twilio` with a test number) to check that integration.
 
 In code: `getProviders()` from `src/lib/providers/index.ts` returns
-`{verify, sms, push, llm}`, chosen once when the module loads.
+`{verify, sms, push, llm, appleRevoke}`, chosen once when the module loads.
 `SMS_PROVIDER` covers both phone codes and texts (both are Twilio); the real
-values are `twilio`, `apns` and `anthropic`, and any other value throws rather
+values are `twilio`, `apns`, `anthropic` and `apple`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
 value refuses to start. A real provider missing its variables only warns at

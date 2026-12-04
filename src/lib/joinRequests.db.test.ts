@@ -338,6 +338,66 @@ describe("Yoyo's decision (Postgres, S7.4, ADRs 0070, 0090, 0097)", () => {
     expect(await request(r.id)).toEqual({ status: 'CONFIRMING', decidedAt: null })
   })
 
+  it('two YES answers in the same instant: invitedBy and the card both name the lower confirmation id (#117)', async () => {
+    const u = await requester()
+    decideSeq += 1
+    const id = `${RUN}-decide-${decideSeq}`
+    const at = new Date(NOW.getTime() + HOUR)
+    // Stored, and created, higher id first: neither row order nor createdAt may decide the tie.
+    await prisma.joinRequest.create({
+      data: {
+        id,
+        requesterId: u.id,
+        status: 'WITH_OWNER',
+        nameGiven: 'Test Requester',
+        phraseOk: true,
+        createdAt: NOW,
+        deadlineAt: new Date(NOW.getTime() + timeoutHours * HOUR),
+      },
+    })
+    await prisma.joinConfirmation.create({
+      data: { id: `${id}-z`, requestId: id, namedAs: 'Philippa Quenby', memberId: laterMemberId, answer: 'YES', respondedAt: at, createdAt: NOW },
+    })
+    await prisma.joinConfirmation.create({
+      data: { id: `${id}-a`, requestId: id, namedAs: MEMBER_NAME, memberId, answer: 'YES', respondedAt: at, createdAt: new Date(NOW.getTime() + 1) },
+    })
+
+    // No stored card yet, so this is the card as computed from the rows.
+    expect((await getOwnerRequest(id, LATER))!.facts.confirmedBy).toEqual({ id: memberId, name: MEMBER_NAME })
+    expect(await decideRequest(id, 'approve', LATER)).toMatchObject({ ok: true })
+    expect((await user(u.id)).invitedById).toBe(memberId)
+  })
+
+  it('a confirmer who has since deleted her account still becomes invitedBy: the tombstone keeps her id (ADR 0070)', async () => {
+    const gone = await prisma.user.create({
+      data: { id: `${RUN}-member-gone`, status: 'ACTIVE', role: 'CLIENT', name: 'Gwendolyn Arbuthnot', depth: 1 },
+    })
+    const u = await requester()
+    decideSeq += 1
+    const id = `${RUN}-decide-${decideSeq}`
+    await prisma.joinRequest.create({
+      data: {
+        id,
+        requesterId: u.id,
+        status: 'WITH_OWNER',
+        nameGiven: 'Test Requester',
+        phraseOk: true,
+        createdAt: NOW,
+        deadlineAt: new Date(NOW.getTime() + timeoutHours * HOUR),
+        confirmations: {
+          create: [{ namedAs: 'Gwen A.', memberId: gone.id, answer: 'YES', respondedAt: new Date(NOW.getTime() + HOUR) }],
+        },
+      },
+    })
+    // What deleteAccount leaves (src/lib/deletion.ts): the row, nameless, DELETED.
+    await prisma.user.update({ where: { id: gone.id }, data: { status: 'DELETED', name: null, phone: null } })
+
+    // The card falls back to the name the requester typed.
+    expect((await getOwnerRequest(id, LATER))!.facts.confirmedBy).toEqual({ id: gone.id, name: 'Gwen A.' })
+    expect(await decideRequest(id, 'approve', LATER)).toMatchObject({ ok: true })
+    expect((await user(u.id)).invitedById).toBe(gone.id)
+  })
+
   it('FILTERED, and FILTERED declined at the deadline: never listed, never shown, never decided', async () => {
     const filtered = await withOwner('FILTERED')
     const lapsed = await withOwner('FILTERED')

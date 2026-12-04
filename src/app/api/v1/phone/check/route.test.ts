@@ -177,6 +177,49 @@ describe('POST /api/v1/phone/check', () => {
     expect((await res.json()).error).toBe('phone_unavailable')
   })
 
+  describe('a phone change by an admitted member (S12.1, ADR 0033)', () => {
+    const kara = { id: 'persona_l1', status: 'ACTIVE', role: 'CLIENT', name: 'Kara Lee', phone: '+15555550101', phoneVerifiedAt: NOW }
+    const change = { phone: '+15555550111', code: '000000', name: 'Kara Lee' }
+
+    beforeEach(() => {
+      mockAuthenticate.mockResolvedValue({ user: kara, via: 'bearer' } as never)
+      mockClaim.mockResolvedValue({ kind: 'verified', userId: 'persona_l1' })
+      mockPrisma.user.findUnique.mockResolvedValue({ ...karaRow, phone: '+15555550111' } as never)
+    })
+
+    it('re-verifies with the code: her phone is the new number and she stays active', async () => {
+      const res = await post(change)
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({
+        me: expect.objectContaining({ id: 'persona_l1', stage: 'active', phoneMasked: '•••-•••-0111' }),
+      })
+      expect(checkVerification).toHaveBeenCalledWith('+15555550111', '000000')
+      expect(mockClaim).toHaveBeenCalledWith(expect.objectContaining({ userId: 'persona_l1', phone: '+15555550111' }))
+    })
+
+    it('a wrong code changes nothing and reads the same as for anyone', async () => {
+      checkVerification.mockResolvedValue({ approved: false })
+      const res = await post({ ...change, code: '123456' })
+      expect(res.status).toBe(400)
+      expect((await res.json()).error).toBe('bad_code')
+      expect(mockClaim).not.toHaveBeenCalled()
+    })
+
+    it("another live member's number: 409 phone_in_use; a blocked one: 403 phone_unavailable (ADR 0086)", async () => {
+      mockClaim.mockResolvedValueOnce({ kind: 'in_use' }).mockResolvedValueOnce({ kind: 'unavailable' })
+      expect((await post({ ...change, phone: '+15555550102' })).status).toBe(409)
+      expect((await post({ ...change, phone: '+15555550105' })).status).toBe(403)
+    })
+
+    it('counts against the same limits as the first verification', async () => {
+      rateLimitTable(['phone-check:user:persona_l1'])
+      const res = await post(change)
+      expect(res.status).toBe(429)
+      expect(checkVerification).not.toHaveBeenCalled()
+    })
+  })
+
   it('is 401 signed_out when the caller was merged away by a racing request', async () => {
     mockClaim.mockResolvedValue({ kind: 'signed_out' })
     expect((await post(good)).status).toBe(401)

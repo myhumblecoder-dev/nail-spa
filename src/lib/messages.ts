@@ -6,6 +6,9 @@
 // marks Yoyo's, Yoyo's GET marks the client's. The whole thread, not just the
 // page, because opening it shows the newest messages first.
 //
+// Both timestamps come from clock.now() (ADR 0044), not the column default,
+// so under a moved dev clock a message is never read before it was sent.
+//
 // Sends go after the write and never undo it: a failed send is in the Notice
 // ledger (ADR 0075), and a throw is logged rather than turning a stored
 // message into a 500 the sender would retry (and so send twice).
@@ -15,6 +18,7 @@ import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { notify, notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
+import { lockLiveUser } from '@/lib/liveUser'
 import {
   FORMER_CLIENT,
   MESSAGE_SELECT,
@@ -50,25 +54,28 @@ const INACTIVE: Refused = {
 /** The demo account's thread stays out of Yoyo's inbox, like its bookings stay off her calendar. */
 const inboxClient = { role: 'CLIENT', isDemo: false } as const
 
+type Cursor = { id: string; createdAt: Date }
+
 /**
- * Up to MESSAGE_PAGE messages before `before` (newest page when absent),
- * returned oldest first. `null` when `before` is not a message in this thread:
- * one answer whether it exists elsewhere or not at all.
+ * The message `before` names, looked up only in this thread. `null` when it
+ * is not a message here: one answer whether it exists elsewhere or not at all.
  */
-async function page(clientId: string, before?: string): Promise<MessagePage<MessageRow> | null> {
-  let where: object = { clientId }
-  if (before !== undefined) {
-    const cursor = await prisma.message.findFirst({
-      where: { id: before, clientId },
-      select: { id: true, createdAt: true },
-    })
-    if (!cursor) return null
-    // createdAt can tie; the id breaks the tie the same way the order does.
-    where = {
-      clientId,
-      OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }],
-    }
-  }
+function findCursor(clientId: string, before: string): Promise<Cursor | null> {
+  return prisma.message.findFirst({ where: { id: before, clientId }, select: { id: true, createdAt: true } })
+}
+
+/**
+ * Up to MESSAGE_PAGE messages before `cursor` (newest page when absent),
+ * returned oldest first.
+ */
+async function page(clientId: string, cursor: Cursor | undefined): Promise<MessagePage<MessageRow>> {
+  // createdAt can tie; the id breaks the tie the same way the order does.
+  const where = cursor
+    ? {
+        clientId,
+        OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }],
+      }
+    : { clientId }
   const rows = await prisma.message.findMany({
     where,
     select: MESSAGE_SELECT,
@@ -76,6 +83,26 @@ async function page(clientId: string, before?: string): Promise<MessagePage<Mess
     take: MESSAGE_PAGE + 1,
   })
   return { messages: rows.slice(0, MESSAGE_PAGE).reverse(), hasMore: rows.length > MESSAGE_PAGE }
+}
+
+/**
+ * Checks `before` and only then marks the thread read and reads the page: a
+ * refused request changes nothing (issue #113). The mark comes before the read
+ * so the page shows what it just marked.
+ */
+async function openThread(
+  clientId: string,
+  reader: 'client' | 'owner',
+  before: string | undefined
+): Promise<MessagePage<MessageRow> | null> {
+  let cursor: Cursor | undefined
+  if (before !== undefined) {
+    const found = await findCursor(clientId, before)
+    if (!found) return null
+    cursor = found
+  }
+  await markRead(clientId, reader)
+  return page(clientId, cursor)
 }
 
 /** Marks what the other side wrote as read by `reader`. */
@@ -100,18 +127,29 @@ export async function clientThread(
   clientId: string,
   before?: string
 ): Promise<{ ok: true; page: MessagePage<MessageDto> } | { ok: false; error: 'invalid_before' }> {
-  await markRead(clientId, 'client')
-  const rows = await page(clientId, before)
+  const rows = await openThread(clientId, 'client', before)
   if (!rows) return { ok: false, error: 'invalid_before' }
   return { ok: true, page: { messages: rows.messages.map(messageDto), hasMore: rows.hasMore } }
 }
 
 /** `client` is the signed-in member; `body` is already validated. */
-export async function postClientMessage(client: { id: string; name: string | null }, body: string): Promise<MessageDto> {
-  const message = await prisma.message.create({
-    data: { clientId: client.id, fromOwner: false, body },
-    select: MESSAGE_SELECT,
+/**
+ * Null when the client deleted their account meanwhile: the insert checks
+ * under a share lock that they still exist, so a message can't land after a
+ * deletion's wipe (lockLiveUser).
+ */
+export async function postClientMessage(
+  client: { id: string; name: string | null },
+  body: string
+): Promise<MessageDto | null> {
+  const message = await prisma.$transaction(async (tx) => {
+    if (!(await lockLiveUser(tx, client.id))) return null
+    return tx.message.create({
+      data: { clientId: client.id, fromOwner: false, body, createdAt: now() },
+      select: MESSAGE_SELECT,
+    })
   })
+  if (!message) return null
   await afterWrite(() =>
     notifyOwner('owner_new_message', {
       key: noticeKey.message(message.id),
@@ -161,8 +199,7 @@ export async function ownerThread(
 ): Promise<{ ok: true; thread: OwnerThread } | Refused | { ok: false; status: 400; error: 'invalid_before'; message: string }> {
   const client = await findClient(clientId)
   if (!client) return NOT_FOUND
-  await markRead(client.id, 'owner')
-  const rows = await page(client.id, before)
+  const rows = await openThread(client.id, 'owner', before)
   if (!rows) return { ok: false, status: 400, error: 'invalid_before', message: "We couldn't load older messages." }
   return {
     ok: true,
@@ -180,7 +217,7 @@ export async function ownerReply(clientId: string, body: string): Promise<{ ok: 
   if (!client) return NOT_FOUND
   if (client.status !== 'ACTIVE') return INACTIVE
   const message = await prisma.message.create({
-    data: { clientId: client.id, fromOwner: true, body },
+    data: { clientId: client.id, fromOwner: true, body, createdAt: now() },
     select: MESSAGE_SELECT,
   })
   await afterWrite(() => notify(client.id, 'message_from_owner', { key: noticeKey.message(message.id), data: { text: body } }))

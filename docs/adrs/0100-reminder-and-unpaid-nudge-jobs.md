@@ -1,6 +1,6 @@
 # 0100. The evening jobs: tomorrow's reminder from 17:00 (inline for a visit booked or moved onto tomorrow after that), one unpaid nudge a day from 18:00, texted to Yoyo only when she has no device
 
-- Status: Accepted
+- Status: Accepted; request card text amended by [0108](0108-request-card-text-in-its-own-words.md)
 - Date: 2026-12-03
 - Deciders: Server engineer (S11.3), orchestrator
 - Related: [architecture §6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [architecture §9](../architecture.md#9-notifications), [ux-design §4.9](../ux-design.md#49-venmo-pay-link), [ux-design §6.2](../ux-design.md#62-push), [0008](0008-payment-in-person-venmo-link.md), [0054](0054-single-hourly-cron-tick.md), [0055](0055-idempotent-sends-via-notice.md), [0068](0068-address-never-shown-in-app.md) (amends its reminder push wording), [0071](0071-reminder-key-includes-visit-date.md), [0075](0075-notify-channels-retries-and-partial-delivery.md) (amends its owner text fallback list), [0098](0098-cron-tick-jobs-and-request-deadlines.md)

@@ -222,6 +222,20 @@ async function announce(sends: (() => Promise<unknown>)[]): Promise<void> {
   }
 }
 
+/**
+ * Everything a write does after its commit: the re-reads that decide whether
+ * to announce, then the sends. A database error in a re-read is logged and
+ * ends the announcing, never the request: the booking already stands, and a
+ * 500 would only make the client retry a write that worked (issue #124).
+ */
+async function afterCommit(work: () => Promise<void>): Promise<void> {
+  try {
+    await work()
+  } catch (error) {
+    console.error('booking post-commit step failed', error)
+  }
+}
+
 const clientName = (client: Client) => client.name ?? 'A client'
 
 /**
@@ -281,32 +295,34 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
   // The sends run after the commit, so a removal (or a cancel) can commit in
   // between: its own text tells the story, and "you're booked" must not follow
   // "your account has been closed" (ADR 0088). Same check as isLatestChange.
-  if (!(await stillBooked(booking.id))) return { ok: true, booking: bookingDto(booking, clock) }
-  await announce([
-    () =>
-      notify(client.id, 'booking_confirmed', {
-        key: noticeKey.bookingConfirm(booking.id),
-        data: {
-          bookingId: booking.id,
-          date: booking.date,
-          startMinute: booking.startMinute,
-          serviceName: booking.serviceName,
-          priceCents: booking.priceCents,
-        },
-      }),
-    () =>
-      notifyOwner('owner_new_booking', {
-        key: noticeKey.ownerNewBooking(booking.id),
-        data: {
-          clientId: client.id,
-          clientName: clientName(client),
-          date: booking.date,
-          startMinute: booking.startMinute,
-          serviceName: booking.serviceName,
-        },
-      }),
-  ])
-  await remindIfLate(client, booking, clock)
+  await afterCommit(async () => {
+    if (!(await stillBooked(booking.id))) return
+    await announce([
+      () =>
+        notify(client.id, 'booking_confirmed', {
+          key: noticeKey.bookingConfirm(booking.id),
+          data: {
+            bookingId: booking.id,
+            date: booking.date,
+            startMinute: booking.startMinute,
+            serviceName: booking.serviceName,
+            priceCents: booking.priceCents,
+          },
+        }),
+      () =>
+        notifyOwner('owner_new_booking', {
+          key: noticeKey.ownerNewBooking(booking.id),
+          data: {
+            clientId: client.id,
+            clientName: clientName(client),
+            date: booking.date,
+            startMinute: booking.startMinute,
+            serviceName: booking.serviceName,
+          },
+        }),
+    ])
+    await remindIfLate(client, booking, clock)
+  })
   return { ok: true, booking: bookingDto(booking, clock) }
 }
 
@@ -365,21 +381,24 @@ export async function changeBooking(
   if ('ok' in result) return result
 
   const { client, booking } = result
-  if (result.changed && (await isLatestChange(booking.id, result.booking.changeCount))) {
+  if (result.changed) {
     const n = result.booking.changeCount
-    await announce([
-      () =>
-        notify(client.id, 'booking_changed', {
-          key: noticeKey.bookingChange(booking.id, n),
-          data: { date: booking.date, startMinute: booking.startMinute },
-        }),
-      () =>
-        notifyOwner('owner_booking_moved', {
-          key: noticeKey.ownerBookingMoved(booking.id, n),
-          data: { clientId: client.id, clientName: clientName(client), date: booking.date, startMinute: booking.startMinute },
-        }),
-    ])
-    await remindIfLate(client, booking, clock)
+    await afterCommit(async () => {
+      if (!(await isLatestChange(booking.id, n))) return
+      await announce([
+        () =>
+          notify(client.id, 'booking_changed', {
+            key: noticeKey.bookingChange(booking.id, n),
+            data: { date: booking.date, startMinute: booking.startMinute },
+          }),
+        () =>
+          notifyOwner('owner_booking_moved', {
+            key: noticeKey.ownerBookingMoved(booking.id, n),
+            data: { clientId: client.id, clientName: clientName(client), date: booking.date, startMinute: booking.startMinute },
+          }),
+      ])
+      await remindIfLate(client, booking, clock)
+    })
   }
   return { ok: true, booking: bookingDto(booking, clock) }
 }

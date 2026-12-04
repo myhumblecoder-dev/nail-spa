@@ -41,6 +41,11 @@ export const noticeKey = {
   message: (messageId: string) => `message:${messageId}`,
   /** "X says she knows you": one ask per confirmation, inline or from the cron (ADR 0098). */
   vouchAsk: (confirmationId: string) => `vouch-ask:${confirmationId}`,
+  /**
+   * Not a send: the outcome of revoking a deleted user's Apple tokens, kept
+   * in the ledger so a failure is visible (ADR 0105). A user is deleted once.
+   */
+  appleRevoke: (userId: string) => `apple-revoke:${userId}`,
 } as const
 
 /** What a scheduled job did with its sends: the cron tick reports one per job. */

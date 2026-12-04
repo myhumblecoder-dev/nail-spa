@@ -100,8 +100,8 @@ const ownerPush = <D>(
   pushCopy: (studio: StudioWithAddress, data: D) => PushCopy,
   route: (data: D) => string,
   opts: {
-    /** Text Yoyo when she has no device: `true` reuses the push's words; a builder gives the text its own. */
-    smsFallback?: boolean | ((studio: StudioWithAddress, data: D) => string)
+    /** Text Yoyo in these words when she has no device. A text has nothing to tap, so never the push's words. */
+    smsFallback?: (studio: StudioWithAddress, data: D) => string
     aboutClient?: (data: D) => string
   } = {}
 ): EventSpec<D> => ({
@@ -110,12 +110,7 @@ const ownerPush = <D>(
   pushCopy,
   route,
   aboutClient: opts.aboutClient,
-  text:
-    typeof opts.smsFallback === 'function'
-      ? opts.smsFallback
-      : opts.smsFallback
-        ? (studio, data) => copy.ownerFallbackText(studio, pushCopy(studio, data))
-        : undefined,
+  text: opts.smsFallback,
 })
 
 const textOnly = <D>(text: (studio: StudioWithAddress, data: D) => string): EventSpec<D> => ({
@@ -175,7 +170,8 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
   owner_request_card: ownerPush(
     (_s, d) => copy.requestCardPush(d),
     (d) => appRoute.ownerRequest(d.requestId),
-    { smsFallback: true }
+    // Its own words, as the briefing and the unpaid nudge have (ADR 0108).
+    { smsFallback: (s, d) => copy.requestCardText(s, d) }
   ),
   owner_new_booking: ownerPush(
     (_s, d) => copy.newBookingPush(d),

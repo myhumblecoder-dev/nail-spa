@@ -41,6 +41,8 @@ export type CardFacts = {
 }
 
 export type CardConfirmation = {
+  /** The JoinConfirmation id: the tie-break between two YES answers in the same instant. */
+  id: string
   namedAs: string
   member: { id: string; name: string | null } | null
   answer: 'YES' | 'NO' | null
@@ -61,6 +63,22 @@ export type CardInput = {
   confirmations: CardConfirmation[]
   removedNames: (string | null)[]
   blockedNames: (string | null)[]
+}
+
+/**
+ * ADR 0070's "first YES" order: earliest `respondedAt`, then the confirmation's
+ * id. Two answers can land in the same millisecond, and the card's
+ * `confirmedBy` and the approve's `invitedById` must name the same member, so
+ * both sort with this and nothing else (#117). Unanswered rows sort last.
+ */
+export function byFirstAnswer(
+  a: { id: string; respondedAt: Date | null },
+  b: { id: string; respondedAt: Date | null },
+): number {
+  const at = a.respondedAt?.getTime() ?? Infinity
+  const bt = b.respondedAt?.getTime() ?? Infinity
+  if (at !== bt) return at < bt ? -1 : 1
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
 function outcome(c: CardConfirmation): PersonOutcome {
@@ -91,9 +109,7 @@ export function computeFacts(input: CardInput, now: Date): CardFacts {
     note: c.member ? c.note : null,
   }))
 
-  const yeses = input.confirmations
-    .filter((c) => c.member && c.answer === 'YES')
-    .sort((a, b) => (a.respondedAt?.getTime() ?? Infinity) - (b.respondedAt?.getTime() ?? Infinity))
+  const yeses = input.confirmations.filter((c) => c.member && c.answer === 'YES').sort(byFirstAnswer)
   const firstYes = yeses[0] ? people[input.confirmations.indexOf(yeses[0])].member : null
 
   return {
@@ -166,6 +182,7 @@ export const REQUEST_SELECT = {
   summary: true,
   confirmations: {
     select: {
+      id: true,
       namedAs: true,
       answer: true,
       note: true,

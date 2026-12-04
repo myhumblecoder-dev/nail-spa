@@ -147,13 +147,15 @@ export function briefingText(studio: StudioNames, v: { visit: BriefingVisit | nu
 }
 
 /**
- * The owner's text when she has no device for a push that must reach her (the
- * request card, architecture §9). Not in ux-design §6.1: it is the push's own
- * words behind the studio name. The unpaid nudge and the briefing have their
- * own words (ADRs 0100, 0102).
+ * Yoyo's request-card text when she has no device for the push (architecture
+ * §9, ADR 0108). Worded for a text: nothing to tap, it says where to decide.
+ * Like the push, never the request's answers or the AI's notes.
  */
-export function ownerFallbackText(studio: StudioNames, push: PushCopy): string {
-  return say(studio, `${push.title}. ${push.body}`)
+export function requestCardText(
+  studio: StudioNames,
+  v: { requesterName: string; confirmed: number; asked: number }
+): string {
+  return say(studio, `new request from ${v.requesterName} — ${v.confirmed} of ${v.asked} confirmed. Decide in the app.`)
 }
 
 // ---- Push (ux-design §6.2) --------------------------------------------------

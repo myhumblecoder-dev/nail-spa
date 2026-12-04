@@ -8,6 +8,7 @@ import { hit, JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
 import { matchName } from '@/lib/nameMatch'
 import { notify } from '@/lib/notify'
 import { personName } from '@/lib/personName'
+import { lockLiveUser } from '@/lib/liveUser'
 import {
   CONFIRMATION_SELECT,
   confirmationDto,
@@ -20,7 +21,15 @@ import {
   type OwnerRequestDto,
   type OwnerRequestRow,
 } from '@/lib/dto'
-import { buildMissingCards, buildRequestCard, computeFacts, isCardFacts, type BuildResult, type CardFacts } from '@/lib/requestCard'
+import {
+  buildMissingCards,
+  buildRequestCard,
+  byFirstAnswer,
+  computeFacts,
+  isCardFacts,
+  type BuildResult,
+  type CardFacts,
+} from '@/lib/requestCard'
 import { emptyTally, noticeKey, owedKeys, tally, type NoticeTally } from '@/lib/notices'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
@@ -138,19 +147,25 @@ export async function submitJoinRequest(
   })
 
   try {
-    const request = await prisma.joinRequest.create({
-      data: {
-        requesterId: user.id,
-        status: filtered ? 'FILTERED' : 'CONFIRMING',
-        nameGiven: body.name,
-        phraseOk,
-        createdAt: now,
-        // Stored, so changing the setting never moves a live request (membership.requestStage).
-        deadlineAt: new Date(now.getTime() + settings.requestTimeoutHours * HOUR),
-        confirmations: { create: confirmationRows(body.knownMembers, memberIds, filtered, now) },
-      },
-      select: { id: true, confirmations: { select: { id: true, memberId: true } } },
+    // A deleted requester (a deletion that committed while this ran) stores
+    // nothing: their request would outlive the wipe (lockLiveUser).
+    const request = await prisma.$transaction(async (tx) => {
+      if (!(await lockLiveUser(tx, user.id))) return null
+      return tx.joinRequest.create({
+        data: {
+          requesterId: user.id,
+          status: filtered ? 'FILTERED' : 'CONFIRMING',
+          nameGiven: body.name,
+          phraseOk,
+          createdAt: now,
+          // Stored, so changing the setting never moves a live request (membership.requestStage).
+          deadlineAt: new Date(now.getTime() + settings.requestTimeoutHours * HOUR),
+          confirmations: { create: confirmationRows(body.knownMembers, memberIds, filtered, now) },
+        },
+        select: { id: true, confirmations: { select: { id: true, memberId: true } } },
+      })
     })
+    if (!request) return { stage: 'removed', asks: [] }
     const asks = request.confirmations.flatMap((c) =>
       c.memberId ? [{ confirmationId: c.id, memberId: c.memberId, requesterName: body.name }] : [],
     )
@@ -252,10 +267,17 @@ export async function answerConfirmation(
   const row = await findConfirmation(memberId, id)
   if (!row || confirmationState(row, now) !== 'open') return refusal(row, now)
 
-  const { count } = await prisma.joinConfirmation.updateMany({
-    where: { id, memberId, answer: null, request: liveRequest(now) },
-    data: { answer: body.answer, note: body.note, respondedAt: now },
+  // Under a share lock on the member: an answer racing their account
+  // deletion must not leave a note the deletion already cleared.
+  const count = await prisma.$transaction(async (tx) => {
+    if (!(await lockLiveUser(tx, memberId))) return null
+    const { count } = await tx.joinConfirmation.updateMany({
+      where: { id, memberId, answer: null, request: liveRequest(now) },
+      data: { answer: body.answer, note: body.note, respondedAt: now },
+    })
+    return count
   })
+  if (count === null) return refusal(null, now)
   if (count === 0) return refusal(await findConfirmation(memberId, id), now)
 
   return { ok: true, requestId: row.request.id, confirmation: confirmationDto({ ...row, answer: body.answer }, now) }
@@ -400,21 +422,20 @@ export function parseDecision(raw: unknown): { ok: true; decision: Decision } | 
   return parsed.success ? { ok: true, decision: parsed.data.decision } : { ok: false }
 }
 
-type Answered = { memberId: string | null; answer: 'YES' | 'NO' | null; respondedAt: Date | null }
+type Answered = { id: string; memberId: string | null; answer: 'YES' | 'NO' | null; respondedAt: Date | null }
 
 /**
  * Who an approved requester hangs under in the tree (ADR 0070): the member
- * whose YES came first, or null with no YES. A member whose account is gone
- * (memberId set null) cannot be anyone's inviter.
+ * whose YES came first, by the same order as the card's `confirmedBy`
+ * (byFirstAnswer: respondedAt, then id), or null with no YES. A confirmer who
+ * has since been removed or deleted her account still counts: deletion leaves
+ * a tombstone row, so her memberId stays and she remains the inviter, as she
+ * would for anyone she invited. Only a YES with no member (a name that matched
+ * nobody, or a row hard-deleted under SetNull) is skipped.
  */
 export function firstYes(confirmations: Answered[]): string | null {
-  let first: Answered | null = null
-  for (const c of confirmations) {
-    if (c.answer !== 'YES' || c.memberId === null) continue
-    const at = c.respondedAt?.getTime() ?? Infinity
-    if (!first || at < (first.respondedAt?.getTime() ?? Infinity)) first = c
-  }
-  return first?.memberId ?? null
+  const yeses = confirmations.filter((c) => c.answer === 'YES' && c.memberId !== null).sort(byFirstAnswer)
+  return yeses[0]?.memberId ?? null
 }
 
 export type DecisionRefusal =
@@ -464,7 +485,12 @@ const DECISION_HEAD = {
   status: true,
   decidedAt: true,
   requesterId: true,
-  confirmations: { select: { memberId: true, answer: true, respondedAt: true } },
+  // Read in first-YES order so the rows come back the same every time;
+  // firstYes still sorts them itself, so the choice never rests on collation.
+  confirmations: {
+    select: { id: true, memberId: true, answer: true, respondedAt: true },
+    orderBy: [{ respondedAt: 'asc' }, { id: 'asc' }],
+  },
 } satisfies Prisma.JoinRequestSelect
 
 /** Thrown inside the approve transaction so nothing it wrote survives. */

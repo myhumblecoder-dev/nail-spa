@@ -1,6 +1,6 @@
 # 0062. Two path-filtered CI workflows; iOS CI runs unit tests only
 
-- Status: Accepted
+- Status: Accepted; `ci.yml` also runs the database tests, amended by [0106](0106-ci-runs-database-tests-in-a-service-container.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §11](../architecture.md#11-testing), [AGENTS.md "Definition of done"](../../AGENTS.md#definition-of-done), [0057](0057-local-first-testing-with-fakes.md)

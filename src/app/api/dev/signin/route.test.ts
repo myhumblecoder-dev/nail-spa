@@ -37,7 +37,7 @@ describe('POST /api/dev/signin', () => {
     const res = await post({ persona: 'persona_l1' })
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ token: TOKEN })
-    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_l1' }, select: { id: true } })
+    expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_l1' }, select: { id: true, status: true } })
     expect(mockCreate).toHaveBeenCalledWith('persona_l1')
     expect(mockCookie).toHaveBeenCalledWith(TOKEN)
     expect(res.headers.get('set-cookie')).toBe(`ns_session=${TOKEN}; HttpOnly`)
@@ -54,6 +54,15 @@ describe('POST /api/dev/signin', () => {
 
   it('is 404 unknown_persona when the seed has not run', async () => {
     mockPrisma.user.findUnique.mockResolvedValue(null)
+
+    const res = await post({ persona: 'persona_l1' })
+    expect(res.status).toBe(404)
+    await expect(res.json()).resolves.toEqual({ error: 'unknown_persona' })
+    expect(mockCreate).not.toHaveBeenCalled()
+  })
+
+  it('is 404 unknown_persona for a persona who deleted their account: a tombstone is nobody (ADR 0040)', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ id: 'persona_l1', status: 'DELETED' } as never)
 
     const res = await post({ persona: 'persona_l1' })
     expect(res.status).toBe(404)

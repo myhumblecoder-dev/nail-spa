@@ -18,6 +18,7 @@ config({ path: join(root, '.env'), quiet: true })
 
 const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
+const { resetNow, setNow } = await import('@/lib/clock')
 const { MESSAGE_PAGE, clientThread, countUnreadThreads, ownerReply, ownerThread, ownerThreads, postClientMessage } =
   await import('@/lib/messages')
 
@@ -26,7 +27,9 @@ const reader = `${RUN}-reader`
 const pager = `${RUN}-pager`
 const removed = `${RUN}-removed`
 const demo = `${RUN}-demo`
-const ids = [reader, pager, removed, demo]
+const cursor = `${RUN}-cursor`
+const clocked = `${RUN}-clocked`
+const ids = [reader, pager, removed, demo, cursor, clocked]
 
 beforeAll(async () => {
   assertLocalDatabase(process.env.DATABASE_URL)
@@ -36,6 +39,8 @@ beforeAll(async () => {
       { id: pager, name: 'DB Msg Pager', role: 'CLIENT', status: 'ACTIVE' },
       { id: removed, name: 'DB Msg Removed', role: 'CLIENT', status: 'REMOVED' },
       { id: demo, name: 'DB Msg Demo', role: 'CLIENT', status: 'ACTIVE', isDemo: true },
+      { id: cursor, name: 'DB Msg Cursor', role: 'CLIENT', status: 'ACTIVE' },
+      { id: clocked, name: 'DB Msg Clocked', role: 'CLIENT', status: 'ACTIVE' },
     ],
   })
 })
@@ -79,10 +84,48 @@ describe('messages (Postgres)', () => {
     expect(await clientThread(reader, other.id)).toEqual({ ok: false, error: 'invalid_before' })
   })
 
+  it('a bad before on either side is refused and leaves the thread unread (issue #113)', async () => {
+    const toYoyo = await prisma.message.create({ data: { clientId: cursor, fromOwner: false, body: 'to Yoyo' } })
+    const toClient = await prisma.message.create({ data: { clientId: cursor, fromOwner: true, body: 'to client' } })
+
+    expect(await clientThread(cursor, 'no-such-message')).toEqual({ ok: false, error: 'invalid_before' })
+    expect(await ownerThread(cursor, 'no-such-message')).toMatchObject({ ok: false, status: 400, error: 'invalid_before' })
+
+    const after = await prisma.message.findMany({ where: { id: { in: [toYoyo.id, toClient.id] } }, select: { readAt: true } })
+    expect(after).toEqual([{ readAt: null }, { readAt: null }])
+  })
+
+  it('createdAt comes from the dev clock, like readAt, so a message is never read before it was sent (issue #113)', async () => {
+    // The dev clock only moves with dev tools on (clock.ts); the test turns them on for itself.
+    const devAuth = process.env.DEV_AUTH
+    process.env.DEV_AUTH = '1'
+    try {
+      const sentAt = new Date('2026-06-01T09:00:00Z')
+      setNow(sentAt)
+      const sent = await postClientMessage({ id: clocked, name: 'DB Msg Clocked' }, 'From the moved clock')
+      const reply = await ownerReply(clocked, 'Reply on the moved clock')
+      if (!sent || !reply.ok) throw new Error('expected both writes to store')
+      expect(sent.createdAt).toBe(sentAt.toISOString())
+      expect(reply.message.createdAt).toBe(sentAt.toISOString())
+
+      const readAt = new Date('2026-06-01T09:05:00Z')
+      setNow(readAt)
+      await ownerThread(clocked)
+      const stored = await prisma.message.findUniqueOrThrow({ where: { id: sent.id } })
+      expect(stored.createdAt).toEqual(sentAt)
+      expect(stored.readAt).toEqual(readAt)
+    } finally {
+      resetNow()
+      if (devAuth === undefined) delete process.env.DEV_AUTH
+      else process.env.DEV_AUTH = devAuth
+    }
+  })
+
   it('client writes → Yoyo sees it unread first; her GET marks it read; her reply is read on the client GET', async () => {
     const before = await countUnreadThreads()
 
     const sent = await postClientMessage({ id: reader, name: 'DB Msg Reader' }, 'Can I do almond shape?')
+    if (!sent) throw new Error('the reader is not deleted, so the post must store')
     expect(await countUnreadThreads()).toBe(before + 1)
 
     const inbox = await ownerThreads()

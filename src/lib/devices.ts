@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/db'
+import { lockLiveUser } from '@/lib/liveUser'
 
 /**
  * Registers (or rebinds) an APNs device token.
@@ -8,10 +9,15 @@ import { prisma } from '@/lib/db'
  * account rather than collide on the unique ("phone wins").
  */
 export async function registerDeviceToken(userId: string, token: string, platform = 'ios') {
-  return prisma.deviceToken.upsert({
-    where: { token },
-    create: { token, userId, platform },
-    update: { userId, platform },
+  // Null for a deleted account: checked under a share lock so a registration
+  // racing the deletion can't outlive its wipe (lockLiveUser).
+  return prisma.$transaction(async (tx) => {
+    if (!(await lockLiveUser(tx, userId))) return null
+    return tx.deviceToken.upsert({
+      where: { token },
+      create: { token, userId, platform },
+      update: { userId, platform },
+    })
   })
 }
 

@@ -26,7 +26,7 @@ There is **no branch protection**: the repo is private on GitHub's free plan, wh
 
 ## Who may merge
 
-- **Into `develop`:** an agent may merge without asking once **both** are true: CI is green for the PR's head commit, and an independent review has passed it. Independent means a reviewer that was given the diff and the issue, not the author's account of the change. A required check that never started (for example, no macOS runner) is not green: re-run it.
+- **Into `develop`:** an agent may merge without asking once **both** are true: CI is green for the PR's head commit (every job that ran: `server` and `db` for server changes, `build-and-test` for iOS ones), and an independent review has passed it. Independent means a reviewer that was given the diff and the issue, not the author's account of the change. A required check that never started (for example, no macOS runner) is not green: re-run it.
 - **Into `main`:** only the owner, or an agent with the owner's explicit OK for that release PR.
 
 ## Ask first
@@ -54,6 +54,8 @@ pnpm lint && pnpm build && pnpm typecheck && pnpm exec vitest run
 ```
 
 Use `pnpm exec vitest run`, not `pnpm test -- --run` (a filter matching nothing would still exit 0).
+
+Database tests (`*.db.test.ts`) run with `pnpm test:db` against your own database (below). CI's `db` job runs them against a throwaway Postgres service container on every server PR ([ADR 0106](docs/adrs/0106-ci-runs-database-tests-in-a-service-container.md)).
 
 **iOS** — `ios/project.yml` is the source of truth. The `.xcodeproj` is generated and gitignored, so edit `project.yml`, never Xcode's project settings.
 

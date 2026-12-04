@@ -2,8 +2,9 @@ import { configDefaults, defineConfig } from 'vitest/config';
 import { fileURLToPath } from 'node:url';
 
 /**
- * `pnpm test:db`: tests that talk to the local Docker Postgres. Kept out of the
- * default run (and CI), which has no database; everything there mocks prisma.
+ * `pnpm test:db`: tests that talk to a real Postgres (the local Docker one, or
+ * the service container in CI's `db` job, ADR 0106). Kept out of the default
+ * run, which has no database; everything there mocks prisma.
  */
 export default defineConfig({
   test: {
