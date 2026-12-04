@@ -36,8 +36,6 @@ const NOBODY_REMOVED: MeUser = {
   name: null,
   role: 'CLIENT',
   status: 'REMOVED',
-  phone: null,
-  phoneVerifiedAt: null,
   termsVersion: null,
   depth: null,
   isDemo: false,
@@ -75,7 +73,7 @@ export async function nativeSignIn(request: Request, provider: Provider): Promis
     return fail(401, 'invalid_token')
   }
 
-  const [result, settings] = await Promise.all([signInWithIdentity(identity, { fullName }), getSettings()])
+  const [result, settings] = await Promise.all([signInWithIdentity(identity, { fullName, now: at }), getSettings()])
 
   if (result.kind === 'blocked') {
     // No user and no Session row: a random token that authenticates nothing,

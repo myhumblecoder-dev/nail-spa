@@ -36,9 +36,6 @@ export const noticeKey = {
   /** A request is decided at most once (ADR 0097), so the id alone names the event. */
   requestApproved: (requestId: string) => `request-approved:${requestId}`,
   requestDeclined: (requestId: string) => `request-declined:${requestId}`,
-  /** `linkId` is the id of the empty user merged away: each link happens once. */
-  signInAdded: (linkId: string) => `sign-in-added:${linkId}`,
-  ownerSignInAdded: (linkId: string) => `owner-sign-in-added:${linkId}`,
   /** One per message, whichever side wrote it: ids are unique across the table (ADR 0093). */
   message: (messageId: string) => `message:${messageId}`,
   /** "X says she knows you": one ask per confirmation, inline or from the cron (ADR 0098). */

@@ -28,9 +28,7 @@ export async function POST(request: Request) {
     )
   }
 
-  // Order follows the PRD: phone, then terms (architecture §2.5).
-  if (!user.phoneVerifiedAt) return Response.json({ error: 'needs_phone' }, { status: 409, headers: NO_STORE })
-
+  // Terms are the first step after sign-in: there is no phone step (ADR 0110).
   const settings = await getSettings()
   if (parsed.data.version !== settings.termsVersion) {
     return Response.json(

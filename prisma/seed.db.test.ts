@@ -16,7 +16,7 @@ import { PrismaClient } from '@prisma/client'
 import { dayHoldFor, addDays } from '@/lib/booking'
 import { hashCode } from '@/lib/codes'
 import { identityHmac } from '@/lib/blocklist'
-import { canInvite, inviteState, isBlocked, requestStage } from '@/lib/membership'
+import { admissionStage, canInvite, inviteState, isBlocked, requestStage } from '@/lib/membership'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 config({ path: join(root, '.env.local'), quiet: true })
@@ -82,6 +82,30 @@ describe('seed', () => {
   it('prints the dev invite link and the personas', () => {
     expect(firstOutput).toContain('nailspa://i/DEVINVITE0000000000000')
     for (const id of PERSONAS) expect(firstOutput).toContain(id)
+  })
+
+  // No phone step and no codes (ADR 0110): sign-in is the persona picker.
+  it('prints no phone code and no phone numbers', () => {
+    expect(firstOutput).not.toMatch(/phone|code with the fake provider/i)
+    expect(firstOutput).not.toMatch(/\+1555/)
+  })
+
+  it('starts every persona at its stage, Nina at needs_terms with a name', async () => {
+    const [users, settings] = await Promise.all([
+      prisma.user.findMany({ where: { id: { in: PERSONAS } }, include: { joinRequest: { select: { status: true } } } }),
+      prisma.settings.findUniqueOrThrow({ where: { id: 1 } }),
+    ])
+    const stages = Object.fromEntries(users.map((u) => [u.id, admissionStage(u, u.joinRequest, settings.termsVersion)]))
+    expect(stages).toEqual({
+      persona_owner: 'active',
+      persona_l1: 'active',
+      persona_l2: 'active',
+      persona_requester: 'request_pending',
+      persona_newcomer: 'needs_terms',
+      persona_removed: 'removed',
+      persona_demo: 'active',
+    })
+    expect(users.find((u) => u.id === 'persona_newcomer')).toMatchObject({ name: 'Nina', termsVersion: null })
   })
 
   it('creates the seven personas with fixed ids and the tree Yoyo → Kara → Mia', async () => {
@@ -230,11 +254,11 @@ describe('seed', () => {
   }, 60_000)
 
   // Rate-limit windows outlive a seed otherwise, so a few `ios-test.sh ui`
-  // runs in ten minutes hit phone/start's 3-per-number limit (PR #123 review).
+  // runs in a row would hit a limit (PR #123 review).
   it('clears every rate-limit window, so a re-seed starts every limit from zero', async () => {
     await prisma.rateLimit.createMany({
       data: [
-        { key: 'phone-start:user:persona_newcomer', windowStart: new Date(), count: 5 },
+        { key: 'invites:create:user:persona_l1', windowStart: new Date(), count: 10 },
         { key: 'join-request:ip:127.0.0.1', windowStart: new Date(), count: 20 },
       ],
       skipDuplicates: true,

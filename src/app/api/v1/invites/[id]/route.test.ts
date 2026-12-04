@@ -18,7 +18,7 @@ const mockAuthenticate = vi.mocked(authenticate)
 
 const NOW = new Date('2026-12-01T15:00:00Z')
 const EXPIRES = new Date('2026-12-08T15:00:00Z')
-const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', depth: 1, phoneVerifiedAt: NOW, termsVersion: 1 }
+const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', depth: 1, termsVersion: 1 }
 
 const del = (id: string) =>
   DELETE(

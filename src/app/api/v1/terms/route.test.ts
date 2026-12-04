@@ -10,7 +10,7 @@ const mockPrisma = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
 // Nina before she has verified her phone: the terms are readable at any stage.
-const nina = { id: 'persona_newcomer', role: 'CLIENT', status: 'PENDING', phoneVerifiedAt: null, termsVersion: null }
+const nina = { id: 'persona_newcomer', role: 'CLIENT', status: 'PENDING', termsVersion: null }
 
 const settingsRow = {
   id: 1,

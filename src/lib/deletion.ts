@@ -1,12 +1,12 @@
 // A person deletes their own account (DELETE /api/v1/me; architecture §5.1,
-// ADR 0040, 0041, 0105). One transaction, under the phone-claim lock and the
-// user's row lock (the one their own bookings take):
+// ADR 0040, 0041, 0105). One transaction, under the user's row lock (the one
+// their own bookings take, and the owner bootstrap takes):
 //
 //   upcoming visits CANCELLED by SYSTEM (through bookingService, so dayHold is
 //   released the one way it ever is) · accounts, sessions, device tokens,
 //   messages, Yoyo's notes and their own join request deleted · the words in
 //   their vouch answers cleared · the invite they joined with unbound from
-//   them and their number (still used) · name, phone and email wiped, status
+//   them (still used) · name, email and any legacy phone wiped, status
 //   DELETED.
 //
 // The row itself stays as a nameless tombstone so other members' invitedById,
@@ -21,7 +21,6 @@
 import { prisma } from '@/lib/db'
 import { getSettings } from '@/lib/settings'
 import { cancelForRemoval } from '@/lib/bookingService'
-import { CLAIM_LOCK } from '@/lib/accountLink'
 import { notifyOwner } from '@/lib/notify'
 import { MAX_ATTEMPTS, noticeKey } from '@/lib/notices'
 import { getProviders } from '@/lib/providers'
@@ -41,8 +40,9 @@ export type Deleted = { ok: true; cancelled: { id: string; date: string }[]; app
 export type DeleteRefused = { ok: false; status: 400 | 404; error: 'owner_cannot_delete' | 'not_found'; message: string }
 
 const notFound = (): DeleteRefused => ({ ok: false, status: 404, error: 'not_found', message: "We couldn't find that account." })
-// The owner bootstrap is inert once an owner has existed (ADR 0035), so a
-// deleted owner would leave the studio ownerless for good. Until a handover
+// The owner bootstrap is inert while any OWNER row exists, a tombstone
+// included (ADR 0110), so a deleted owner would leave the studio ownerless
+// for good. Until a handover
 // exists, she can't do it in the app (issue #50).
 const ownerRefused = (): DeleteRefused => ({
   ok: false,
@@ -56,10 +56,10 @@ export async function deleteAccount(userId: string, now: Date): Promise<Deleted 
 
   const result = await prisma.$transaction(
     async (tx) => {
-      // The claim lock first, as claimVerifiedPhone takes it: a link that
-      // already read this member as ACTIVE finishes before we read, and one
-      // that starts after sees the tombstone (no phone, so no holder).
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${CLAIM_LOCK})`
+      // The row lock alone (ADR 0110: no phone step, so no claim lock). The
+      // owner bootstrap locks this row too before it promotes: either it
+      // commits first and we read an OWNER and refuse, or it waits and then
+      // reads DELETED and promotes nothing.
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`
       const user = await tx.user.findUnique({
         where: { id: userId },
@@ -80,9 +80,10 @@ export async function deleteAccount(userId: string, now: Date): Promise<Deleted 
       // Their yes/no on someone else's request stays (that card's facts rest
       // on it); the words they wrote to Yoyo go, like their messages.
       await tx.joinConfirmation.updateMany({ where: { memberId: user.id, note: { not: null } }, data: { note: null } })
-      // The invite they joined with is bound to their number. It stays used
-      // (the inviter's list says "joined"), but no longer holds the number or
-      // points at them. inviteeName stays: it is the inviter's own label.
+      // The invite they joined with stays used (the inviter's list says
+      // "joined"), but no longer points at them, nor holds a number from
+      // before invites were links. inviteeName stays: it is the inviter's
+      // own label.
       await tx.invite.updateMany({ where: { usedById: user.id }, data: { toPhone: '', usedById: null } })
       await tx.user.update({ where: { id: user.id }, data: TOMBSTONE })
 

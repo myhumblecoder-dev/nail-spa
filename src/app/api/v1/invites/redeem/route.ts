@@ -34,7 +34,6 @@ export async function POST(request: Request) {
   switch (result.kind) {
     case 'not_valid':
       return Response.json(NOT_VALID, { status: 403, headers: NO_STORE })
-    case 'needs_phone':
     case 'needs_terms':
       return Response.json({ error: result.kind }, { status: 409, headers: NO_STORE })
   }

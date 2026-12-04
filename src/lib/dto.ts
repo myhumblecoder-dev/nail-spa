@@ -17,14 +17,16 @@ import type { CardFacts } from '@/lib/requestCard'
 // GET /api/v1/bookings/[id]/address, inside the address window (ADR 0110);
 // a booking carries just the yes/no, canShowAddress.
 
-/** What `/me` reads: enough to compute the stage, nothing owner-only. */
+/**
+ * What `/me` reads: enough to compute the stage, nothing owner-only. No phone:
+ * there is no phone step and no phone field (ADR 0110). `name` may be null,
+ * which tells the terms screen to ask for it.
+ */
 export const ME_SELECT = {
   id: true,
   name: true,
   role: true,
   status: true,
-  phone: true,
-  phoneVerifiedAt: true,
   termsVersion: true,
   depth: true,
   isDemo: true,
@@ -45,7 +47,6 @@ export type MeDto = {
   stage: Stage
   canInvite: boolean
   termsVersionRequired: number
-  phoneMasked: string | null
   isDemo: boolean
   bookingPaused: boolean
   /**
@@ -66,7 +67,6 @@ export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion' | 't
     // depth is used, never returned: the client only learns the yes/no.
     canInvite: stage === 'active' && user.depth !== null && canInvite({ status: user.status, depth: user.depth }),
     termsVersionRequired: settings.termsVersion,
-    phoneMasked: maskPhone(user.phone),
     isDemo: user.isDemo,
     bookingPaused: user.bookingPaused,
     // A filtered request is pending to its sender too, so it gets its date the

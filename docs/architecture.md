@@ -256,10 +256,16 @@ user whose Apple-verified email equals `OWNER_EMAIL` (both normalised,
 lower-cased) becomes `OWNER`, `ACTIVE`, depth 0. When Yoyo signs in with Hide
 My Email, the relay address can't match, so the fallback is `OWNER_APPLE_SUB`,
 compared with the token's `sub`. The check and the promotion run under one
-Postgres advisory lock (it moves out of `accountLink.ts`, which is deleted
-with the phone step), so two sign-ins at once can't both become owner. Once an
-owner exists both variables are inert. An unverified email never matches.
-`Account` keeps `@@unique([provider, providerAccountId])`.
+Postgres advisory lock (`OWNER_BOOTSTRAP_LOCK` in `src/lib/ownerBootstrap.ts`;
+`accountLink.ts` went with the phone step), so two sign-ins at once can't both
+become owner. Under it the user's row is locked `FOR NO KEY UPDATE`, as
+account deletion locks it, so a deletion and a promotion of the same person
+never interleave and deletion needs no advisory lock of its own (§5.1). Once
+an owner exists (any `OWNER` row, a tombstone included) both variables are
+inert. An unverified email never matches; the email kept from the first
+sign-in counts too, since Apple may not send it again. A removed or deleted
+user is never promoted, and a promoted user's own join request, if any, is
+deleted. `Account` keeps `@@unique([provider, providerAccountId])`.
 
 ### 2.5 Admission state machine
 

@@ -3,15 +3,16 @@ import { prisma } from '@/lib/db'
 import { candidatesFor, findBlocked } from '@/lib/blocklist'
 import { isBlocked } from '@/lib/membership'
 import type { VerifiedIdentity } from '@/lib/identity'
+import { now as clockNow } from '@/lib/clock'
+import { bootstrapOwner, isOwnerIdentity, ownerConfig } from '@/lib/ownerBootstrap'
 
 // Turns a verified provider identity into our user (architecture §2.3–2.4).
 // Identity is (provider, sub) on Account and nothing else: never the email
-// (ADR 0030). Linking two providers to one person happens at the phone step
-// (ADR 0031), not here.
+// (ADR 0030), and nothing ever links two users into one (ADR 0110).
 
 export type SignInResult = { kind: 'user'; userId: string } | { kind: 'blocked' }
 
-const ACCOUNT_USER = { user: { select: { id: true, status: true, name: true } } } as const
+const ACCOUNT_USER = { user: { select: { id: true, status: true, name: true, email: true } } } as const
 
 function cleanName(fullName: string | null | undefined): string | null {
   const name = fullName?.trim().replace(/\s+/g, ' ')
@@ -36,11 +37,23 @@ function findAccount(identity: VerifiedIdentity) {
  * - A removed member still signs into their own removed user, so they can see
  *   the neutral screen and delete their account (ADR 0074). Any other user
  *   whose identity is blocked is refused, as is a deleted tombstone.
+ * - While no owner exists, the user is promoted to owner when the identity is
+ *   OWNER_EMAIL's or OWNER_APPLE_SUB's (ownerBootstrap.ts).
  */
 export async function signInWithIdentity(
   identity: VerifiedIdentity,
-  { fullName }: { fullName?: string | null } = {}
+  { fullName, now = clockNow() }: { fullName?: string | null; now?: Date } = {}
 ): Promise<SignInResult> {
+  const result = await signIn(identity, fullName)
+  if (result.kind === 'blocked') return result
+  await maybeBootstrapOwner(identity, result, now)
+  return { kind: 'user', userId: result.userId }
+}
+
+/** A signed-in user also carries the email stored on their row, for the bootstrap only. */
+type Found = { kind: 'user'; userId: string; email: string | null | undefined } | { kind: 'blocked' }
+
+async function signIn(identity: VerifiedIdentity, fullName: string | null | undefined): Promise<Found> {
   const name = cleanName(fullName)
   // Only a provider-verified email is ours to keep or check (ADR 0078): an
   // unverified claim of a blocked address would otherwise refuse a stranger
@@ -65,7 +78,7 @@ export async function signInWithIdentity(
       },
       select: { id: true },
     })
-    return { kind: 'user', userId: user.id }
+    return { kind: 'user', userId: user.id, email }
   } catch (error) {
     // Two first sign-ins racing (a double tap): the Account's unique index
     // let one win; this one signs into the winner's user.
@@ -77,12 +90,30 @@ export async function signInWithIdentity(
 }
 
 async function existing(
-  user: { id: string; status: string; name: string | null },
+  user: { id: string; status: string; name: string | null; email?: string | null },
   blocked: boolean,
   name: string | null
-): Promise<SignInResult> {
+): Promise<Found> {
   if (user.status === 'DELETED') return { kind: 'blocked' }
   if (blocked && user.status !== 'REMOVED') return { kind: 'blocked' }
   if (name && !user.name) await prisma.user.update({ where: { id: user.id }, data: { name } })
-  return { kind: 'user', userId: user.id }
+  return { kind: 'user', userId: user.id, email: user.email }
+}
+
+/**
+ * The owner bootstrap (ADR 0110, Q1). Only verified emails count: the one in
+ * this token, and the one stored at the first sign-in (stored only when
+ * verified), since Apple may not send it again and Yoyo may have signed in
+ * before OWNER_EMAIL was set. No match, no query: an ordinary sign-in costs
+ * nothing extra. The result keeps its shape; only the user row changes.
+ */
+async function maybeBootstrapOwner(
+  identity: VerifiedIdentity,
+  result: { userId: string; email?: string | null },
+  now: Date
+): Promise<void> {
+  const tokenEmail = identity.emailVerified === true ? identity.email : null
+  const config = ownerConfig(process.env)
+  if (!isOwnerIdentity({ sub: identity.sub, emails: [tokenEmail, result.email] }, config)) return
+  await bootstrapOwner(result.userId, now)
 }

@@ -14,7 +14,7 @@ import { routeFiles, unguardedHandlers } from '@/lib/routeGuards'
 const V1_DIR = dirname(fileURLToPath(import.meta.url))
 
 // Architecture §4, caller "—": sign-in itself, and the invite preview a
-// signed-out friend opens from a text.
+// signed-out friend opens from a shared link.
 const EXEMPT: Record<string, string[]> = {
   'auth/apple/route.ts': ['POST'],
   'invites/preview/route.ts': ['POST'],
@@ -27,6 +27,10 @@ const files = routeFiles(V1_DIR)
 describe('member and signed-in routes', () => {
   it('finds the routes it is meant to check', () => {
     expect(files).toEqual(expect.arrayContaining(['me/route.ts', 'auth/signout/route.ts', 'bookings/[id]/address/route.ts']))
+  })
+
+  it('has no phone step any more (ADR 0110)', () => {
+    expect(files.filter((f) => f.startsWith('phone/'))).toEqual([])
   })
 
   it.each(files)('%s: every exported handler opens with requireMember, requireSignedIn or requireOwner', (file) => {

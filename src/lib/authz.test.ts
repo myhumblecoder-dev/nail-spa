@@ -15,17 +15,15 @@ const mockAuthenticate = vi.mocked(authenticate)
 const mockSettings = vi.mocked(getSettings)
 
 const APP_URL = 'http://localhost:3000'
-const verified = new Date('2026-11-01T12:00:00Z')
 const kara = {
   id: 'persona_l1',
   role: 'CLIENT',
   status: 'ACTIVE',
-  phoneVerifiedAt: verified,
   termsVersion: 1,
   depth: 1,
 }
 const yoyo = { ...kara, id: 'persona_owner', role: 'OWNER', depth: 0 }
-const nina = { ...kara, id: 'persona_newcomer', status: 'PENDING', phoneVerifiedAt: null, termsVersion: null }
+const nina = { ...kara, id: 'persona_newcomer', status: 'PENDING', termsVersion: null }
 
 const signedIn = (user: object, via: 'bearer' | 'cookie' = 'bearer') =>
   mockAuthenticate.mockResolvedValue({ user, via } as never)

@@ -5,8 +5,8 @@
 // characters and emoji. What is left is letters (any script), combining
 // marks, spaces, apostrophes, hyphens and periods (review of PR #100).
 //
-// Shared on purpose: the phone step's name (S3.3, PR #98) should use this
-// same rule rather than a looser one of its own.
+// Shared on purpose: the name a person gives on the terms screen
+// (PATCH /api/v1/me, ADR 0110) uses this same rule, with a minimum of 1.
 
 export const PERSON_NAME_MAX = 60
 

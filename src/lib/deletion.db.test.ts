@@ -26,7 +26,7 @@ const { createBooking } = await import('@/lib/bookingService')
 const { candidatesFor } = await import('@/lib/blocklist')
 const { authenticate, hashToken } = await import('@/lib/apiAuth')
 const { signInWithIdentity } = await import('@/lib/signIn')
-const { claimVerifiedPhone } = await import('@/lib/accountLink')
+const { bootstrapOwner } = await import('@/lib/ownerBootstrap')
 const { deleteAccount, revokeAppleTokens, TOMBSTONE } = await import('./deletion')
 const { retryable } = await import('./notices')
 const { renameAccount } = await import('./account')
@@ -241,16 +241,6 @@ describe('deleteAccount (Postgres)', () => {
     expect(await prisma.user.findUniqueOrThrow({ where: { id: userId } })).toMatchObject({ status: 'PENDING', phone: null })
   })
 
-  it('a block on her number outlives the deletion: a newcomer verifying it gets the removed outcome (ADR 0039)', async () => {
-    const newcomer = await prisma.user.create({ data: { status: 'PENDING' }, select: { id: true } })
-    createdUsers.push(newcomer.id)
-
-    expect(await claimVerifiedPhone({ userId: newcomer.id, phone: karaPhone, name: 'New Person', now: now(), ownerPhone: null })).toEqual({
-      kind: 'removed',
-      userId: newcomer.id,
-    })
-  })
-
   it('deleting again finds nothing to delete', async () => {
     expect(await deleteAccount(kara, now())).toMatchObject({ ok: false, status: 404, error: 'not_found' })
   })
@@ -265,16 +255,6 @@ describe('deleteAccount (Postgres)', () => {
     expect(await prisma.user.findUniqueOrThrow({ where: { id: requester } })).toMatchObject({ status: 'DELETED', phone: null, name: null })
   })
 
-  it('an unblocked old number is free: whoever verifies it next is a new person, never linked to the tombstone', async () => {
-    const newcomer = await prisma.user.create({ data: { status: 'PENDING' }, select: { id: true } })
-    createdUsers.push(newcomer.id)
-
-    expect(await claimVerifiedPhone({ userId: newcomer.id, phone: requesterPhone, name: 'New Person', now: now(), ownerPhone: null })).toEqual({
-      kind: 'verified',
-      userId: newcomer.id,
-    })
-  })
-
   it('refuses the owner and changes nothing', async () => {
     const owner = await prisma.user.findFirstOrThrow({ where: { role: 'OWNER' } })
     expect(await deleteAccount(owner.id, now())).toMatchObject({ ok: false, status: 400, error: 'owner_cannot_delete' })
@@ -285,6 +265,32 @@ describe('deleteAccount (Postgres)', () => {
     const results = await Promise.all([deleteAccount(racer, now()), deleteAccount(racer, now())])
     expect(results.filter((r) => r.ok)).toHaveLength(1)
     expect(results.filter((r) => !r.ok)).toEqual([expect.objectContaining({ error: 'not_found' })])
+  })
+
+  // Deletion takes only the user's row lock now (ADR 0110); the bootstrap
+  // locks the same row before it promotes. Whichever commits first, the
+  // other must see it: never a DELETED owner, never a deleted owner's data.
+  it('a deletion racing an owner bootstrap of the same user: owner and kept, or deleted and not owner', async () => {
+    const seeded = (await prisma.user.findMany({ where: { role: 'OWNER' }, select: { id: true } })).map((o) => o.id)
+    await prisma.user.updateMany({ where: { id: { in: seeded } }, data: { role: 'CLIENT' } })
+    const failures: string[] = []
+    try {
+      for (let round = 0; round < 12; round++) {
+        const { id } = await prisma.user.create({ data: { status: 'PENDING', name: 'Racing Yoyo' }, select: { id: true } })
+        createdUsers.push(id)
+        const [deleted, promoted] = await Promise.all([deleteAccount(id, now()), bootstrapOwner(id, now())])
+        const row = await prisma.user.findUniqueOrThrow({ where: { id } })
+        const ownerKept = promoted && !deleted.ok && row.role === 'OWNER' && row.status === 'ACTIVE' && row.name === 'Racing Yoyo'
+        const deletedOnly = !promoted && deleted.ok && row.role === 'CLIENT' && row.status === 'DELETED'
+        if (!ownerKept && !deletedOnly) {
+          failures.push(`round ${round}: promoted=${promoted} deleted=${JSON.stringify(deleted)} row=${row.role}/${row.status}`)
+        }
+        await prisma.user.update({ where: { id }, data: { role: 'CLIENT' } })
+      }
+    } finally {
+      await prisma.user.updateMany({ where: { id: { in: seeded } }, data: { role: 'OWNER' } })
+    }
+    expect(failures).toEqual([])
   })
 
   it('a failed Apple revoke stays failed in the ledger but is never offered for retry: the code is single-use', async () => {

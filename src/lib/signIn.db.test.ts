@@ -100,6 +100,115 @@ describe('unverified email claims (database)', () => {
   })
 })
 
+// ---- Owner bootstrap (ADR 0110, Q1; architecture §2.4) ----------------------
+//
+// These count owners across the whole database, so they demote the seeded
+// owner for their duration and put her back. `fileParallelism: false` and the
+// run lock (dbTestLock.ts) keep other db test files out meanwhile.
+
+describe('owner bootstrap (database)', () => {
+  const AT = new Date('2026-12-04T15:00:00Z')
+  const ownerEmail = `${RUN}-yoyo@example.com`
+  let seededOwners: string[] = []
+  let saved: { email?: string; sub?: string }
+
+  const yoyo = (name: string, email = ownerEmail.toUpperCase()) => ({
+    provider: 'apple' as const,
+    sub: sub(name),
+    email,
+    emailVerified: true,
+  })
+  const userOf = async (result: Awaited<ReturnType<typeof signInWithIdentity>>) =>
+    prisma.user.findUniqueOrThrow({ where: { id: (result as { userId: string }).userId } })
+  // Each test starts with no owner; whatever a test promoted goes back to a client.
+  async function noOwner() {
+    await prisma.user.updateMany({ where: { role: 'OWNER' }, data: { role: 'CLIENT' } })
+    // If this fails, something outside this file made an owner: another run
+    // on the same database (#105).
+    expect(await prisma.user.count({ where: { role: 'OWNER' } })).toBe(0)
+  }
+
+  beforeAll(async () => {
+    saved = { email: process.env.OWNER_EMAIL, sub: process.env.OWNER_APPLE_SUB }
+    seededOwners = (await prisma.user.findMany({ where: { role: 'OWNER' }, select: { id: true } })).map((o) => o.id)
+  })
+  afterAll(async () => {
+    process.env.OWNER_EMAIL = saved.email ?? ''
+    process.env.OWNER_APPLE_SUB = saved.sub ?? ''
+    await prisma.user.updateMany({ where: { role: 'OWNER', id: { notIn: seededOwners } }, data: { role: 'CLIENT' } })
+    await prisma.user.updateMany({ where: { id: { in: seededOwners } }, data: { role: 'OWNER' } })
+  })
+
+  it('promotes the first sign-in whose verified email is OWNER_EMAIL (any case) while no owner exists', async () => {
+    await noOwner()
+    process.env.OWNER_EMAIL = ownerEmail
+    process.env.OWNER_APPLE_SUB = ''
+
+    const user = await userOf(await signInWithIdentity(yoyo('email-match'), { fullName: 'Yoyo', now: AT }))
+    expect(user).toMatchObject({
+      role: 'OWNER',
+      status: 'ACTIVE',
+      depth: 0,
+      joinedVia: 'OWNER_BOOTSTRAP',
+      invitedById: null,
+      admittedAt: AT,
+      name: 'Yoyo',
+      // Untouched: the stage still asks her to accept the terms.
+      termsVersion: null,
+    })
+  })
+
+  it('falls back to OWNER_APPLE_SUB for a Hide My Email sign-in', async () => {
+    await noOwner()
+    process.env.OWNER_EMAIL = ownerEmail
+    process.env.OWNER_APPLE_SUB = sub('relay')
+
+    const user = await userOf(await signInWithIdentity(yoyo('relay', `${RUN}@privaterelay.appleid.com`), { now: AT }))
+    expect(user).toMatchObject({ role: 'OWNER', status: 'ACTIVE', depth: 0, joinedVia: 'OWNER_BOOTSTRAP' })
+  })
+
+  it('refuses a match once an owner exists: the variables are inert', async () => {
+    await noOwner()
+    process.env.OWNER_EMAIL = ownerEmail
+    process.env.OWNER_APPLE_SUB = sub('late-sub')
+    await signInWithIdentity(yoyo('first-owner'), { now: AT })
+
+    const byEmail = await userOf(await signInWithIdentity(yoyo('late-email'), { now: AT }))
+    const bySub = await userOf(await signInWithIdentity({ provider: 'apple', sub: sub('late-sub') }, { now: AT }))
+    for (const late of [byEmail, bySub]) expect(late).toMatchObject({ role: 'CLIENT', status: 'PENDING', depth: null })
+    expect(await prisma.user.count({ where: { role: 'OWNER' } })).toBe(1)
+  })
+
+  it('leaves a non-matching sign-in PENDING', async () => {
+    await noOwner()
+    process.env.OWNER_EMAIL = ownerEmail
+    process.env.OWNER_APPLE_SUB = sub('someone-else')
+
+    const user = await userOf(
+      await signInWithIdentity({ provider: 'apple', sub: sub('nina-b'), email: `${RUN}-nina@example.com`, emailVerified: true }, { now: AT })
+    )
+    expect(user).toMatchObject({ role: 'CLIENT', status: 'PENDING', depth: null, joinedVia: null })
+    expect(await prisma.user.count({ where: { role: 'OWNER' } })).toBe(0)
+  })
+
+  it(`makes exactly one owner when ${RACERS} matching first sign-ins arrive at once`, async () => {
+    await noOwner()
+    process.env.OWNER_EMAIL = ownerEmail
+    process.env.OWNER_APPLE_SUB = ''
+
+    const results = await Promise.all(
+      Array.from({ length: RACERS }, (_, i) => signInWithIdentity(yoyo(`racer-${i}`), { now: AT }))
+    )
+    const ids = results.map((r) => (r as { userId: string }).userId)
+    expect(new Set(ids).size).toBe(RACERS)
+    const owners = await prisma.user.findMany({ where: { role: 'OWNER' }, select: { id: true } })
+    // By id, so a failure names the extra owner.
+    expect(owners).toHaveLength(1)
+    expect(ids).toContain(owners[0].id)
+    expect(await prisma.user.count({ where: { id: { in: ids }, role: 'CLIENT', status: 'PENDING' } })).toBe(RACERS - 1)
+  })
+})
+
 describe('hit (database)', () => {
   it('counts concurrent hits exactly and refuses past the limit', async () => {
     const key = `${RUN}:signin`
