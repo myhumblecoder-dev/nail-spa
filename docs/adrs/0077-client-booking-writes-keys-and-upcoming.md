@@ -1,6 +1,6 @@
 # 0077. Client booking writes: a change count names each change, sends follow the commit, upcoming starts today
 
-- Status: Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md)
+- Status: Accepted; partly superseded by [0083](0083-owner-booking-actions-and-closing-days.md); client notices are pushes and in-app records, not texts, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Orchestrator, server-engineer (S9.2)
 - Related: [architecture §5.2](../architecture.md#52-booking), [§6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [0005](0005-booking-rules-one-client-per-day.md), [0045](0045-one-client-per-day-unique-dayhold.md), [0055](0055-idempotent-sends-via-notice.md), [0071](0071-reminder-key-includes-visit-date.md), [0075](0075-notify-channels-retries-and-partial-delivery.md)

@@ -1,6 +1,6 @@
 # 0069. Declined, removed and blocked people see the same neutral response
 
-- Status: Accepted
+- Status: Accepted; the neutral text replaced by the stage screen, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [ux-design §3.1](../ux-design.md#31-role-routing-both-platforms), [ux-design §8](../ux-design.md#8-decisions-made-here-engineersowner-should-know), [architecture §5.4–5.5](../architecture.md#54-join-requests), [0037](0037-no-enumeration.md)

@@ -1,6 +1,6 @@
 # 0051. Every push carries a `route`; one Router handles pushes and links
 
-- Status: Accepted
+- Status: Accepted; no texts, so no text links, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §9](../architecture.md#9-notifications), [ux-design §4.10](../ux-design.md#410-notification-tap-routing), [0024](0024-universal-links-with-web-fallback.md), [0050](0050-apns-direct.md)

@@ -1,6 +1,6 @@
 # 0105. Account API: the owner can't delete herself, deletion also takes the join request and vouch words, and the Apple revoke runs after the commit with its outcome in the Notice ledger
 
-- Status: Accepted
+- Status: Accepted; phone fields, the phone-claim lock and the phone change amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-03
 - Deciders: server-engineer (S12.1, #50), orchestrator
 - Related: [0040](0040-account-deletion-tombstone.md), [0041](0041-apple-token-revocation-on-deletion.md), [0035](0035-owner-bootstrapped-by-owner-phone.md), [0039](0039-block-list-hmac-identity-key.md), [0055](0055-idempotent-sends-via-notice.md), [0056](0056-provider-seams-with-fakes.md), [0074](0074-removed-members-refused-by-default.md), [0086](0086-phone-step-outcomes-and-attempt-limits.md), [architecture §4](../architecture.md#auth-and-account), [§5.1](../architecture.md#51-membership), [§10.5](../architecture.md#105-account-deletion-privacy), [§14.5](../architecture.md#145-provider-seams-and-fakes)

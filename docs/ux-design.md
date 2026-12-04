@@ -1,6 +1,8 @@
 # Nail Spa — UX design
 
-**Status:** v1 draft, 2026-11-30 · **Source of truth for behaviour:** [`PRD.md`](./PRD.md). This file decides how it looks, reads and flows. Where they disagree, the PRD wins and this file gets fixed.
+**Status:** v1 draft, 2026-11-30; iPhone only, Apple sign-in only, no phones or SMS, and the address window per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04 · **Source of truth for behaviour:** [`PRD.md`](./PRD.md). This file decides how it looks, reads and flows. Where they disagree, the PRD wins and this file gets fixed.
+
+> Sections marked "per ADR 0110" describe the target state; the code catches up PR by PR.
 
 Working name in copy below: **"Yoyo's"** (the studio). Swap for the real site name once Yoyo picks one (PRD §14.5). `{braces}` are template variables.
 
@@ -11,9 +13,9 @@ Working name in copy below: **"Yoyo's"** (the studio). Swap for the real site na
 1. **Calm and warm.** It should feel like a text from a friend who does your nails, not a salon chain. Short sentences, no urgency, no upsell.
 2. **One primary action per screen.** One filled button. Everything else is a text link or lives in a menu.
 3. **No dead ends.** Every refusal (paused, fully booked, already booked, removed) says why in plain words and offers the next step — usually "Message Yoyo".
-4. **Private by default.** Clients never see the address (except the day-before text), other clients, who invited whom, notes, or whether a name or phrase matched. If a screen could leak it, it doesn't show it.
+4. **Private by default.** Clients never see the address (except behind **Show address** in its window, per ADR 0110), other clients, who invited whom, notes, or whether a name or phrase matched. If a screen could leak it, it doesn't show it.
 5. **The app decides nothing about people.** AI text is always labelled as a summary; Yoyo's buttons do the deciding.
-6. **Same screens, native feel.** Web and iOS client screens have the same names, order and copy; each uses its platform's controls.
+6. **Native feel.** Every client and owner screen is in the iPhone app and uses the platform's controls (per ADR 0110). The website's few pages share the same tokens and tone.
 7. **Fewer settings, sensible defaults.** If Yoyo hasn't asked for a knob, it doesn't exist.
 
 ---
@@ -83,31 +85,35 @@ Friendly, short, first-person from Yoyo where it's a personal message, neutral "
 
 ## 3. Information architecture
 
-### 3.1 Role routing (both platforms)
+### 3.1 Role routing
+
+*Per ADR 0110.*
 
 ```
-Signed out ─► Sign in (Apple / Google)
-   └─► phone not verified ─► Verify phone
-        └─► terms not accepted (or new version) ─► Terms
-             └─► role from server:
-                  owner      ─► Owner app (iOS only)
-                  client     ─► Client app
-                  requester  ─► Join screen (accept invite if a code is held, else Request to join / Request status)
-                  blocked    ─► Neutral "not able to take new clients" screen (+ Sign out)
+Signed out ─► Sign in with Apple
+   └─► terms not accepted (or new version) ─► Terms (asks for your name if we don't have it)
+        └─► role from server:
+             owner      ─► Owner app
+             client     ─► Client app
+             requester  ─► Join screen (accept invite if a code is held, else Request to join / Request status)
+             blocked    ─► Neutral "not able to take new clients" screen (+ Sign out)
 ```
 
-An invite code from a link is held through sign-in/verify/terms and consumed at the end. Blocked users see the same copy as declined requesters (no hint that they were blocked).
+An invite code from a link is held through sign-in and terms and consumed at the end. Blocked users see the same copy as declined requesters (no hint that they were blocked).
 
 ### 3.2 Website (landing page)
 
-The website is a landing page for the iOS app; every client and owner screen lives in the app ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md)). No web sign-in in v1. Each page: studio mark and name at the top, one message, the **Download on the App Store** badge, "How it works" (1. A friend invites you · 2. Get the app · 3. Book your visit), and Terms · Privacy · Support in the footer. Mobile-first single column; from 768px the message and "How it works" sit side by side.
+*Per ADR 0110.*
+
+The website is a landing page for the iOS app; every client and owner screen lives in the app, and every client has an iPhone ([ADR 0091](adrs/0091-website-is-a-landing-page-ios-only-client.md), ADR 0110). No web sign-in, booking, joining or account. Each page: studio mark and name at the top, one message, the **Download on the App Store** badge, "How it works" (1. A friend invites you · 2. Get the app · 3. Book your visit), and Terms · Privacy · Support in the footer. Mobile-first single column; from 768px the message and "How it works" sit side by side.
 
 | Route | Screen | Notes |
 |---|---|---|
-| `/` | Landing | "Book with Yoyo — by invitation." + a short warm line, the badge, "Have the secret phrase from a friend? You can ask to join in the app." |
-| `/i/{code}` | Invite link without the app | "{Inviter first name} invited you to book with Yoyo." + badge + "After installing, tap your link again." If the inviter's name can't be quoted safely: "You're invited to book with Yoyo." Any link that can't be used (expired, used, revoked, unknown), and also too many tries or a server problem → one neutral message "We couldn't check this invite right now. Try again in a little while, or ask your friend to send it again." (+ "Have the secret phrase? Get the app and ask to join there."). In the app, a failed redeem still shows "This invite link isn't working…" (§4.1). |
-| `/m/{confirmationId}` | Confirmation link without the app | "Open this in the Yoyo's app" + badge + "After installing, tap your link again." Says nothing about who asked; the id is not looked up |
+| `/` | Landing (the App Store marketing URL) | "Book with Yoyo — by invitation." + a short warm line, the badge, "Have the secret phrase from a friend? You can ask to join in the app." |
+| `/i/{code}` | Invite link without the app: "Get the app" | "{Inviter first name} invited you to book with Yoyo." + badge + "After installing, tap your link again." If the inviter's name can't be quoted safely: "You're invited to book with Yoyo." Any link that can't be used (expired, used, revoked, unknown), and also too many tries or a server problem → one neutral message "We couldn't check this invite right now. Try again in a little while, or ask your friend to send it again." (+ "Have the secret phrase? Get the app and ask to join there."). In the app, a failed redeem still shows "This invite link isn't working…" (§4.1). |
 | `/privacy`, `/terms`, `/support` | Text pages | Marked as placeholders until Yoyo's final text; `/terms` shows the current studio terms |
+
+There is no `/m/{id}` page: nothing links to a confirmation from outside the app.
 
 The badge is Apple's style (black in light mode, white in dark mode). Until the app is listed (`APP_STORE_URL` unset) it is dimmed and reads "Coming soon to the App Store".
 
@@ -115,12 +121,12 @@ The badge is Apple's style (black in light mode, white in dark mode). Until the 
 
 | Tab | SF Symbol | Root screen | Contains |
 |---|---|---|---|
-| Visit | `calendar` | My appointment | Upcoming card → Change / Cancel; Book flow pushed as a sheet; past visits list (date, service, price, paid/unpaid) |
-| Messages | `bubble.left` | Thread with Yoyo | |
+| Visit | `calendar` | My appointment | Upcoming card → Change / Cancel, and **Show address** in its window (§4.11); Book flow pushed as a sheet; past visits list (date, service, price, paid/unpaid) |
+| Messages | `bubble.left` | Thread with Yoyo | Yoyo's messages, yours, and short system lines (the in-app record of every notification, §6.1) |
 | Invite | `person.badge.plus` | Invite a friend | **Level-1 only** — tab is absent (not disabled) for level-2 |
-| Account | `person.crop.circle` | Account | Edit name/phone, notifications, terms & privacy, sign out, delete account |
+| Account | `person.crop.circle` | Account | Edit name, notifications, terms & privacy, sign out, delete account |
 
-Member-confirmation asks appear as a card at the top of the Visit tab (and as a push) until answered.
+Member-confirmation asks appear as a card at the top of the Visit tab (and as a push) until answered. While notifications are off, a "Notifications are off" banner sits at the top of Visit (§5; per ADR 0110).
 
 ### 3.4 Owner mode — iOS (TabView, 5 tabs)
 
@@ -134,7 +140,7 @@ Seven areas fit into five tabs: Requests live inside People; Payments live on To
 | Messages | `bubble.left.and.bubble.right` | Thread list (unread first) | Thread → reply; "View client" link |
 | Settings | `gearshape` | Grouped list | **Studio:** Menu, Hours & rules, Days off · **Joining:** Secret phrase, Invite expiry · **Money:** Venmo handle, Payments log · **Home:** Address & arrival notes · **Legal:** Studio terms (version), Platform terms · Account: Sign out |
 
-**Client detail** sections: header (name, level badge "Friend"/"Friend of {inviter}", phone, member since) · Next visit · Private notes (editable, "Only you can see this") · Invited by (tappable) and people they invited · History (visits, no-shows, paid status) · Booking paused toggle (shown when paused) · Message · **Remove client** (destructive, at bottom).
+**Client detail** sections: header (name, level badge "Friend"/"Friend of {inviter}", member since; no phone, per ADR 0110) · Next visit · Private notes (editable, "Only you can see this") · Invited by (tappable) and people they invited · History (visits, no-shows, paid status) · Booking paused toggle (shown when paused) · Message · **Remove client** (destructive, at bottom).
 
 Tab badges: People (pending request cards), Messages (unread threads). Today has no badge — it's the landing tab.
 
@@ -142,11 +148,13 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 
 ## 4. Key flows
 
-### 4.1 Invite accept (iOS; without the app the link shows the landing page, §3.2)
+### 4.1 Invite accept
 
-1. Friend taps SMS link → `/i/{code}` (iOS universal link opens the app if installed).
-2. Landing: "Kara invited you to book with Yoyo." → **Continue with Apple / Google**.
-3. Verify phone → Terms → server redeems the code → "Welcome! You can book now." → My appointment (empty state with **Book a visit**). If the redeem fails (including an invite sent to a different number, which can only be known once the phone is verified), the same generic message as the landing shows: "This invite link isn't working. Ask your friend to send you a new one."
+*Per ADR 0110.* In the iOS app; without the app the link shows "Get the app" (§3.2).
+
+1. Friend taps the link a member shared with them (Messages, WhatsApp, anything) → `/i/{code}` (the universal link opens the app if installed).
+2. Landing: "Kara invited you to book with Yoyo." → **Sign in with Apple**.
+3. Terms (with "What should Yoyo call you?" if Apple gave us no name) → server redeems the code → "Welcome! You can book now." → My appointment (empty state with **Book a visit**). If the redeem fails (someone else used the link first, or it expired meanwhile), the same generic message as the landing shows: "This invite link isn't working. Ask your friend to send you a new one."
 
 ```
 ┌───────────────────────────┐
@@ -158,8 +166,7 @@ Tab badges: People (pending request cards), Messages (unread threads). Today has
 │  A quiet, one-chair nail  │
 │  studio. Invite only.     │
 │                           │
-│ [  Continue with Apple  ] │
-│ [  Continue with Google ] │
+│ [   Sign in with Apple  ] │
 │                           │
 │  Terms · Privacy          │
 └───────────────────────────┘
@@ -170,12 +177,18 @@ The preview says only whether the link is usable, plus the inviter's first name 
 | Case | Shown |
 |---|---|
 | Expired, already used, revoked, or unknown code (landing) | "This invite link isn't working. Ask your friend to send you a new one." (+ "Have the secret phrase? Request to join") |
-| Sent to a different number (found only after phone verification, at redeem) | The same: "This invite link isn't working. Ask your friend to send you a new one." |
+| Used by someone else between the landing and the redeem | The same: "This invite link isn't working. Ask your friend to send you a new one." |
 | Already a member | Skip straight to home. |
+
+### 4.1a Invite a friend
+
+*Per ADR 0110.* The Invite tab: "Invite a friend to book with Yoyo." + one field **Who's this for?** (a name for your own list; the friend never sees it) + **Create link**. The app then opens the iOS share sheet with the link; the inviter picks how to send it. Below the form, the list of their invites with each one's state (Sent · Joined · Expired · Revoked) and **Revoke** on unused ones. Under the button: "The link works once and expires in 7 days. Only share it with the friend you mean." No phone field, and the studio sends nothing.
 
 ### 4.2 Request to join (secret phrase)
 
-1. Signed-in, verified, non-member with no invite code → Join screen.
+*Per ADR 0110.*
+
+1. Signed-in non-member who has accepted the terms, with no invite code → Join screen.
 2. Fields: Secret phrase · Your full name · Someone who knows you · Someone else who knows you. One button **Send request**.
 3. On submit, **always** go to "Request sent" — regardless of phrase or name matches, and even over the rate limit. There is no other outcome (no enumeration).
 4. Re-opening shows "Request sent" with the date; no status changes are shown until Yoyo decides (approval → welcome; decline → neutral screen).
@@ -200,7 +213,7 @@ The preview says only whether the link is usable, plus the inviter's first name 
 │ [      Send request     ] │
 │                           │
 │ Have an invite link?      │
-│ Open it from your texts.  │
+│ Tap it again to open it.  │
 └───────────────────────────┘
 
 ┌───────────────────────────┐
@@ -208,9 +221,9 @@ The preview says only whether the link is usable, plus the inviter's first name 
 │ Thanks, {first name}.     │
 │                           │
 │ Your request is in. If it │
-│ can go ahead, you'll get  │
-│ a text from Yoyo within a │
-│ few days.                 │
+│ can go ahead, you'll hear │
+│ from Yoyo in the app      │
+│ within a few days.        │
 │                           │
 │ Sent Mon 30 Nov           │
 │                [Sign out] │
@@ -221,11 +234,13 @@ Rules: no autocomplete or suggestions on the name fields (no enumeration); no in
 
 ### 4.3 Member confirmation ("Kara Lee says she knows you…")
 
-1. Matched member gets SMS (+ push if on iOS) with link `/m/{confirmationId}`; in-app, a card on the Visit tab.
+*Per ADR 0110.*
+
+1. Matched member gets a push (route `/confirmations/{id}`) and, in the app, a card on the Visit tab until it is answered or closed.
 2. Screen shows only the requester's name as typed. Never shows the other named member, the phrase, or match confidence.
 3. Yes / No, optional note "Anything Yoyo should know? (only Yoyo sees this)". Submit → "Thanks — that helps Yoyo a lot."
 4. Expired (48h passed or decided) → "Thanks — this one's already been sorted."
-5. Reopened after answering (the link again, another device) → "You've already answered this one." + "Thanks — that helps Yoyo a lot." No form; the note is never shown back ([ADR 0101](adrs/0101-ios-join-form-checks-body-rules-and-vouch-card-opens-confirmation.md)).
+5. Reopened after answering (the push again, another device) → "You've already answered this one." + "Thanks — that helps Yoyo a lot." No form; the note is never shown back ([ADR 0101](adrs/0101-ios-join-form-checks-body-rules-and-vouch-card-opens-confirmation.md)).
 6. iOS: the Visit card shows "Quick question", "{Name} says you know each other. Is that right?" and **Answer**, which opens this screen.
 
 ```
@@ -251,12 +266,12 @@ Wording avoids pronoun guesswork: "{Name} says you know each other." (the PRD's 
 
 ### 4.4 Booking
 
-One screen, four steps revealed progressively (iOS: sheet with `NavigationStack`, web: single page). Sticky summary + one button at the bottom.
+One screen, four steps revealed progressively (a sheet with `NavigationStack`). Sticky summary + one button at the bottom.
 
 1. **Day** — month calendar, **tomorrow** → end of the booking window (28 days). Today is never bookable (shown dimmed, labelled "today"); there is no minimum notice and no evening cut-off in v1. Open days are tappable; closed/taken days are dimmed with a reason on tap-hold/VoiceOver. "Next month" arrow only when the window spans it.
 2. **Start time** — chips every 30 min from 9:00. Only times where at least the **shortest** active service ends by 14:00.
-3. **Service** — dropdown (iOS `Picker` menu, web `<select>`): "Gel manicure — $45 · 60 min". Services that wouldn't end by 14:00 at the chosen time are disabled with "(too long for 1:30pm)". Changing time keeps the service if it still fits, else clears it.
-4. **Confirm** — summary card + **Book**. Then "You're booked!" with Add to calendar (iOS EventKit / web .ics, with no address) and Done → My appointment.
+3. **Service** — dropdown (a `Picker` menu): "Gel manicure — $45 · 60 min". Services that wouldn't end by 14:00 at the chosen time are disabled with "(too long for 1:30pm)". Changing time keeps the service if it still fits, else clears it.
+4. **Confirm** — summary card + **Book**. Then "You're booked!" with Add to calendar (EventKit; never the address, per ADR 0110) and Done → My appointment.
 
 ```
 ┌───────────────────────────┐
@@ -294,13 +309,12 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 
 ### 4.6 Owner request card
 
-Lives in People › Requests, pushed when ready (both members answered or 48h). Card layout:
+*Per ADR 0110* (no phone on the card). Lives in People › Requests, pushed when ready (both members answered or 48h). Card layout:
 
 ```
 ┌───────────────────────────┐
 │ Request · Mon 30 Nov      │
 │ Jamie Ortiz               │
-│ (555) 555-0123 · verified │
 │                           │
 │ ✓ Kara Lee — "Yes. Gym    │
 │   friend, lovely."        │
@@ -320,14 +334,14 @@ Lives in People › Requests, pushed when ready (both members answered or 48h). 
 
 - Rows per named person: ✓ confirmed / ✗ said no / – no answer / ? no member matched ("No client matched 'Bex'"). Owner sees match details; requester never does.
 - Warnings (in `warning` colour with icon and text): similar name to a removed or blocked person.
-- **Filtered requests never reach Yoyo.** A wrong phrase or a blocked identity (phone/email/sign-in) is filtered server-side: no card, no count, no "refused" list in v1. The requester gets the same neutral decline, on the same clock, as a real one.
+- **Filtered requests never reach Yoyo.** A wrong phrase or a blocked identity (Apple sign-in or email) is filtered server-side: no card, no count, no "refused" list in v1. The requester gets the same neutral decline, on the same clock, as a real one.
 - **Approve** → confirm "Approve Jamie? They'll join via request (confirmed by Kara Lee) and can book right away." (or "They'll join via request and can book right away." with no YES) Approve joins at depth 2; `invitedBy` = the first member who confirmed YES. Client detail then shows "via request (confirmed by Kara Lee)" (or "via request" if Yoyo approved with no YES).
-- **Decline** → confirm "Decline Jamie? They'll get a polite text. They won't be told why." Declining does **not** block; removing a client does (§4.7). No "block" toggle in v1.
+- **Decline** → confirm "Decline Jamie? They'll see a polite message in the app. They won't be told why." Declining does **not** block; removing a client does (§4.7). No "block" toggle in v1.
 - After either, the card moves to a "Decided" list (last 30 days), read-only.
 
 ### 4.7 Owner removes a client
 
-Client detail → **Remove client** → full sheet (not a small alert, because consequences matter):
+*Per ADR 0110.* Client detail → **Remove client** → full sheet (not a small alert, because consequences matter):
 
 ```
 ┌───────────────────────────┐
@@ -335,10 +349,10 @@ Client detail → **Remove client** → full sheet (not a small alert, because c
 │                           │
 │ • Their visit on Thu 4 Dec│
 │   will be cancelled.      │
-│ • They'll get a short,    │
-│   neutral text.           │
-│ • Their phone, email and  │
-│   sign-in are blocked for │
+│ • The app will show them  │
+│   a short, neutral note.  │
+│ • Their Apple sign-in and │
+│   email are blocked for   │
 │   good — even if they     │
 │   delete their account.   │
 │ • Kara Lee (who invited   │
@@ -370,20 +384,34 @@ Removed clients drop out of the client list into a collapsed "Removed" section (
 
 ### 4.10 Notification tap routing
 
+*Per ADR 0110.* Every notification is a push; each client one also leaves a system line in the thread with Yoyo (§6.1).
+
 | Notification | Audience | Opens |
 |---|---|---|
 | New request card ready | Owner | People › Requests › that card |
+| New member (via an invite) | Owner | Today |
 | New booking / changed booking | Owner | Calendar › that day |
 | Cancellation | Owner | Calendar › that day (now open) |
 | New message | Owner | Messages › that thread |
 | End-of-day unpaid nudge | Owner | Today, scrolled to "Needs you" |
 | Evening briefing | Owner | Today (tomorrow preview expanded) |
-| Day-before reminder | Client (iOS) | Visit tab |
+| Booking confirmed / changed / cancelled by you | Client | Visit tab |
+| Day-before reminder | Client | Visit tab (with **Show address**, §4.11) |
 | Message from Yoyo | Client | Messages |
 | Member confirmation ask | Client | Member confirmation screen |
 | Booking cancelled by Yoyo | Client | Visit tab (empty state with Book) |
+| Booking paused, request approved | Client | Messages |
 
 If the target no longer exists (request decided, booking cancelled), land on the tab root with a one-line banner ("That request has already been decided."). If the user is signed out, route after sign-in.
+
+### 4.11 Show address
+
+*Per ADR 0110.* On My appointment, a confirmed visit's card shows **Show address** (secondary button) from 17:00 the day before until the end of the visit day, whenever the server's `canShowAddress` says so. It is hidden when Yoyo hasn't set an address, and absent outside the window (not disabled). A visit booked or moved onto tomorrow after 17:00 shows it straight away.
+
+- Tap → the address and Yoyo's arrival notes appear on the card. Nothing is saved: the app keeps it in memory only and forgets it when it goes to the background or signs out. (Whether to add Copy or Open in Maps, each of which leaves a copy outside the app, is open: §9.)
+- Any refusal (the window closed meanwhile, the visit was cancelled, the address was removed) shows one neutral line: "The address isn't available right now. Message Yoyo if you need it." + **Message Yoyo**. It never says why.
+- The address never goes into Add to calendar, a notification or the thread.
+- VoiceOver: "Show address, button"; once shown, the address is read as one element.
 
 ---
 
@@ -396,9 +424,10 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Book — closed day (tap) | — | — | — | "Yoyo's closed that day." / "That day's taken." (sheet tooltip, no navigation) |
 | Book — times | Chip placeholders | (only on open days, never empty) | Slot taken on submit: "Someone just booked that day. Pick another?" | — |
 | Messages | Spinner in thread | "Say hi to Yoyo — questions about your visit, colours, anything." | Failed send: message shows "Not sent · Tap to retry" | Removed users can't reach it (signed-out flow) |
-| Invite | — | "Invite a friend to book with Yoyo." + form: friend's name + **mobile number** (required; no email). Sends a text and offers the link to your share sheet | "That doesn't look like a mobile number." inline. Inviting someone who is already a client shows "Invite sent" exactly as for anyone else, and no text is sent (ADR 0037; Q6) | Level-2: tab/route absent |
+| Invite (per ADR 0110) | — | "Invite a friend to book with Yoyo." + **Who's this for?** + **Create link** → share sheet (§4.1a) | A name the server refuses (`bad_name`): inline under the field | Level-2: tab/route absent |
+| Notifications off (per ADR 0110) | — | — | — | Banner on Visit (client) and Today (owner): "Notifications are off. Turn them on to hear about your visits." + **Turn on** (opens the app's Settings page) |
 | Account | Skeleton | — | Save failed: inline under field | New terms: Terms screen stands in front |
-| Declined / removed / blocked | — | "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." + Sign out | — | — |
+| Declined / removed / blocked | — | "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." + Sign out (this screen is their whole record, per ADR 0110) | — | — |
 | Owner Today | Skeleton | No booking today: "No one booked today. Enjoy the day off." + "Needs you" if any | Banner + retry | Day closed: "You're closed today." |
 | Owner Requests | Skeleton | "No requests waiting." | Banner + retry | — |
 | Owner Calendar | Skeleton grid | (always shows grid) | Banner + retry | — |
@@ -411,48 +440,50 @@ If the target no longer exists (request decided, booking cancelled), land on the
 
 ## 6. Copy
 
-### 6.1 SMS (Twilio) — keep under 160 chars where possible; always start with the studio name so it's recognisable
+### 6.1 In-app record — the system lines in the client's thread
 
-| Message | Text |
+*Per ADR 0110.* There are no text messages. Every notification a client gets also leaves one short system line in their thread with Yoyo, shown centred in `secondary` caption style with its time, not as a bubble, and never counted unread. Yoyo sees the same lines in that client's thread. They never contain the address or a link. A removed or declined person has no thread; the neutral screen (§5) is their record.
+
+| Event | Line |
 |---|---|
-| Verification code | `{code} is your Yoyo's code. It expires in 10 minutes.` |
-| Invite | `{Inviter} invited you to book nails with Yoyo. Your personal link (expires {date}): {link}` |
-| Booking confirmation | `Yoyo's: you're booked for {Thu 4 Dec} at {10:30am} — {Gel manicure}, ${45}. We'll text the address the day before. Change or cancel: {link}` |
-| Booking changed | `Yoyo's: your visit is now {Fri 5 Dec} at {11:00am}. See you then!` |
-| Day-before reminder | `Yoyo's: see you tomorrow at {10:30am} for {Gel manicure}. Address: {address}. {arrival notes} Need to change? {link}` |
-| Cancelled by client | `Yoyo's: your visit on {Thu 4 Dec} is cancelled. Book again anytime: {link}` |
-| Cancelled by Yoyo | `Yoyo's: sorry, Yoyo has had to cancel your visit on {Thu 4 Dec}. Pick another day here: {link}` |
-| Member confirmation ask | `Yoyo's: {Kara Lee} has asked to join and says you know each other. Is that right? {link}` |
-| Request approved | `Yoyo's: welcome! You can book your first visit here: {link}` |
-| Request declined | `Yoyo's: thanks for your interest. Yoyo isn't able to take new clients right now.` |
-| Removed | `Yoyo's: your account has been closed and upcoming visits cancelled. Thanks for coming in.` |
-| Booking paused (after 2nd no-show) | `Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out.` |
-| New sign-in linked by phone (ADR 0086) | `Yoyo's: a new sign-in was added to your Yoyo's account. If this wasn't you, message Yoyo.` |
-| Yoyo replied, client has no device for a push (ADR 0093) | `Yoyo's: Yoyo replied to your message. {link}` (never the reply itself) |
-| Unpaid nudge to Yoyo when she has no device for the push (ADR 0100) | `Yoyo's: did {Jamie} pay today? If so, mark it paid in the app.` |
-| New request card to Yoyo when she has no device for the push (ADR 0108) | `Yoyo's: new request from {Jamie Ortiz} — {1} of {2} confirmed. Decide in the app.` |
-| Evening briefing to Yoyo when she has no device for the push (ADR 0102) | `Yoyo's: tomorrow, {Jamie} at {10:30am} — {Gel manicure}. Your briefing and {1 note} are in the app.` (no notes: `… Your briefing is in the app.`) / `Yoyo's: no one booked tomorrow.` Never the notes or the narration |
+| Booking confirmation | `You're booked for {Thu 4 Dec} at {10:30am} — {Gel manicure}, ${45}.` |
+| Booking changed | `Your visit is now {Fri 5 Dec} at {11:00am}.` |
+| Day-before reminder | `See you tomorrow at {10:30am} for {Gel manicure}. The address is on your booking.` |
+| Cancelled by client | `Your visit on {Thu 4 Dec} is cancelled.` |
+| Cancelled by Yoyo | `Yoyo has had to cancel your visit on {Thu 4 Dec}.` |
+| Request approved | `Welcome! You can book your first visit now.` |
+| Booking paused (after 2nd no-show) | `We missed you today. Booking is paused for now — message Yoyo to sort it out.` |
 
-Address appears **only** in the day-before reminder. Never in confirmations, calendar files, push, email, or web/app screens. A client the reminder text did not reach is told by push to message Yoyo for the address (§6.2, ADR 0100).
+The member confirmation ask leaves no line: its record is the "Quick question" card on Visit (§4.3). A message from Yoyo is its own record.
+
+Address appears **only** behind **Show address** in its window (§4.11). Never in confirmations, calendar entries, pushes, record lines, email or web pages.
 
 ### 6.2 Push
+
+*Per ADR 0110.*
 
 | Event | Title | Body |
 |---|---|---|
 | Request card ready (owner) | New request | `Jamie Ortiz — 1 of 2 confirmed. Tap to decide.` |
+| New member via an invite (owner) | New member | `Lee, via Kara` |
 | New booking (owner) | New booking | `Jamie · Thu 4 Dec, 10:30am · Gel manicure` |
 | Changed (owner) | Booking moved | `Jamie moved to Fri 5 Dec, 11:00am` |
 | Cancellation (owner) | Cancelled | `Jamie cancelled Thu 4 Dec. That day's open again.` |
 | Message (owner) | Jamie Ortiz | first 100 chars of message |
 | Briefing (owner, ~7pm) | Tomorrow | `Jamie at 10:30am — Gel manicure. 1 note.` / `No one booked tomorrow.` |
 | Unpaid nudge (owner, 6pm) | Payment | `Did Jamie pay today? Tap to mark it.` |
-| New sign-in linked by phone (owner, ADR 0086) | New sign-in | `A new sign-in was added to your Yoyo's account.` |
-| Reminder (client) | See you tomorrow | `10:30am · Gel manicure. The address is in your texts.` |
-| Reminder (client) when the reminder text was not delivered (opted out, no phone, send failed; ADR 0100) | See you tomorrow | `10:30am · Gel manicure. Message Yoyo for the address.` |
+| Booking confirmed (client) | You're booked | `Thu 4 Dec, 10:30am · Gel manicure` |
+| Booking changed (client) | Visit moved | `Now Fri 5 Dec, 11:00am. See you then!` |
+| Reminder (client) | See you tomorrow | `10:30am · Gel manicure. The address is in the app.` |
+| Cancelled by client (client) | Visit cancelled | `Your visit on Thu 4 Dec is cancelled. Book again anytime.` |
+| Cancelled by Yoyo (client) | Visit cancelled | `Yoyo has had to cancel your visit on Thu 4 Dec. Tap to pick another day.` |
+| Booking paused (client) | Booking paused | `We missed you today. Message Yoyo to sort it out.` |
+| Request approved (client) | Welcome! | `You can book your first visit now.` |
+| Request declined (requester) | Yoyo's | `Thanks for your interest. Yoyo isn't able to take new clients right now.` |
 | Message from Yoyo (client) | Yoyo | first 100 chars |
 | Member ask (client) | Quick question | `Does Kara Lee know you? Tap to answer.` |
 
-Lock-screen privacy: client pushes never include the address; owner message previews follow the iOS "Show previews" setting.
+Lock-screen privacy: no push ever includes the address; owner message previews follow the iOS "Show previews" setting. Names in pushes pass the person-name rule first (AGENTS.md).
 
 ### 6.3 Rule refusals and errors (in-app)
 
@@ -466,15 +497,13 @@ Lock-screen privacy: client pushes never include the address; owner message prev
 | Service too long for time | Too long for a {1:30pm} start — try an earlier time. |
 | Lost race | Someone just booked that day. Pick another? |
 | Change/cancel on the day | Your visit is today, so please message Yoyo to change it. |
-| Wrong code (phone) | That code didn't work. Check the text and try again. |
-| Code expired | That code has expired. **Send a new one** |
-| Too many codes or tries (any phone-step limit, ADR 0086) | That's a lot of tries. Please wait a while and try again. |
-| Phone in use | That number's already linked to another account. Message us at {support} if that's wrong. (The app says "Message us if that's wrong." until it has a support address, ADR 0107.) |
-| Number can't be used (an admitted member typing a blocked number) | That number can't be used. Message us if that's wrong. |
 | Terms changed while on screen | The terms were just updated. Please read them again. |
 | Generic network | Something went wrong on our side. Please try again. |
 | Invite: friend is level-2 trying to invite | (never shown — no entry point) |
-| Invite link can't be used (expired, used, revoked, unknown, or sent to a different number) | This invite link isn't working. Ask your friend to send you a new one. |
+| Invite link can't be used (expired, used by someone else, revoked, unknown) | This invite link isn't working. Ask your friend to send you a new one. |
+| Address not available (any `404` from the address route, per ADR 0110) | The address isn't available right now. Message Yoyo if you need it. |
+
+There is no phone step, so no code or phone-number copy (per ADR 0110).
 
 Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing copy.
 
@@ -489,11 +518,10 @@ Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing
   - Service picker: `"Gel manicure, 45 dollars, 60 minutes"`; disabled: `"…, too long for this start time"`.
   - Appointment card read as one element: `"Your next visit: Thursday 4 December at 10:30 AM, Gel manicure, 45 dollars"` with actions Change / Cancel as custom actions.
   - Request card rows: `"Kara Lee confirmed: Yes. Note: Gym friend, lovely."`; warnings prefixed `"Warning:"`.
-  - Web: calendar is a `role="grid"` with arrow-key navigation; chips are `role="radio"` in a `radiogroup`; live region announces "You're booked".
 - **Contrast:** all text pairs in §2.1 ≥ 4.5:1 except `faint`, which is restricted to placeholders/disabled. Focus ring on web: 2px `accent` + 2px offset.
 - **Tap targets:** ≥ 44×44 pt; day cells ≥ 44 even if the grid scrolls; ≥ 8pt between chips.
 - **Motion and colour:** respect Reduce Motion; status always has text, not colour only.
-- **Forms:** visible labels (not placeholder-only); `textContentType = .oneTimeCode` / `autocomplete="one-time-code"` for SMS codes; `.telephoneNumber` / `tel` for phone; names `autocomplete="off"` on the request form's member fields.
+- **Forms:** visible labels (not placeholder-only); `.name` for your own name; no autocomplete on the request form's member fields.
 
 ---
 
@@ -503,26 +531,26 @@ Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing
 2. **Client home is "My appointment"** (Visit tab). Booking is a flow from it, not its own tab — with one upcoming booking at a time, a separate Book tab would mostly show "already booked".
 3. **Invite tab is hidden, not disabled,** for level-2 clients.
 4. **Booking order follows the PRD** (day → time → service). Times shown fit the shortest service; longer services are disabled per time with a reason.
-5. **Address is never shown in-app** to clients — only the day-before SMS. If a booking is made or moved onto tomorrow after the reminder would have gone out (e.g. booked at 8pm), the reminder is sent immediately after the confirmation or "changed" text (ADR 0100).
+5. **The address is behind Show address, in its window** (per ADR 0110): from 17:00 the day before until the end of the visit day, for a confirmed visit, when an address is set. Never in a notification, the thread or a calendar entry. A visit booked or moved onto tomorrow after 17:00 shows it at once, and its reminder is sent right after the confirmation or "changed" push (ADR 0100).
 6. **Request response is identical** for every phrase/name outcome, including over the rate limit; there is no visible lockout.
 7. **Member-confirmation wording** avoids pronouns: "Kara Lee says you know each other."
-8. **Declined, removed and blocked people see the same neutral screen and text.**
+8. **Declined, removed and blocked people see the same neutral screen**, which is their whole record (per ADR 0110).
 9. **Approved requesters' `invitedBy`** = first member who confirmed YES (needed for the tree); shown to Yoyo as "via request (confirmed by Kara Lee)" (ADR 0070). The owner tree shows each person's stored depth (level), not how deep they sit in the tree.
-10. **Add-to-calendar files contain no address.**
+10. **Add-to-calendar events contain no address.**
 11. **Today is never bookable**; no minimum notice and no evening cut-off in v1.
 12. **Filtered requests** (wrong phrase, blocked) never reach Yoyo; declining doesn't block, removing does.
-13. **Invites need the friend's mobile number**; no email invites in v1.
-14. **One generic message for every unusable invite link** (expired, used, revoked, unknown, or sent to a different number): "This invite link isn't working. Ask your friend to send you a new one." (ADR 0037).
-15. **Inviting an existing client** answers "Invite sent" like any other invite and sends no text (ADR 0037).
+13. **An invite is a link the inviter shares** from the share sheet; it works once, for whoever opens it first, and expires in 7 days. No phone number and no email (per ADR 0110).
+14. **One generic message for every unusable invite link** (expired, used, revoked, unknown): "This invite link isn't working. Ask your friend to send you a new one." (ADR 0037).
+15. **Every notification is a push plus a system line in the thread** (per ADR 0110); there are no texts.
 
 ## 9. Open UX questions for Yoyo
 
-1. **Reminder timing:** what time the day before should the address text go out? (Suggest 5pm.)
+1. ~~Reminder timing~~ Decided: the reminder push goes at 5pm the day before, and the address window opens at the same time (ADR 0110).
 2. ~~How late can someone book?~~ Decided for v1: from tomorrow onward, any time; today is never bookable. "Book by 8pm the evening before" is a possible later setting, not v1.
 3. **Cancellation cut-off (later):** v1 lets clients change/cancel up to the day before. Want more notice (e.g. 24h) as a later setting?
-4. **Address in the app:** text only (as now), or also show it in the app on the day of the visit?
+4. ~~Address in the app~~ Decided: in the app only, behind Show address, from 5pm the day before to the end of the visit day (ADR 0110). Still open: should the shown address offer Copy or Open in Maps, which each leave a copy outside the app?
 5. ~~Wrong-phrase requests~~ Decided for v1: dropped silently. A low-priority "Refused" list could be added later if wanted.
-6. ~~Inviting someone who's already a client~~ Decided for v1: the inviter sees "Invite sent" exactly as for a new person, and no text goes out (ADR 0037: the invite form must not reveal who is a member).
+6. ~~Inviting someone who's already a client~~ Moot: an invite is a link the inviter shares, so there is no number to check (ADR 0110).
 7. **"Friend" labels:** happy for clients to see nothing about levels at all (current design), with only you seeing "Friend" / "Friend of Kara"?
 8. **Venmo:** is a "Pay on Venmo" button wanted on every visit, or only for clients who've used Venmo before? Cash/other always fine?
-9. **Studio name and tone:** "Yoyo's" as the name in texts, or something else? First-person ("See you tomorrow! — Yoyo") or studio voice?
+9. **Studio name and tone:** "Yoyo's" as the name in notifications, or something else? First-person ("See you tomorrow! — Yoyo") or studio voice?

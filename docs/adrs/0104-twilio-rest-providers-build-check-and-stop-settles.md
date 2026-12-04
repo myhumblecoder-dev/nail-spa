@@ -1,6 +1,6 @@
 # 0104. Twilio over REST with `fetch`, its variables checked by the production build; a STOP settles the text instead of failing the notice
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-03
 - Deciders: server-engineer (S11.6), orchestrator
 - Related: [0049](0049-twilio-verify-and-messaging-a2p-10dlc.md), [0056](0056-provider-seams-with-fakes.md), [0075](0075-notify-channels-retries-and-partial-delivery.md) (amends its "sent" rule), [0086](0086-phone-step-outcomes-and-attempt-limits.md), [0037](0037-no-enumeration.md), [architecture §6.3](../architecture.md#63-twilio), [§14.5](../architecture.md#145-provider-seams-and-fakes), [§8.5](../architecture.md#85-schema-changes-and-deploys)

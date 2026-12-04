@@ -2,6 +2,8 @@
 
 **Status:** plan for owner approval, 2026-11-30 · **What:** [PRD.md](PRD.md) · **How:** [architecture.md](architecture.md) · **Look and copy:** [ux-design.md](ux-design.md) · **Local loop:** [local-testing.md](local-testing.md)
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md) (2026-12-04):** iPhone only, Sign in with Apple only, no phone numbers, no SMS or Twilio, and an in-app address window. Stories it changes carry a banner; the story text below it is the original plan. Where this file mentions phones, `000000`, texts, Google or the website's client screens, ADR 0110 and [architecture.md](architecture.md) win.
+
 This file is the work plan. Every `### S<epic>.<n>` block below becomes one
 GitHub issue (one PR into `develop`, roughly 1–2 days of work) via the
 `<!-- issue: ... -->` line under its heading. Engineers are the role agents in
@@ -217,6 +219,8 @@ Feature: Repo guardrails
 ### S1.2 — Twilio A2P 10DLC registration pack (owner-gated)
 <!-- issue: milestone="M1 Foundation" labels="story,infra,docs" depends="" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot: there is no Twilio and no A2P 10DLC registration. Closing or changing the Twilio account is the owner's call.
+
 **As the** owner **I want** the A2P 10DLC brand and campaign submitted in week one **so that** texts are deliverable by launch (approval takes days to weeks).
 
 **Scenarios**
@@ -305,6 +309,8 @@ Feature: Dev clock
 ### S2.2 — Provider seams, fakes and the dev outbox
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S2.1" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no Twilio seams. The providers are push, LLM and Apple revoke only; no `000000` code, and the outbox holds pushes, not texts or codes (S6).
+
 **As a** developer **I want** texts, codes, pushes and AI calls behind small interfaces with fakes **so that** every flow runs locally with no credentials and production fails loudly if misconfigured.
 
 **Scenarios**
@@ -352,6 +358,8 @@ Feature: Fake providers
 ### S2.3 — Seed, reset and personas
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S1.1,S2.1" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the seed carries no phones that anything reads, Nina starts at `needs_terms`, the dev invite is a name-only link (`toPhone ""`), and block rows are Apple `sub` and email only (S3, S1).
+
 **As a** developer **I want** a deterministic, localhost-only seed with every persona and scenario **so that** any flow can be exercised in seconds from a known state.
 
 **Scenarios**
@@ -393,6 +401,8 @@ Feature: Seed
 
 ### S2.4 — Sessions, authorization guards, DTOs, `/me` and dev sign-in
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S2.1,S2.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no `needs_phone` stage and no `phoneMasked` in `/me`; the app is the only client (S3, S7).
 
 **As a** client app (web or iOS) **I want** one session model (bearer + cookie), one `/me` with a computed stage, and a dev sign-in as any persona **so that** both clients can render the right screen and every later route has one way to decide access.
 
@@ -440,6 +450,8 @@ Feature: Sessions and /me
 
 ### S2.5 — Notice ledger, `notify()` and message copy
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S2.2" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** `notify()` sends a push plus an in-app record (a system line in the thread); no texts, no text fallbacks, and the `invite`, `removed` and sign-in-linked events are gone (S5a).
 
 **As the** studio **I want** every text and push to go through one idempotent function with the agreed copy **so that** nobody is ever texted twice and every push opens the right screen.
 
@@ -492,6 +504,8 @@ Feature: Idempotent sends
 ### S3.1 — Identity verification, native sign-in endpoints and rate limits
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S2.4" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** Sign in with Apple only: no Google identity, route or `AUTH_GOOGLE_*` (S1). The owner is bootstrapped at sign-in by `OWNER_EMAIL`, or `OWNER_APPLE_SUB` (S3).
+
 **As an** iPhone user **I want** to sign in with Apple or Google **so that** I get a session without the app holding any secret.
 
 **Scenarios**
@@ -542,6 +556,8 @@ Feature: Native sign-in
 ### S3.2 — Web sign-in with Apple and Google
 <!-- issue: milestone="M1 Foundation" labels="story,server,web" depends="S3.1,S5.1" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot: there is no web sign-in and no Google (S1).
+
 **As an** Android or desktop client **I want** "Continue with Apple / Google" on the website **so that** I can join and book without an iPhone.
 
 **Scenarios**
@@ -581,6 +597,8 @@ Feature: Web sign-in
 
 ### S3.3 — Phone verification, owner bootstrap and account linking
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S3.1,S2.2" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** superseded: no phone step, no verification code, no account linking. `phone/start`, `phone/check` and `accountLink.ts` are deleted, and the owner is bootstrapped by `OWNER_EMAIL` (S3).
 
 **As a** newly signed-in person **I want** to confirm my mobile number with a code **so that** the studio knows who I am, and my second sign-in method joins my existing account.
 
@@ -635,6 +653,8 @@ Feature: Phone verification
 
 ### S3.4 — Terms acceptance and re-acceptance
 <!-- issue: milestone="M1 Foundation" labels="story,server" depends="S2.4" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** terms no longer require a verified phone, and the terms screen asks for a name when `me.name` is null (S3, I2).
 
 **As the** studio **I want** everyone to accept the current studio + platform terms, and accept again when they change **so that** acceptance time and version are on record.
 
@@ -723,6 +743,8 @@ Feature: iOS project
 ### S4.2 — Root view by stage, DEBUG persona picker and the UI-test harness
 <!-- issue: milestone="M1 Foundation" labels="story,ios" depends="S4.1,S2.4" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no Verify phone screen and no Google placeholder: `persona_newcomer` lands on Terms (I1, I2).
+
 **As a** developer **I want** the app to show the screen for my stage and role, and a Debug-only "sign in as…" list **so that** every persona can be exercised in the Simulator in two taps.
 
 **Scenarios**
@@ -765,6 +787,8 @@ Feature: Stage routing
 
 ### S4.3 — Router: deep links, push taps and `sim-push.sh`
 <!-- issue: milestone="M1 Foundation" labels="story,ios" depends="S4.2" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no `/m/<id>` links; the only universal link is `/i/<code>` (W1).
 
 **As a** user **I want** a link or notification tap to open the matching screen **so that** I never hunt for what the text or push was about.
 
@@ -810,6 +834,8 @@ Feature: Routing
 ### S4.4 — iOS onboarding: phone and terms
 <!-- issue: milestone="M1 Foundation" labels="story,ios" depends="S4.2,S3.3,S3.4" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no phone step: onboarding is terms only, with a name field when `me.name` is null; PhoneFlow and PhoneView are deleted (I2).
+
 **As a** new person **I want** to enter my name and number, type the code and accept the terms **so that** I can get in.
 
 **Scenarios**
@@ -851,6 +877,8 @@ Feature: iOS onboarding
 
 ### S4.5 — Real Sign in with Apple and Google on iOS
 <!-- issue: milestone="M1 Foundation" labels="story,ios" depends="S4.2,S3.1" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** Sign in with Apple only; no Google button or SDK (I1).
 
 **As an** iPhone user **I want** "Continue with Apple" and "Continue with Google" **so that** I sign in with an account I already have.
 
@@ -927,6 +955,8 @@ Feature: Web shell
 ### S5.2 — Web onboarding, stage routing and the `/dev` persona page
 <!-- issue: milestone="M1 Foundation" labels="story,web" depends="S5.1,S2.4,S3.3,S3.4" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot: the website is the landing page, the legal pages, `/i/[code]` ("Get the app") and the AASA file only (W1).
+
 **As a** web user **I want** the site to take me to sign-in, phone, terms, the join screen or home depending on where I am **so that** the website works like the app.
 
 **Scenarios**
@@ -972,6 +1002,8 @@ Feature: Web stage routing
 
 ### S6.1 — Invite API: create, list, revoke, preview, redeem
 <!-- issue: milestone="M2 Membership" labels="story,server" depends="S2.4,S2.5,S3.3,S3.4" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** an invite is a single-use link: `POST /invites {name}` (a `phone` key is ignored), nothing is texted, the first redeemer wins with no phone match, a null name is filled from `inviteeName`, and Yoyo gets a "New member: Lee, via Kara" push (S2).
 
 **As a** level-1 member (or Yoyo) **I want** to invite a friend by name and mobile number **so that** only that person, on that number, can join through my link.
 
@@ -1055,6 +1087,8 @@ Feature: Invites
 ### S6.2 — Web invite landing and "Invite a friend"
 <!-- issue: milestone="M2 Membership" labels="story,web" depends="S6.1,S5.2" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot except `/i/[code]`, which says "Get the app"; no web invite form (W1).
+
 **As a** friend who got a text **I want** the link to explain who invited me and walk me through sign-in **so that** I land ready to book.
 
 **Scenarios**
@@ -1109,6 +1143,8 @@ Feature: Web invite
 ### S6.3 — iOS invites: accept via link and the Invite tab
 <!-- issue: milestone="M2 Membership" labels="story,ios" depends="S6.1,S4.3,S4.4" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the Invite tab is a name field, Create link, then the share sheet; no phone field and no texts, and a stranger who opens the link first is admitted (I3, #140 rework).
+
 **As an** iPhone user **I want** an invite link to open the app and carry me through onboarding, and as Kara an Invite tab **so that** joining and inviting are one flow each.
 
 **Scenarios**
@@ -1151,6 +1187,8 @@ Feature: iOS invite
 
 ### S7.1 — Join request submission and member name matching
 <!-- issue: milestone="M2 Membership" labels="story,server" depends="S2.5,S3.1,S3.4" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** member asks are pushes with an in-app card, not texts; requesters need no verified phone; the existing limits stay (S5a).
 
 **As a** signed-in, verified stranger **I want** to ask to join with the phrase and two people who know me **so that** Yoyo can consider me, without the site ever telling me whether the phrase or names were right.
 
@@ -1300,6 +1338,8 @@ Feature: Request card
 ### S7.4 — Owner requests API and decisions
 <!-- issue: milestone="M2 Membership" labels="story,server" depends="S7.3" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** approve and decline are pushes (with the in-app record for an approved member), not texts; no phone on the card (S5a, S7).
+
 **As** Yoyo **I want** to list cards and approve or decline **so that** I alone decide who joins.
 
 **Scenarios**
@@ -1356,6 +1396,8 @@ Feature: Owner decisions
 ### S7.5 — Web: request to join, request status and the vouch page
 <!-- issue: milestone="M2 Membership" labels="story,web" depends="S7.1,S7.2,S5.2" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot: no web request page (W1).
+
 **As a** web user **I want** the join form, the "request sent" screen and the "Does she know you?" page **so that** Door 2 works without the app.
 
 **Scenarios**
@@ -1399,6 +1441,8 @@ Feature: Web join
 ### S7.6 — iOS client: request to join, pending status and the vouch card
 <!-- issue: milestone="M2 Membership" labels="story,ios" depends="S7.1,S7.2,S4.4" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no phone step before the join form, and no `/m/<id>` links; the vouch card opens from the push or Visit only (I2).
+
 **As an** iPhone user **I want** to request to join and to answer vouch questions in the app **so that** Door 2 works natively.
 
 **Scenarios**
@@ -1441,6 +1485,8 @@ Feature: iOS join and vouch
 
 ### S7.7 — iOS owner: Requests list and request card
 <!-- issue: milestone="M2 Membership" labels="story,ios" depends="S7.4,S4.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no phone on the request card; the decline confirm says they'll see a polite message in the app, not a text (S7).
 
 **As** Yoyo **I want** People › Requests with a card I can approve or decline **so that** joining needs one tap from me.
 
@@ -1487,6 +1533,8 @@ Feature: Owner request card
 
 ### S8.1 — Owner clients API: list, detail, tree, notes, remove + block, clear pause
 <!-- issue: milestone="M2 Membership" labels="story,server" depends="S2.4,S2.5,S2.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** removal blocks the Apple `sub` and email only and sends nothing (the stage screen is the record); no phones in owner DTOs or client search (S1, S5a, S7).
 
 **As** Yoyo **I want** client lists and details with private notes, and a remove that blocks for good **so that** I know who's who and can keep unsafe people out.
 
@@ -1536,6 +1584,8 @@ Feature: Clients
 
 ### S8.2 — iOS owner: People › Clients, detail, notes and Remove
 <!-- issue: milestone="M2 Membership" labels="story,ios" depends="S8.1,S7.7,S6.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no phone on client detail; the remove sheet says the app shows a neutral note, not a text (S7).
 
 **As** Yoyo **I want** to browse clients, keep notes, invite a level-1 friend and remove someone with clear consequences **so that** managing people is calm and deliberate.
 
@@ -1644,6 +1694,8 @@ Feature: Availability
 ### S9.2 — Client booking API: book, list, change, cancel
 <!-- issue: milestone="M3 Booking" labels="story,server" depends="S9.1,S2.5" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** confirmation, change and cancel notices are pushes plus in-app records; `bookingDto` gains `canShowAddress` (S4, S5a).
+
 **As a** client **I want** to book, move and cancel my visit **so that** I'm in control without messaging Yoyo, and two people can never get the same day.
 
 **Scenarios**
@@ -1707,6 +1759,8 @@ Feature: Booking
 
 ### S9.3 — Owner calendar, Today, booking actions, no-shows and closed days (API)
 <!-- issue: milestone="M3 Booking" labels="story,server" depends="S9.2" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** client notices are pushes plus in-app records, not texts (S5a).
 
 **As** Yoyo **I want** my calendar with names, and to cancel, complete, mark no-show or paid, and close days **so that** the book reflects reality.
 
@@ -1790,6 +1844,8 @@ Feature: Owner settings
 
 ### S9.5 — iOS client: My appointment and the Book flow
 <!-- issue: milestone="M3 Booking" labels="story,ios" depends="S9.1,S9.2,S4.2" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** a confirmed visit shows **Show address** in its window (17:00 the day before to the end of the visit day), from `canShowAddress` (S4, I4).
 
 **As an** iPhone client **I want** to see my next visit and book one in under a minute **so that** booking feels effortless.
 
@@ -1877,6 +1933,8 @@ Feature: Owner Today and Calendar
 ### S9.7 — iOS client: change, cancel, past visits and Pay on Venmo
 <!-- issue: milestone="M3 Booking" labels="story,ios" depends="S9.5" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** Add to Calendar still never carries the address (now ADR 0110, not 0068); notices are pushes, not texts (I4, S5a).
+
 **As an** iPhone client **I want** to move or cancel my visit and pay Yoyo on Venmo afterwards **so that** I don't need to message her for routine things.
 
 **Scenarios**
@@ -1956,6 +2014,8 @@ Feature: Owner settings
 ### S9.9 — Web booking: home, book, change, cancel and Venmo
 <!-- issue: milestone="M3 Booking" labels="story,web" depends="S9.2,S5.2" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot: no web booking (W1).
+
 **As an** Android or desktop client **I want** the same booking flow on the website **so that** I don't need an iPhone.
 
 **Scenarios**
@@ -2003,6 +2063,8 @@ Feature: Web booking
 ### S10.1 — Messages API (client thread and owner inbox)
 <!-- issue: milestone="M4 Communication" labels="story,server" depends="S2.4,S2.5" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no reply text: Yoyo's reply is a push and the thread; system lines (`Message.system`, `noticeKey`) are the in-app record and never count unread (S5a).
+
 **As a** client **I want** to message Yoyo, and as Yoyo to see every thread and reply **so that** questions about a visit don't need personal texts.
 
 **Scenarios**
@@ -2045,6 +2107,8 @@ Feature: Messages
 ### S10.2 — Web messages
 <!-- issue: milestone="M4 Communication" labels="story,web" depends="S10.1,S5.2" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot: no web messages (W1).
+
 **As a** web client **I want** my thread with Yoyo **so that** I can ask questions without the app.
 
 **Scenarios**
@@ -2076,6 +2140,8 @@ Feature: Web messages
 
 ### S10.3 — iOS messages: client thread and owner inbox
 <!-- issue: milestone="M4 Communication" labels="story,ios" depends="S10.1,S4.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the thread also shows system lines, the in-app record of every notification (I5).
 
 **As** Kara and as Yoyo **I want** messages in the app, refreshed on open and on push **so that** we can talk without leaving it.
 
@@ -2160,6 +2226,8 @@ Feature: Devices and APNs
 ### S11.2 — Cron tick, Notice retries and request deadlines
 <!-- issue: milestone="M4 Communication" labels="story,server,infra" depends="S2.5,S7.3" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the cron's decline is a push (the stage screen is the record), not a text (S5a).
+
 **As the** studio **I want** one idempotent scheduled entry point that catches up whenever it runs **so that** jobs happen on time hourly, and still happen if Vercel only runs it once a day.
 
 **Scenarios**
@@ -2211,6 +2279,8 @@ Feature: Cron tick
 
 ### S11.3 — Day-before reminders and the unpaid nudge
 <!-- issue: milestone="M4 Communication" labels="story,server" depends="S11.2,S9.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the reminder is a push, "The address is in the app.", plus its in-app record, and never carries the address; the address window opens at the same 17:00 (`REMINDER_HOUR`). The unpaid nudge has no text fallback (S4, S5a).
 
 **As a** client **I want** a reminder with the address the evening before, and as Yoyo a nudge about unpaid visits **so that** nobody gets lost and nothing goes unpaid.
 
@@ -2265,6 +2335,8 @@ Feature: Reminders
 ### S11.4 — Evening briefing (facts narrated, notes verbatim)
 <!-- issue: milestone="M4 Communication" labels="story,server" depends="S11.2,S7.3,S8.1" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no text fallback for the briefing (S5a).
+
 **As** Yoyo **I want** an evening summary of tomorrow with my own notes **so that** I'm ready without opening three screens — and my private notes never go to an AI.
 
 **Scenarios**
@@ -2307,6 +2379,8 @@ Feature: Briefing
 
 ### S11.5 — iOS push: permission, registration, tap smoke test and tomorrow preview
 <!-- issue: milestone="M4 Communication" labels="story,ios" depends="S11.1,S11.4,S4.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** ask for notification permission early (after admission, or at the first booking) and show a "Notifications are off" banner (I5).
 
 **As an** iPhone user **I want** to allow notifications once and have taps open the right screen; as Yoyo, to see tomorrow's briefing on Today **so that** the app keeps me informed without searching.
 
@@ -2351,6 +2425,8 @@ Feature: iOS push
 ### S11.6 — Real Twilio providers and STOP opt-out
 <!-- issue: milestone="M4 Communication" labels="story,server" depends="S2.2,S2.5,S3.3" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** superseded: no Twilio providers, STOP handling or opt-out; they are removed (S6).
+
 **As the** studio **I want** real codes and texts through Twilio, honouring STOP **so that** production can reach people lawfully.
 
 **Scenarios**
@@ -2393,6 +2469,8 @@ Feature: Twilio
 
 ### S12.1 — Account API: edit name, change phone, delete with Apple token revocation
 <!-- issue: milestone="M4 Communication" labels="story,server" depends="S3.3,S8.1,S2.2" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no phone change and no phone fields in deletion; the phone-claim lock goes (S3, S7).
 
 **As a** client **I want** to update my name and number and delete my account **so that** my details are mine to control.
 
@@ -2444,6 +2522,8 @@ Feature: Account
 ### S12.2 — Web account page
 <!-- issue: milestone="M4 Communication" labels="story,web" depends="S12.1,S5.2" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** moot: no web account page (W1).
+
 **As a** web client **I want** an Account page **so that** I can edit my details, read the terms, sign out and delete my account.
 
 **Scenarios**
@@ -2473,6 +2553,8 @@ Feature: Web account
 
 ### S12.3 — iOS Account tab
 <!-- issue: milestone="M4 Communication" labels="story,ios" depends="S12.1,S4.5,S11.5" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** Account edits the name only; no phone change (I2).
 
 **As an** iPhone client **I want** Account with edit, notifications, legal, sign out and delete **so that** I control my account from the app, as App Review requires.
 
@@ -2513,6 +2595,8 @@ Feature: iOS account
 ### S13.1 — Legal pages, privacy manifest and App Review pack
 <!-- issue: milestone="M5 Launch" labels="story,web,ios,docs" depends="S5.1,S9.2,S12.3" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the privacy manifest declares no phone number; the review pack uses a reusable demo invite code (redeemed with any Apple ID, which becomes `isDemo`) and the demo sees a placeholder address (S8).
+
 **As** BotGuild AI LLC **I want** privacy, terms and support pages, an accurate privacy manifest and a demo account with review notes **so that** App Review can reach every feature and our disclosures match what we do.
 
 **Scenarios**
@@ -2547,6 +2631,8 @@ Feature: Review readiness
 ### S13.2 — Universal links and the AASA file
 <!-- issue: milestone="M5 Launch" labels="story,server,ios" depends="S6.3,S7.6" -->
 
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the AASA lists `/i/*` only; nothing texts a link (W1).
+
 **As a** friend tapping an invite text on an iPhone with the app **I want** the app to open instead of Safari **so that** joining is one tap.
 
 **Scenarios**
@@ -2577,6 +2663,8 @@ Feature: Universal links
 
 ### S13.3 — Production environment: Vercel, Neon, domain, secrets, providers
 <!-- issue: milestone="M5 Launch" labels="story,infra,docs" depends="S3.2,S11.1,S11.2,S11.6,S12.1" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no `TWILIO_*`, `SMS_PROVIDER`, `OWNER_PHONE` or Google client IDs; `OWNER_EMAIL` (and `OWNER_APPLE_SUB` as the fallback) instead (S3, S6).
 
 **As the** owner **I want** a written, checked production setup **so that** the first deploy works and previews can never touch production data.
 
@@ -2614,6 +2702,8 @@ Feature: Production environment
 
 ### S13.4 — TestFlight pipeline and Yoyo's first build
 <!-- issue: milestone="M5 Launch" labels="story,infra,ios" depends="S13.1,S13.2,S13.3" -->
+
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** Yoyo becomes the owner by signing in with Apple as `OWNER_EMAIL` (or `OWNER_APPLE_SUB`), not by verifying `OWNER_PHONE` (S3).
 
 **As** Yoyo **I want** the app on my iPhone through TestFlight, talking to production **so that** I can start running the studio from it.
 

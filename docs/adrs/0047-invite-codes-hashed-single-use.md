@@ -1,6 +1,6 @@
 # 0047. Invite codes: 128-bit, stored hashed, single-use, expiring
 
-- Status: Accepted
+- Status: Accepted; redemption no longer requires a matching phone, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §5.3](../architecture.md#53-invites), [PRD §10](../PRD.md#10-privacy-and-safety), [0009](0009-invites-bound-to-mobile-number-no-email.md), [0028](0028-session-tokens-stored-as-sha256.md)

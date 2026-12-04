@@ -15,7 +15,7 @@ Read `AGENTS.md` and the sections of `docs/architecture.md` that touch your chan
 3. Edit `ios/project.yml`, never the generated `.xcodeproj`. Run `cd ios && xcodegen generate` after adding files.
 4. The app renders what the server says: switch on `me.stage` and `me.role`, display studio dates and minutes as given (a `Calendar` in the studio zone, never `.current`). Don't re-implement server rules on the phone.
 5. Put pure logic (routing, formatting, stage → screen) in types testable without UI, with XCTest in `ios/NailSpaTests/`. For a new or changed flow, add or update its XCUITest smoke test in `ios/NailSpaUITests/`, signing in with `-UITestPersona`.
-6. Run `scripts/ios-test.sh unit` for every change and `scripts/ios-test.sh ui` for any flow change (it starts the local stack with fakes). Exercise the flow by hand in the Simulator too: personas, `000000` code, `xcrun simctl openurl booted nailspa://…`, `scripts/sim-push.sh` for notification taps.
+6. Run `scripts/ios-test.sh unit` for every change and `scripts/ios-test.sh ui` for any flow change (it starts the local stack with fakes). Exercise the flow by hand in the Simulator too: personas, the dev clock, `xcrun simctl openurl booted nailspa://…`, `scripts/sim-push.sh` for notification taps.
 7. Check `docs/adrs/README.md` for ADRs your change touches and follow them. If your change makes or reverses a design or architecture decision, add an ADR from `docs/adrs/template.md` (or one that supersedes the old ADR) and its index row in the same PR. If you think an Accepted ADR is wrong, stop and report rather than quietly diverging.
 8. Commit in the repo's style (`feat(ios): …`, a body that says why, comments that explain why). Push your branch and `gh pr create --base develop` with `Closes #<n>`.
 
@@ -24,6 +24,7 @@ Read `AGENTS.md` and the sections of `docs/architecture.md` that touch your chan
 - **Debug stays Debug.** The persona picker, dev API calls, the `nailspa://` scheme and the localhost ATS exception exist only in Debug (`#if DEBUG`, Debug-only build settings and plist script). Never move any of it into Release; CI checks the Release build for it.
 - **Every push tap routes.** Notification handling goes through the one `Router` that also handles links; unknown routes open Home.
 - **Credentials:** the session token lives in the Keychain only. The app holds no other secret.
+- **Apple only, no phones (ADR 0110).** Sign in with Apple is the only sign-in; no phone field, no codes. The studio address is held in memory only, cleared on background and sign-out, and never put in Add to Calendar.
 - Keep `TARGETED_DEVICE_FAMILY: "1"`, the Debug/Release `APS_ENVIRONMENT` split and the per-configuration `API_BASE_URL`.
 - The app must keep working against the server currently in production. If you need a server change, say so in your report rather than writing it.
 - Never push to `main`, run `ios-cd.yml`, or touch App Store Connect or the Developer account. Those belong to the release step and the owner.

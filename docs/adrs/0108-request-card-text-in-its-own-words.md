@@ -1,6 +1,6 @@
 # 0108. The request card's text to Yoyo has its own words; no owner text reuses a push's words
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-04
 - Deciders: Server engineer (issue #124), orchestrator
 - Related: [architecture §9](../architecture.md#9-notifications), [ux-design §6.1](../ux-design.md#6-copy), [ux-design §6.2](../ux-design.md#62-push), [0075](0075-notify-channels-retries-and-partial-delivery.md) (amends its owner text fallback for the request card), [0100](0100-reminder-and-unpaid-nudge-jobs.md) (amends its "0075's push words stay for the request card"), [0102](0102-evening-briefing-facts-notes-and-rebuild.md) (amends its "the request card keeps 0075's push words")
