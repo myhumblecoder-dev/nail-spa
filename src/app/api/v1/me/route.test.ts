@@ -39,7 +39,7 @@ const priyaRow = {
   depth: null,
   isDemo: false,
   bookingPaused: false,
-  joinRequest: { status: 'CONFIRMING' },
+  joinRequest: { status: 'CONFIRMING', createdAt: new Date('2026-11-30T15:15:00Z') },
 }
 
 const get = () => GET(new Request('http://localhost:3000/api/v1/me', { headers: { authorization: 'Bearer t' } }))
@@ -49,7 +49,7 @@ beforeEach(() => {
   vi.stubEnv('APP_URL', APP_URL)
   vi.mocked(now).mockReturnValue(NOW)
   vi.mocked(clearSessionCookie).mockReturnValue('ns_session=; Max-Age=0')
-  mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1, secretPhrase: 'babycakes', address: '1 Home St' } as never)
+  mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1, timezone: 'America/New_York', secretPhrase: 'babycakes', address: '1 Home St' } as never)
 })
 
 afterEach(() => vi.unstubAllEnvs())
@@ -79,6 +79,7 @@ describe('GET /api/v1/me', () => {
       phoneMasked: '•••-•••-0103',
       isDemo: false,
       bookingPaused: false,
+      requestSentOn: '2026-11-30',
     })
     expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: 'persona_requester' },
@@ -175,6 +176,7 @@ describe('PATCH /api/v1/me (change name)', () => {
       phoneMasked: '•••-•••-0101',
       isDemo: false,
       bookingPaused: false,
+      requestSentOn: null,
     })
     expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
       where: { id: 'persona_l1', status: { not: 'DELETED' } },
