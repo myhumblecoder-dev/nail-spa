@@ -26,7 +26,8 @@ const settings = { timezone: 'America/New_York', bookingWindowDays: 28, termsVer
 // 19:05 EST on Thu 3 Dec 2026 (00:05Z on the 4th): tomorrow is Fri 4 Dec.
 const NOW = new Date('2026-12-04T00:05:00Z')
 const TOMORROW = '2026-12-04'
-const BODY = 'Kara comes in at 10am.\n\nYour notes on Kara:\nAllergic to acetone.'
+const SUMMARY = 'Fri 4 Dec: 1 visit. Kara at 10:00am — Gel manicure, 60 minutes.'
+const BODY = `${SUMMARY}\n\nYour notes on Kara:\nAllergic to acetone.`
 
 const get = (query = '') =>
   GET(new Request(`http://localhost:3000/api/v1/owner/briefing${query}`, { headers: { authorization: 'Bearer t' } }))
@@ -40,8 +41,8 @@ beforeEach(() => {
     date,
     body: BODY,
     generatedAt: new Date('2026-12-04T00:05:00Z'),
-    source: 'ai',
-    narration: 'Kara comes in at 10am.',
+    source: 'template',
+    narration: SUMMARY,
     notes: [{ clientName: 'Kara', notes: ['Allergic to acetone.'] }],
     visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' },
     noteCount: 1,
@@ -71,9 +72,10 @@ describe('GET /api/v1/owner/briefing', () => {
       date: TOMORROW,
       body: BODY,
       generatedAt: '2026-12-04T00:05:00.000Z',
-      source: 'ai',
-      // Separate, so the app labels only the narration as AI (ADR 0004) and never her notes.
-      narration: 'Kara comes in at 10am.',
+      // Always "template" (ADR 0111); kept because the app reads it.
+      source: 'template',
+      // The summary alone, kept apart from her notes.
+      narration: SUMMARY,
       notes: [{ clientName: 'Kara', notes: ['Allergic to acetone.'] }],
     })
     expect(mockBuild).toHaveBeenCalledWith(TOMORROW, NOW)

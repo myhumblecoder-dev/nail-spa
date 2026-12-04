@@ -1,6 +1,6 @@
 # Nail Spa — Product Requirements
 
-**Owner:** BotGuild AI LLC · **First customer:** Yoyo (home nail studio) · **Status:** v1 planning, 2026-11-30; iPhone only, Apple sign-in only, no phone numbers or SMS per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04
+**Owner:** BotGuild AI LLC · **First customer:** Yoyo (home nail studio) · **Status:** v1 planning, 2026-11-30; iPhone only, Apple sign-in only, no phone numbers or SMS per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04; deterministic, no AI, per [ADR 0111](adrs/0111-deterministic-only-no-ai.md), 2026-12-04
 
 > This file describes the target state after ADR 0110. The code catches up PR by PR; until a PR lands, its part still works the old way.
 
@@ -8,7 +8,7 @@ Living spec with the same content, for discussion with Yoyo: https://claude.ai/a
 
 ## 1. Summary
 
-Nail Spa is an invite-only booking app for a one-chair home nail studio. Clients join only through people Yoyo already trusts, and everyone uses the iPhone app. They book one appointment per day in a 9am–2pm window, pick a service from a short menu, and pay Yoyo in person. Yoyo runs everything from an iOS app. An AI assistant prepares her decisions (summarising join requests, daily briefings); **it never decides anything itself.**
+Nail Spa is an invite-only booking app for a one-chair home nail studio. Clients join only through people Yoyo already trusts, and everyone uses the iPhone app. They book one appointment per day in a 9am–2pm window, pick a service from a short menu, and pay Yoyo in person. Yoyo runs everything from an iOS app. The app prepares her decisions (summarising join requests, daily briefings) in fixed wording, with no AI; **it never decides anything itself.**
 
 Simple is best. Every feature below should be the simplest thing that works.
 
@@ -37,7 +37,7 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 - Android, or any client other than the iPhone app (per ADR 0110). There is no web booking, joining or account.
 - Phone numbers and text messages (per ADR 0110). Nobody gives a phone number, and every notification is a push with an in-app record.
 - Public listing, discovery, reviews, marketing.
-- Clients chatting with the AI. Client messages go to Yoyo.
+- AI of any kind (per ADR 0111): no model writes, reads or decides anything, and clients can't chat with one. Client messages go to Yoyo.
 
 ## 4. Membership rules
 
@@ -61,7 +61,7 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 2. They enter the **secret phrase** (default `babycakes`, changeable by Yoyo), their name, and **two existing members who know them**.
 3. The response never reveals whether a phrase or a name matched (no enumeration). Wrong phrases are rate limited, silently: the answer is always "request received". Requests with a wrong phrase or from a blocked identity never reach members or Yoyo.
 4. The app privately matches the two names to members (fuzzy match in code; an ambiguous name counts as no match) and asks each matched member in the app, with a notification: "Kara Lee says she knows you. Is that right?" (Yes / No, optional note).
-5. When both have answered, or after 48 hours, Yoyo gets a **summary card** (AI-written): who confirmed, who said no or didn't answer, any block-list or similar-name warnings.
+5. When both have answered, or after 48 hours, Yoyo gets a **summary card** (fixed wording, per ADR 0111): who confirmed, who said no or didn't answer, any block-list or similar-name warnings.
 6. Yoyo taps Approve or Decline. Approved requesters join at **depth 2** (cannot invite); their "invited by" is the first member who confirmed, shown to Yoyo as "via request (confirmed by Kara)". Declined requesters see a polite, neutral screen in the app. Declining does not block anyone.
 
 ### 4.4 Removing and blocking
@@ -113,18 +113,14 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 - **Yoyo's alerts are push only.** Her own screens (Today, Calendar, Requests, Messages, the briefing) are her record.
 - **Notifications off:** the app asks for permission early (when someone sends a join request or redeems an invite, after admission, or at the first booking, whichever comes first) and shows "Notifications are off" while they are. There is no fallback outside the app.
 - **Messages:** one thread per client with Yoyo, in the app. Yoyo replies from her iOS app. The app gives Yoyo no way to phone a client.
-- **Daily briefing** to Yoyo the evening before: tomorrow's client, time, service, and her notes (appended as written; notes are never sent to the AI).
+- **Daily briefing** to Yoyo the evening before: tomorrow's client, time, service, and her notes (appended as written, after the summary).
 
-## 9. AI assistant (Claude)
-Allowed:
-- Write the join-request summary card over facts computed in code (name matching itself is plain code, not AI).
-- Narrate the daily briefing's schedule facts. Yoyo's private notes are never sent to the AI.
-
-Not allowed:
-- Admitting, declining, removing, or booking anything on its own.
-- Talking to clients directly.
-
-Spending is capped per calendar month, studio time (pattern from Roughly). Client data sent to the model is the minimum needed; the privacy policy says so.
+## 9. Deterministic, no AI
+*Per ADR 0111.* The app is purely deterministic: the same inputs always give the same outputs and the same wording.
+- There is no AI or model anywhere, and nothing is sent to an AI provider.
+- The join-request summary card and the evening briefing are fixed sentences built from facts the app works out itself (who confirmed, who said no or didn't answer, warnings; tomorrow's visits and counts). Their wording is in ux-design §6.4.
+- Name matching is rule-based (edit distance), so the same names always give the same match.
+- The only randomness is for security (invite codes, sign-in tokens, ids), and it never changes what anyone sees beyond the code itself.
 
 ## 10. Privacy and safety
 

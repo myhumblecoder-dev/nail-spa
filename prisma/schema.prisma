@@ -243,8 +243,9 @@ model JoinRequest {
   /// Facts computed in code for the card: who confirmed, who said no, who did
   /// not answer, block-list and similar-name hits. The source of truth.
   facts           Json?
-  /// The model's prose over `facts`. Optional garnish: a template is used when
-  /// the model is unavailable or the monthly AI ceiling is spent.
+  /// The template summary over `facts` (requestCard.templateSummary), also the
+  /// "card stored" mark. Rows from before ADR 0111 may hold model text; the
+  /// owner API renders the summary from `facts` instead of reading this.
   summary         String?
   ownerNotifiedAt DateTime?
   /// When Yoyo approved or declined. Set by her decision only: the cron's
@@ -442,19 +443,19 @@ model Notice {
   @@index([status])
 }
 
-/// The evening briefing for a studio-local date (src/lib/briefing.ts, ADR
-/// 0102), so re-opening it costs no model call. Rebuilt when read: the same
-/// fact lines reuse the stored narration; changed facts are narrated again,
-/// and the owner's notes are always appended as they are now.
+/// The evening briefing for a studio-local date (src/lib/briefing.ts, ADRs
+/// 0102, 0111). Rebuilt when read from today on, with the owner's notes
+/// always appended as they are now; a past date is frozen.
 model Briefing {
   date        String   @id
-  /// The narration followed by the owner's notes, verbatim.
+  /// The summary followed by the owner's notes, verbatim.
   body        String
-  /// The fact lines the narration was written over (what the model saw).
+  /// The summary's sentences, one per fact (briefing.factLines).
   facts       Json?
-  /// The narration alone, without the notes (never sent to the model).
+  /// The summary alone, without the notes. The name predates ADR 0111.
   narration   String?
-  /// "ai" | "template": which path wrote the narration.
+  /// "template" since ADR 0111. Older rows may say "ai": a past one is shown
+  /// from `facts`, a current one is rebuilt.
   source      String?
   /// When `body` last changed.
   generatedAt DateTime @default(now())
@@ -472,9 +473,9 @@ model RateLimit {
   @@id([key, windowStart])
 }
 
-/// One row per model call. Priced at read time from RATES in src/lib/ai.ts,
-/// using the model recorded on the row — so changing LLM_MODEL does not
-/// reprice history.
+/// Unused since ADR 0111 (there is no model): nothing reads or writes it. It
+/// stays because schema changes are additive only (ADR 0017); dropping it
+/// needs the owner's OK. Rows are from model calls made before then.
 model AiUsage {
   id           String   @id @default(cuid())
   /// "card" | "briefing" (name matching is code, not the model)

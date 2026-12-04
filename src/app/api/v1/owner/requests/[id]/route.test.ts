@@ -40,7 +40,7 @@ const detail = {
     similarNames: [],
   },
   summary: 'One of two named clients confirmed.',
-  summaryIsAi: true,
+  summaryIsAi: false,
 }
 
 const get = (id = 'req_jamie') =>

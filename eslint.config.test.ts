@@ -21,20 +21,15 @@ async function boundaryErrors(code: string, filePath: string) {
 
 const SDK_IMPORTS = [
   "import twilio from 'twilio'\nvoid twilio\n",
-  "import Anthropic from '@anthropic-ai/sdk'\nvoid Anthropic\n",
-  "import type { Message } from '@anthropic-ai/sdk/resources'\nexport type M = Message\n",
   "import { connect } from 'node:http2'\nvoid connect\n",
   "import { connect } from 'http2'\nvoid connect\n",
 ]
 
 const SDK_REQUIRES_AND_DYNAMIC_IMPORTS = [
   "const twilio = require('twilio')\nvoid twilio\n",
-  "const sdk = require('@anthropic-ai/sdk')\nvoid sdk\n",
   "const h = require('node:http2')\nvoid h\n",
   "const h = require('http2')\nvoid h\n",
   "export const load = () => import('twilio')\n",
-  "export const load = () => import('@anthropic-ai/sdk')\n",
-  "export const load = () => import('@anthropic-ai/sdk/resources')\n",
   "export const load = () => import('node:http2')\n",
   "export const load = () => import('http2')\n",
 ]

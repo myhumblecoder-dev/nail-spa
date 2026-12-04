@@ -27,7 +27,7 @@ const { listOwnerRequests, getOwnerRequest } = await import('@/lib/joinRequests'
 const outbox = await import('@/lib/outbox')
 
 const RUN = `dbtest-tick-${process.pid}-${Date.now()}`
-// Long before anything seeded, and an instant no other run uses (AiUsage cleanup).
+// Long before anything seeded, and an instant no other run uses.
 const NOW = new Date(Date.UTC(2026, 2, 10, 15, 0, 0, (process.pid % 997) + 1))
 const HOUR = 60 * 60 * 1000
 const PAST = new Date(NOW.getTime() - HOUR)
@@ -113,7 +113,6 @@ afterAll(async () => {
     ...confirmationIds.map((id) => `vouch-ask:${id}`),
   ]
   await prisma.notice.deleteMany({ where: { key: { in: keys } } })
-  await prisma.aiUsage.deleteMany({ where: { createdAt: NOW } })
   await prisma.user.deleteMany({ where: { id: { startsWith: RUN } } })
   await prisma.$disconnect()
 })

@@ -3,8 +3,6 @@ import { providerConfigWarnings, selectProviders } from './index'
 import { fakeVerify } from './fake/verify'
 import { fakeSms } from './fake/sms'
 import { fakePush } from './fake/push'
-import { fakeLlm } from './fake/llm'
-import { anthropicLlm } from './anthropic'
 import { twilioSms } from './twilioSms'
 import { twilioVerify } from './twilioVerify'
 import { appleRevoke } from './appleRevoke'
@@ -24,7 +22,6 @@ describe('selectProviders', () => {
     expect(p.verify).toBe(fakeVerify)
     expect(p.sms).toBe(fakeSms)
     expect(p.push).toBe(fakePush)
-    expect(p.llm).toBe(fakeLlm)
   })
 
   it('treats an empty value as unset', () => {
@@ -36,7 +33,6 @@ describe('selectProviders', () => {
     expect(p.verify).not.toBe(fakeVerify)
     expect(p.sms).not.toBe(fakeSms)
     expect(p.push).not.toBe(fakePush)
-    expect(p.llm).not.toBe(fakeLlm)
   })
 
   it('lets one real provider be switched on locally', () => {
@@ -44,13 +40,11 @@ describe('selectProviders', () => {
     expect(p.sms).not.toBe(fakeSms)
     expect(p.verify).not.toBe(fakeVerify)
     expect(p.push).toBe(fakePush)
-    expect(p.llm).toBe(fakeLlm)
   })
 
   it.each([
     ['SMS_PROVIDER', 'fake SMS provider is not allowed in production'],
     ['PUSH_PROVIDER', 'fake push provider is not allowed in production'],
-    ['LLM_PROVIDER', 'fake LLM provider is not allowed in production'],
   ])('refuses %s=fake in production', (name, message) => {
     expect(() => selectProviders({ ...prod, [name]: 'fake' })).toThrow(message)
   })
@@ -85,9 +79,10 @@ describe('selectProviders', () => {
     expect(() => selectProviders({ ...dev, APPLE_REVOKE_PROVIDER: 'appel' })).toThrow(/APPLE_REVOKE_PROVIDER/)
   })
 
-  it('the real LLM is the Anthropic provider (S7.3)', () => {
-    expect(selectProviders(prod).llm).toBe(anthropicLlm)
-    expect(selectProviders({ ...dev, LLM_PROVIDER: 'anthropic' }).llm).toBe(anthropicLlm)
+  it('there is no LLM provider, and a leftover LLM_PROVIDER is ignored, even "fake" in production (ADR 0111)', () => {
+    for (const env of [prod, { ...prod, LLM_PROVIDER: 'fake' }, { ...dev, LLM_PROVIDER: 'anthropic' }]) {
+      expect(selectProviders(env)).not.toHaveProperty('llm')
+    }
   })
 })
 
@@ -132,7 +127,6 @@ describe('providers module', () => {
     vi.stubEnv('NODE_ENV', 'development')
     vi.stubEnv('SMS_PROVIDER', '')
     vi.stubEnv('PUSH_PROVIDER', '')
-    vi.stubEnv('LLM_PROVIDER', '')
     vi.resetModules()
 
     const { getProviders } = await import('./index')

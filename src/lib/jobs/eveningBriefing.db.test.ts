@@ -1,10 +1,9 @@
 /**
  * The evening briefing on real rows (`pnpm test:db`), through the tick, with
- * the fake model and the fake push: from 19:00 a Briefing row for tomorrow
- * holds the narration and Yoyo's note verbatim, she gets one push, a second
- * tick or two ticks at once send once, the model's input carries no note,
- * phone or address, the demo account's visit is left out, and with the
- * ceiling spent the narration is the template with the notes still appended.
+ * the fake push: from 19:00 a Briefing row for tomorrow holds the template
+ * summary and Yoyo's note verbatim, she gets one push, a second tick or two
+ * ticks at once send once, the summary carries no note, phone or address, and
+ * the demo account's visit is left out. There is no model (ADR 0111).
  *
  * The tick works on the whole database, so it runs on dates in 2025, long
  * before anything seeded, picked per run so that nobody holds them. Rows carry
@@ -23,9 +22,8 @@ const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { runDueJobs } = await import('@/lib/jobs')
 const { getSettings } = await import('@/lib/settings')
-const { studioInstant } = await import('@/lib/studioTime')
+const { formatStudioDate, studioInstant } = await import('@/lib/studioTime')
 const { addDays, dayHoldFor } = await import('@/lib/booking')
-const { getProviders } = await import('@/lib/providers')
 const outbox = await import('@/lib/outbox')
 const { buildBriefing } = await import('@/lib/briefing')
 
@@ -41,13 +39,8 @@ let tz = 'America/New_York'
 let address = ''
 let day = '' // the first evening; Kara's visit is the day after
 const dates: string[] = []
-const instants: Date[] = []
 
-const at = (date: string, hour: number, minute = 5) => {
-  const instant = studioInstant(date, hour * 60 + minute, tz)
-  instants.push(instant)
-  return instant
-}
+const at = (date: string, hour: number, minute = 5) => studioInstant(date, hour * 60 + minute, tz)
 /** The owner's briefing sends for `date`: a push (found by its route; fake pushes carry no key) or her text. */
 const briefed = (date: string) =>
   outbox.list().filter((e) => e.route === `/owner/briefing/${date}` || e.key === `briefing:${date}`)
@@ -128,7 +121,6 @@ afterAll(async () => {
     },
   })
   await prisma.briefing.deleteMany({ where: { date: { in: dates } } })
-  await prisma.aiUsage.deleteMany({ where: { createdAt: { in: instants } } })
   await prisma.clientNote.deleteMany({ where: { clientId: { startsWith: RUN } } })
   await prisma.booking.deleteMany({ where: { clientId: { startsWith: RUN } } })
   await prisma.user.deleteMany({ where: { id: { startsWith: RUN } } })
@@ -142,8 +134,7 @@ describe('the evening briefing (Postgres)', () => {
     expect(await prisma.briefing.findUnique({ where: { date: addDays(day, 1) } })).toBeNull()
   })
 
-  it('19:05: a Briefing row with the narration then "Your notes on Kara:" and her notes verbatim, and one push', async () => {
-    const complete = vi.spyOn(getProviders().llm, 'complete')
+  it('19:05: a Briefing row with the template summary then "Your notes on Kara:" and her notes verbatim, and one push', async () => {
     const now = at(day, 19)
     const tomorrow = addDays(day, 1)
 
@@ -151,19 +142,16 @@ describe('the evening briefing (Postgres)', () => {
     expect(result.jobs.eveningBriefing).toEqual({ sent: 1, skipped: 0, failed: 0 })
 
     const row = await prisma.briefing.findUniqueOrThrow({ where: { date: tomorrow } })
-    expect(row.source).toBe('ai')
+    expect(row.source).toBe('template')
+    // The request and unpaid counts that may follow are database-wide, so only the start is fixed.
+    expect(row.narration?.startsWith(`${formatStudioDate(tomorrow)}: 1 visit. Kara at 10:00am — Gel manicure, 60 minutes.`)).toBe(true)
     expect(row.body).toBe(`${row.narration}\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`)
-    expect(row.narration).toContain('Kara is booked at 10:00am for Gel manicure (60 minutes).')
-    expect(row.body).not.toContain(address)
 
-    // The model saw the fact lines, and none of the note, phone, email or address.
-    expect(complete).toHaveBeenCalledTimes(1)
-    const input = JSON.stringify(complete.mock.calls)
+    // The summary holds none of the note, phone, email or address.
     for (const secret of [NOTE, RUN, 'acetone', 'almond', '555-201-3344', 'kara.test@example.com', PHONE, address]) {
-      expect(input).not.toContain(secret)
+      expect(row.narration).not.toContain(secret)
     }
-    const usage = await prisma.aiUsage.findMany({ where: { createdAt: now } })
-    expect(usage).toEqual([expect.objectContaining({ purpose: 'briefing', model: process.env.LLM_MODEL || 'claude-haiku-5-5' })])
+    expect(row.body).not.toContain(address)
 
     const sent = briefed(tomorrow)
     expect(sent).toHaveLength(1)
@@ -173,14 +161,12 @@ describe('the evening briefing (Postgres)', () => {
     expect(notice).toMatchObject({ status: 'sent', attempts: 1 })
   })
 
-  it('reopened days later, once it is past: the stored narration, unchanged; no model call, no write', async () => {
-    const complete = vi.spyOn(getProviders().llm, 'complete')
+  it('reopened days later, once it is past: the stored summary, unchanged; no write', async () => {
     const date = addDays(day, 1)
     const before = await prisma.briefing.findUniqueOrThrow({ where: { date } })
     // Kara's visit is now over and unpaid: today's counts differ from that evening's.
     const built = await buildBriefing(date, at(addDays(day, 3), 12))
 
-    expect(complete).not.toHaveBeenCalled()
     expect(built).toMatchObject({ narration: before.narration, source: before.source, generatedAt: before.generatedAt })
     expect(built.notes).toEqual([{ clientName: 'Kara', notes: [NOTE, NOTE_2] }])
     expect(await prisma.briefing.findUniqueOrThrow({ where: { date } })).toEqual(before)
@@ -193,14 +179,12 @@ describe('the evening briefing (Postgres)', () => {
     expect(await prisma.briefing.findUnique({ where: { date } })).toBeNull()
   })
 
-  it('a second tick that evening: skipped, no push and no model call', async () => {
-    const complete = vi.spyOn(getProviders().llm, 'complete')
+  it('a second tick that evening: skipped, no push and no rebuild', async () => {
     const before = briefed(addDays(day, 1)).length
 
     const result = await runDueJobs(at(day, 22))
     expect(result.jobs.eveningBriefing).toEqual({ sent: 0, skipped: 1, failed: 0 })
     expect(briefed(addDays(day, 1))).toHaveLength(before)
-    expect(complete).not.toHaveBeenCalled()
   })
 
   it("the demo account's visit is left out: \"No one booked tomorrow.\"", async () => {
@@ -209,7 +193,7 @@ describe('the evening briefing (Postgres)', () => {
     const [push] = briefed(tomorrow)
     expect(push.body).toBe('Tomorrow: No one booked tomorrow.')
     const row = await prisma.briefing.findUniqueOrThrow({ where: { date: tomorrow } })
-    expect(row.body).toContain('No one is booked.')
+    expect(row.body.startsWith(`${formatStudioDate(tomorrow)}: no one is booked.`)).toBe(true)
     expect(row.body).not.toContain('Your notes on')
   })
 
@@ -223,20 +207,5 @@ describe('the evening briefing (Postgres)', () => {
     expect({ sent, skipped }).toEqual({ sent: 1, skipped: 1 })
     expect(briefed(addDays(evening, 1))).toHaveLength(1)
     expect(await prisma.briefing.count({ where: { date: addDays(evening, 1) } })).toBe(1)
-  })
-
-  it('ceiling spent: the narration is the template, and the notes are still appended', async () => {
-    vi.stubEnv('AI_MONTHLY_CEILING_USD', '0')
-    const complete = vi.spyOn(getProviders().llm, 'complete')
-    const evening = addDays(day, 7)
-    await book(`${RUN}-kara`, addDays(evening, 1))
-
-    const result = await runDueJobs(at(evening, 20))
-    expect(result.jobs.eveningBriefing).toEqual({ sent: 1, skipped: 0, failed: 0 })
-    expect(complete).not.toHaveBeenCalled()
-    const row = await prisma.briefing.findUniqueOrThrow({ where: { date: addDays(evening, 1) } })
-    expect(row.source).toBe('template')
-    expect(row.body).toContain('Kara is booked at 10:00am for Gel manicure (60 minutes).')
-    expect(row.body).toContain(`Your notes on Kara:\n${NOTE}\n\n${NOTE_2}`)
   })
 })

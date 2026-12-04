@@ -5,7 +5,7 @@ import { canShowAddress, DEMO_ADDRESS } from '@/lib/addressWindow'
 import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
 import { preview } from '@/lib/copy'
-import type { CardFacts } from '@/lib/requestCard'
+import { templateSummary, type CardFacts } from '@/lib/requestCard'
 
 // Every client response is built here from an explicit select, never a raw
 // row (ADR 0036). Each builder names its output fields one by one, so a field
@@ -567,7 +567,7 @@ export type OwnerRequestCardDto = {
 export type OwnerRequestDto = OwnerRequestCardDto & {
   facts: CardFacts
   summary: string | null
-  /** The stored source of the summary (ADR 0095), never a guess from its wording. */
+  /** Always false: there is no model (ADR 0111). Kept while an app build reads it. */
   summaryIsAi: boolean
 }
 
@@ -585,10 +585,6 @@ export function ownerRequestCardDto(row: OwnerRequestRow, facts: CardFacts): Own
   }
 }
 
-function storedSummarySource(stored: unknown): unknown {
-  return typeof stored === 'object' && stored !== null ? (stored as { summarySource?: unknown }).summarySource : undefined
-}
-
 export function ownerRequestDto(row: OwnerRequestRow, facts: CardFacts): OwnerRequestDto {
   return {
     ...ownerRequestCardDto(row, facts),
@@ -604,7 +600,10 @@ export function ownerRequestDto(row: OwnerRequestRow, facts: CardFacts): OwnerRe
       warnings: facts.warnings,
       similarNames: facts.similarNames,
     },
-    summary: row.summary,
-    summaryIsAi: row.summary !== null && storedSummarySource(row.facts) === 'ai',
+    // Rendered from the facts, not read from the row: a card stored before
+    // ADR 0111 may hold the model's text there. Null until the card is built.
+    summary: row.summary === null ? null : templateSummary(facts),
+    // No model writes anything (ADR 0111); kept because the app reads it.
+    summaryIsAi: false,
   }
 }

@@ -5,8 +5,8 @@ import { studioNames } from '@/lib/studioNames'
 
 export const metadata: Metadata = { title: 'Privacy' }
 
-// Placeholder until the owner's final text (ADR 0091). The AI disclosure is
-// here already because it is a fact of how the app works (architecture §7).
+// Placeholder until the owner's final text (ADR 0091). There is no AI section:
+// nothing is sent to an AI provider (ADR 0111).
 export default async function PrivacyPage() {
   await connection()
   const { studioName, ownerName } = await studioNames()
@@ -26,14 +26,6 @@ export default async function PrivacyPage() {
         <p>
           {studioName} is invite-only and private. Clients never see other clients, who invited whom, or the
           studio&apos;s address in the app; the address is sent by text the day before a visit.
-        </p>
-      </section>
-      <section className="flex flex-col gap-2">
-        <h2>AI</h2>
-        <p>
-          To help {ownerName} with join requests and her daily schedule, join-request names and answers and schedule
-          facts may be processed by an AI provider. {ownerName}&apos;s private notes about clients are never sent to
-          it, and the AI never decides who joins or who books.
         </p>
       </section>
       <section className="flex flex-col gap-2">

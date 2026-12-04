@@ -29,7 +29,7 @@ Read `AGENTS.md` first, including its Next.js block: this Next.js version differ
 - **Backward compatible with the live iOS build.** Never remove or rename a response field, or tighten a request schema, that a shipped build uses. Check `ios/NailSpa/Models/APIModels.swift` on `main`.
 - **Schema changes are additive only.** A rename, drop or type change: stop and report; it needs the owner.
 - **Only the local Docker database.** Never point `DATABASE_URL` elsewhere, never read production secrets, never weaken `devToolsEnabled()` or the seed's localhost guard.
-- **Prompt discipline.** Facts are computed in code and handed to the model; the model narrates and never decides. A new model goes into `RATES` in the same change.
+- **Deterministic only (ADR 0111).** No AI or model anywhere and no probabilistic logic: the same inputs give the same outputs and wording. Randomness only for security (invite codes, tokens, ids).
 - Never push to `main` or merge your own PR.
 
 ## Your report

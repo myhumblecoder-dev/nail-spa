@@ -1291,6 +1291,8 @@ Feature: Confirmations
 ### S7.3 — AI wrapper, monthly cost ceiling and the request card
 <!-- issue: milestone="M2 Membership" labels="story,server" depends="S7.2,S2.2" -->
 
+> **Changed by [ADR 0111](adrs/0111-deterministic-only-no-ai.md):** there is no model. The card summary is a template over the facts (ux-design §6.4); no `ai.ts`, Anthropic provider, ceiling, `RATES`, `AiUsage` writes or `owner/ai-usage` route.
+
 **As** Yoyo **I want** one card per request with the facts and a short AI summary that can't add anything **so that** I decide without texting anyone, and AI spend can't run away.
 
 **Scenarios**
@@ -2334,6 +2336,8 @@ Feature: Reminders
 
 ### S11.4 — Evening briefing (facts narrated, notes verbatim)
 <!-- issue: milestone="M4 Communication" labels="story,server" depends="S11.2,S7.3,S8.1" -->
+
+> **Changed by [ADR 0111](adrs/0111-deterministic-only-no-ai.md):** no model. The briefing summary is a template over the facts (ux-design §6.4); her notes are still appended verbatim.
 
 > **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** no text fallback for the briefing (S5a).
 
