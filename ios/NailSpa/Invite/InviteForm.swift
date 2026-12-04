@@ -42,8 +42,9 @@ struct InviteForm: Equatable {
         if number.trimmingCharacters(in: .whitespaces).isEmpty { return .failure(.phoneRequired) }
         guard let phone = PhoneFormatter.e164(number) else { return .failure(.badPhone) }
         // The name is stored, listed and may be quoted in texts: the shared
-        // text-safe rule (ADR 0087), as the phone step uses for your own.
-        guard let name = PersonName.clean(name, min: 1) else { return .failure(.badName) }
+        // text-safe rule (ADR 0087) at the server's default of 2 characters
+        // (`personName` in src/lib/personName.ts, as parseInviteBody calls it).
+        guard let name = PersonName.clean(name) else { return .failure(.badName) }
         return .success(NewInvite(name: name, phone: phone))
     }
 }

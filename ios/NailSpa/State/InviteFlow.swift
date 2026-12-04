@@ -22,8 +22,11 @@ struct InviteFlow: Equatable {
         /// Onboarding is not done: keep holding it.
         case wait
         case redeem
-        /// Nothing can come of it (a removed account): forget it quietly.
-        case drop
+        /// A removed account: the server refuses it before reading the code
+        /// (ADR 0074), so nothing is sent and the refusal is shown exactly as
+        /// a declined requester's refused redeem is (ux-design §3.1: blocked
+        /// people see what declined ones see).
+        case refuse
     }
 
     /// The screen `RootView` shows in front of the stage's, while there is one.
@@ -56,7 +59,7 @@ struct InviteFlow: Equatable {
         switch stage {
         case .needsPhone, .needsTerms, .unknown: .wait
         case .needsDoor, .requestPending, .requestDeclined, .active: .redeem
-        case .removed: .drop
+        case .removed: .refuse
         }
     }
 
@@ -74,7 +77,7 @@ struct InviteFlow: Equatable {
     func landing(on screen: Screen) -> Landing? {
         switch screen {
         // A member's redeem is a no-op: their tabs stay in front.
-        case .owner, .client, .closed: return nil
+        case .owner, .client: return nil
         default: break
         }
         if isRedeeming { return .redeeming }
@@ -88,11 +91,12 @@ struct InviteFlow: Equatable {
             case .invited(let name): return .invited(inviterFirstName: name)
             case .notValid: return .notValid
             }
-        // Past terms the code is about to be redeemed: the join or pending
-        // screen must not flash up first.
-        case .join, .requestSent:
+        // Past terms the code is about to be redeemed: the join, pending or
+        // closed screen must not flash up first. A declined requester is on
+        // the closed screen and may still be invited (architecture §5.3).
+        case .join, .requestSent, .closed:
             return redeemFailed ? .retry : .redeeming
-        case .closed, .owner, .client:
+        case .owner, .client:
             return nil
         }
     }
@@ -163,9 +167,6 @@ struct InviteFlow: Equatable {
         landingDismissed = true
     }
 
-    mutating func dropped() {
-        self = InviteFlow()
-    }
 
     mutating func dismissWelcome() {
         showsWelcome = false

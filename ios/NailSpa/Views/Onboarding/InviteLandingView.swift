@@ -7,6 +7,8 @@ import SwiftUI
 struct InviteLandingView: View {
     let landing: InviteFlow.Landing
     let signedOut: Bool
+    /// The stage's screen behind is the neutral closed one (declined or removed).
+    var closedBehind = false
     @Environment(AppState.self) private var appState
 
     var body: some View {
@@ -34,10 +36,14 @@ struct InviteLandingView: View {
         case .notValid:
             header(title: "Invite link", detail: nil)
             OnboardingBanner(text: ErrorCopy.inviteNotValid, identifier: "invite.notValid")
-            Text("Have the secret phrase? You can ask to join instead.")
-                .font(.footnote)
-                .foregroundStyle(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            // Not for declined or removed people: they can't ask, and the two
+            // must look the same (ux-design §3.1).
+            if !closedBehind {
+                Text("Have the secret phrase? You can ask to join instead.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             next
         case .redeeming:
             header(title: "You're invited", detail: "Accepting your invite…")

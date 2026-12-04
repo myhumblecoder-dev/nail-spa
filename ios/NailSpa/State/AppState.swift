@@ -35,8 +35,16 @@ final class AppState {
         self.tokenStore = tokenStore
         api = APIClient(baseURL: baseURL, session: session, tokenStore: tokenStore) { [weak self] in
             // The client has already cleared the token.
-            self?.phase = .signedOut
+            self?.sessionEnded()
         }
+    }
+
+    /// The session is gone (sign-out, or a 401 for it): forget everything
+    /// that was this person's, the held invite code included, so whoever
+    /// signs in next on this phone is not handed it (ADR 0109).
+    private func sessionEnded() {
+        invite = InviteFlow()
+        phase = .signedOut
     }
 
     /// At launch: no session means sign-in, without a round trip.
@@ -67,9 +75,11 @@ final class AppState {
             if tokenStore.read() != nil {
                 await loadMe()
             } else {
-                phase = .signedOut
+                sessionEnded()
             }
         } catch APIError.notSignedIn {
+            // No session was sent, so none ended: a link opened while signed
+            // out stays held for the sign-in that follows.
             phase = .signedOut
         } catch {
             Self.log.error("GET /api/v1/me failed: \(String(describing: error), privacy: .public)")
@@ -96,9 +106,7 @@ final class AppState {
             Self.log.notice("Sign-out not confirmed by the server: \(String(describing: error), privacy: .public)")
         }
         tokenStore.clear()
-        // Whoever signs in next on this phone is not handed this person's link.
-        invite = InviteFlow()
-        phase = .signedOut
+        sessionEnded()
     }
 
     /// After an approved code. A token means the number linked this sign-in
@@ -132,7 +140,8 @@ final class AppState {
     /// at once; before, the preview says what the landing shows.
     func holdInvite(_ code: String) async {
         invite.hold(code)
-        if let me, InviteFlow.step(for: me.stage) == .redeem {
+        // Past onboarding (or removed) the preview would add nothing.
+        if let me, InviteFlow.step(for: me.stage) != .wait {
             await redeemHeldInvite()
             return
         }
@@ -161,8 +170,11 @@ final class AppState {
     /// every `/me` load, so whichever step finishes onboarding triggers it.
     func redeemHeldInvite() async {
         guard let me else { return }
-        if InviteFlow.step(for: me.stage) == .drop {
-            invite.dropped()
+        if InviteFlow.step(for: me.stage) == .refuse {
+            // The server answers a removed member 403 before it reads the
+            // code: say what a declined requester's refused redeem says,
+            // without sending anything (review of #140).
+            if invite.code != nil { invite.refused() }
             return
         }
         guard invite.shouldRedeem(at: me.stage), let code = invite.startRedeem() else { return }
@@ -173,6 +185,9 @@ final class AppState {
             await refresh()
         } catch APIError.server(_, "invite_not_valid", _) {
             invite.refused()
+        } catch APIError.unauthorized {
+            // The session is gone and `sessionEnded` already forgot the code.
+            return
         } catch APIError.server(409, _, _) {
             // needs_phone / needs_terms: /me was out of date. Reload it (not
             // `refresh`, which would redeem again); the code waits for those

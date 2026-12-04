@@ -1093,8 +1093,9 @@ first. Session token in the Keychain,
   memory, shows the landing (inviter's first name, or the one "isn't
   working" line) in front of sign-in, phone and terms, and redeems at the
   first stage after terms (`needs_door`, `request_pending`,
-  `request_declined`, or `active` as a no-op), then reloads `/me`; signing
-  out forgets it ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
+  `request_declined`, or `active` as a no-op), then reloads `/me`. A
+  `removed` person sends nothing and sees what a declined one's refused
+  redeem shows. Signing out, or a 401, forgets the code ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
 - `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
   `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
   picks the tab and stack per role. A route that arrives before stage

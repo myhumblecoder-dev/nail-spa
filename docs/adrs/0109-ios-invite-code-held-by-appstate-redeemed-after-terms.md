@@ -28,13 +28,21 @@ one join request in the same run.
   hands the code over once (`receivedInviteCode` / `takeInviteCode()`;
   RootView passes it to `AppState.holdInvite`). The Router no longer queues
   an invite route; at stage `active` it still lands on Visit. The code lives
-  in `AppState.invite` (`InviteFlow`, a pure state type), in memory only,
-  and signing out forgets it.
+  in `AppState.invite` (`InviteFlow`, a pure state type), in memory only.
+  Every end of the session forgets it: signing out, and a 401 on any call
+  (`onUnauthorized`) or on `/me`. A link opened while signed out is kept
+  for the sign-in that follows.
 - **When to redeem.** `needs_phone`, `needs_terms` (and an unknown stage)
   wait. `needs_door`, `request_pending`, `request_declined` and `active`
   redeem at once, after every `/me` load, then reload `/me` (ADR 0032): a
   requester, pending or declined, may still be invited (architecture §5.3),
-  and a member's redeem is the server's no-op. `removed` drops the code.
+  and a member's redeem is the server's no-op. A declined requester's
+  redeem runs on the closed screen, which shows the wait, the refusal and
+  Try again like any other. `removed` sends nothing (the server refuses a
+  removed member before it reads the code, ADR 0074) and shows exactly what
+  a declined requester's refused redeem shows: blocked people see what
+  declined ones see (ux-design §3.1). On the closed screen the line has no
+  "ask to join" hint, for either.
 - **The landing.** Before the redeem, while the stage is sign-in, phone or
   terms, a landing stands in front of the stage's screen until it is
   continued: "Kara invited you to book with Yoyo." (or "You're invited…"
@@ -52,7 +60,8 @@ one join request in the same run.
   code waits (never a redeem loop). Anything else: the generic line and Try
   again, with the code kept.
 - **The Invite tab.** The form checks what `parseInviteBody` checks, in its
-  order (phone required, US mobile, `personName`); refusals are keyed by code
+  order (phone required, US mobile, `personName` at its default of 2
+  characters); refusals are keyed by code
   in `ErrorCopy.invite` (`too_many_invites` and any other 429 read as the
   daily limit; `cannot_invite` reads as generic and reloads `/me`, which
   takes the tab away). Every accepted invite shows "Invite sent" with Share,

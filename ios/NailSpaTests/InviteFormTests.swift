@@ -23,6 +23,12 @@ final class InviteFormTests: XCTestCase {
     }
 
     /// The name may be quoted in texts (personName rule, ADR 0087).
+    /// The server's `personName` default is two characters (review of #140).
+    func testAOneLetterNameIsRefused() {
+        XCTAssertEqual(InviteForm(name: "J", number: "555 555 0107").validated(), .failure(.badName))
+        XCTAssertEqual(try InviteForm(name: "Jo", number: "555 555 0107").validated().get().name, "Jo")
+    }
+
     func testTheNameMustBeAPlainName() {
         XCTAssertEqual(InviteForm(name: "", number: "555 555 0107").validated(), .failure(.badName))
         XCTAssertEqual(InviteForm(name: "Lee 2", number: "555 555 0107").validated(), .failure(.badName))

@@ -20,7 +20,11 @@ struct RootView: View {
                 // An invite link's landing stands in front of the stage's
                 // screen until it is continued or redeemed (ADR 0109).
                 if let landing = appState.inviteLanding {
-                    InviteLandingView(landing: landing, signedOut: appState.phase == .signedOut)
+                    InviteLandingView(
+                        landing: landing,
+                        signedOut: appState.phase == .signedOut,
+                        closedBehind: appState.screen == .closed
+                    )
                 } else {
                     screen(appState.screen)
                 }

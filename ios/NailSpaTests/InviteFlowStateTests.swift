@@ -20,7 +20,28 @@ final class InviteFlowStateTests: XCTestCase {
         XCTAssertEqual(InviteFlow.step(for: .requestPending), .redeem)
         XCTAssertEqual(InviteFlow.step(for: .requestDeclined), .redeem)
         XCTAssertEqual(InviteFlow.step(for: .active), .redeem)
-        XCTAssertEqual(InviteFlow.step(for: .removed), .drop)
+        // The server refuses a removed member before it reads the code
+        // (requireSignedIn, ADR 0074): nothing is sent, and the refusal is
+        // shown as it is to a declined requester (review of #140).
+        XCTAssertEqual(InviteFlow.step(for: .removed), .refuse)
+    }
+
+    /// Declined and removed people are on the closed screen: the redeem's
+    /// wait, its refusal and its retry must show there too (review of #140).
+    func testOnTheClosedScreenTheRedeemRefusalAndRetryShow() {
+        var flow = InviteFlow()
+        flow.hold(code)
+        flow.continuePastLanding()
+        XCTAssertEqual(flow.landing(on: .closed), .redeeming)
+        _ = flow.startRedeem()
+        XCTAssertEqual(flow.landing(on: .closed), .redeeming)
+        flow.failed()
+        XCTAssertEqual(flow.landing(on: .closed), .retry)
+        _ = flow.startRedeem()
+        flow.refused()
+        XCTAssertEqual(flow.landing(on: .closed), .notValid)
+        flow.continuePastLanding()
+        XCTAssertNil(flow.landing(on: .closed))
     }
 
     func testOnlyAHeldCodeNotAlreadyRedeemingIsRedeemed() {
@@ -294,6 +315,98 @@ final class InviteRedeemStateTests: XCTestCase {
         XCTAssertEqual(preview.map(StubRoutes.key), "POST /api/v1/invites/preview")
         XCTAssertNil(preview?.value(forHTTPHeaderField: "Authorization"))
         XCTAssertEqual(state.inviteLanding, .notValid)
+    }
+
+    // MARK: - Declined and removed (review of #140)
+
+    private let notValidBody = #"{"error":"invite_not_valid","message":"This invite link isn't working. Ask your friend to send you a new one."}"#
+
+    /// A declined requester may still be invited (architecture §5.3), so the
+    /// code is redeemed; a refusal must show, on the closed screen too.
+    func testADeclinedRequesterWithAnUnusableLinkIsToldSo() async {
+        routes["GET /api/v1/me"] = (200, me("request_declined"))
+        routes["POST /api/v1/invites/redeem"] = (403, notValidBody)
+        await state.start()
+        await state.holdInvite(code)
+
+        XCTAssertEqual(state.screen, .closed)
+        XCTAssertTrue(calls.contains("POST /api/v1/invites/redeem"))
+        XCTAssertEqual(state.inviteLanding, .notValid)
+    }
+
+    func testADeclinedRequesterOfflineCanTryAgain() async {
+        routes["GET /api/v1/me"] = (200, me("request_declined"))
+        routes["POST /api/v1/invites/redeem"] = (502, "<html>bad gateway</html>")
+        await state.start()
+        await state.holdInvite(code)
+
+        XCTAssertEqual(state.inviteLanding, .retry)
+        XCTAssertEqual(state.pendingInviteCode, code)
+    }
+
+    /// The server would refuse a removed member before reading the code, so
+    /// nothing is sent; the screen is the declined requester's, exactly
+    /// (ux-design §3.1: blocked users see the same as declined).
+    func testARemovedPersonHoldingALinkSeesWhatADeclinedOneSees() async {
+        routes["GET /api/v1/me"] = (200, me("removed"))
+        await state.start()
+        await state.holdInvite(code)
+
+        XCTAssertFalse(calls.contains("POST /api/v1/invites/redeem"), "a removed member's redeem was sent")
+        XCTAssertFalse(calls.contains("POST /api/v1/invites/preview"), "a removed member's preview was sent")
+        XCTAssertEqual(state.screen, .closed)
+        XCTAssertEqual(state.inviteLanding, .notValid)
+        XCTAssertEqual(state.invite, declinedAfterARefusal(), "removed and declined differ")
+    }
+
+    /// A code held from before sign-in, for someone who turns out removed.
+    func testARemovedPersonWhoSignsInWithAHeldLinkIsToldSo() async {
+        store.clear()
+        routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
+        await state.start()
+        await state.holdInvite(code)
+        routes["GET /api/v1/me"] = (200, me("removed"))
+        await state.signIn(token: "tok2")
+
+        XCTAssertFalse(calls.contains("POST /api/v1/invites/redeem"))
+        XCTAssertEqual(state.inviteLanding, .notValid)
+    }
+
+    private func declinedAfterARefusal() -> InviteFlow {
+        var flow = InviteFlow()
+        flow.hold(code)
+        _ = flow.startRedeem()
+        flow.refused()
+        return flow
+    }
+
+    // MARK: - A 401 is a sign-out too (review of #140)
+
+    func testASessionThatDiesOnMeForgetsTheCode() async {
+        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
+        await state.start()
+        await state.holdInvite(code)
+
+        routes["GET /api/v1/me"] = (401, #"{"error":"unauthorized"}"#)
+        await state.refresh()
+
+        XCTAssertEqual(state.phase, .signedOut)
+        XCTAssertNil(state.pendingInviteCode)
+        XCTAssertNil(state.inviteLanding)
+    }
+
+    func testASessionThatDiesOnAnyCallForgetsTheCode() async throws {
+        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
+        await state.start()
+        await state.holdInvite(code)
+
+        routes["GET /api/v1/terms"] = (401, #"{"error":"unauthorized"}"#)
+        _ = try? await state.api.terms()
+
+        XCTAssertEqual(state.phase, .signedOut)
+        XCTAssertNil(state.pendingInviteCode)
     }
 
     /// Whoever signs in next on this phone is not handed the last person's code.
