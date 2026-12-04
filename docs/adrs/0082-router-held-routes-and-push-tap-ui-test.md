@@ -1,6 +1,6 @@
 # 0082. The Router holds routes until stage active, sends other-role routes to the landing tab, and the push tap is UI-tested in a second pass
 
-- Status: Accepted
+- Status: Accepted; the held invite code (`pendingInviteCode`) is superseded by [0109](0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)
 - Date: 2026-12-01
 - Deciders: Orchestrator, ios-engineer (S4.3)
 - Related: [architecture §9](../architecture.md#9-notifications), [architecture §10.4](../architecture.md#104-links), [architecture §14.8](../architecture.md#148-ios-tests), [ux-design §4.10](../ux-design.md#410-notification-tap-routing), [0024](0024-universal-links-with-web-fallback.md), [0051](0051-push-payloads-carry-route.md), [0057](0057-local-first-testing-with-fakes.md), [0058](0058-dev-tools-guarded-dev-only.md), [0076](0076-ui-tests-seed-without-reset.md)

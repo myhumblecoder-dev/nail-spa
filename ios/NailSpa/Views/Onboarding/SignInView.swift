@@ -20,27 +20,37 @@ struct SignInView: View {
                     .padding(.top, 48)
                     .padding(.bottom, 16)
 
-                    Button {} label: {
-                        Label("Sign in with Apple", systemImage: "apple.logo")
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(true)
-                    .accessibilityHint("Not available yet")
-
-                    Button {} label: {
-                        Label("Sign in with Google", systemImage: "g.circle")
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(true)
-                    .accessibilityHint("Not available yet")
-
-                    #if DEBUG
-                    PersonaPickerView()
-                        .padding(.top, 24)
-                    #endif
+                    SignInButtons()
                 }
                 .padding(Theme.gutter)
             }
+        }
+    }
+}
+
+/// The sign-in choices, on the sign-in screen and on an invite's landing
+/// (ux-design §4.1: "Continue with Apple / Google" under the invitation).
+struct SignInButtons: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Button {} label: {
+                Label("Sign in with Apple", systemImage: "apple.logo")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(true)
+            .accessibilityHint("Not available yet")
+
+            Button {} label: {
+                Label("Sign in with Google", systemImage: "g.circle")
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .disabled(true)
+            .accessibilityHint("Not available yet")
+
+            #if DEBUG
+            PersonaPickerView()
+                .padding(.top, 24)
+            #endif
         }
     }
 }

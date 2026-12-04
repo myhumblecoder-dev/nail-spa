@@ -34,6 +34,10 @@ struct NailSpaApp: App {
             await appState.resetSessionForUITest()
             return
         }
+        if let token = DevLaunch.sessionToken(in: arguments) {
+            await appState.signIn(token: token)
+            return
+        }
         if let persona = DevLaunch.persona(in: arguments),
            await appState.signIn(asPersona: persona) {
             return

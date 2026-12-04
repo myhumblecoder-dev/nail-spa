@@ -30,6 +30,15 @@ enum UITestApp {
         return app
     }
 
+    /// Starts the app signed in with a session minted outside it (a
+    /// `UITestNewcomer`'s), through the Debug-only `-UITestSessionToken`.
+    static func launch(session token: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-APIBaseURL", baseURL, "-UITestSessionToken", token]
+        app.launch()
+        return app
+    }
+
     /// Opens a link the way `xcrun simctl openurl` does. iOS asks "Open in
     /// “Nail Spa”?" for a custom scheme opened from outside the app; the
     /// test answers it as a person would.

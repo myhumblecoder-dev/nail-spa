@@ -49,7 +49,13 @@ final class AppState {
     }
 
     /// Reloads `/me`. Call it whenever the stage may have moved on the server.
+    /// A held invite code is redeemed as soon as the stage allows it.
     func refresh() async {
+        await loadMe()
+        await redeemHeldInvite()
+    }
+
+    private func loadMe() async {
         do {
             phase = .signedIn(try await api.me())
         } catch APIError.unauthorized {
@@ -59,7 +65,7 @@ final class AppState {
             // it: load `/me` with that one instead of signing the user out.
             // (Each 401 for the stored token clears it, so this cannot loop.)
             if tokenStore.read() != nil {
-                await refresh()
+                await loadMe()
             } else {
                 phase = .signedOut
             }
@@ -75,6 +81,9 @@ final class AppState {
     /// persona picker) and loads who it belongs to.
     func signIn(token: String) async {
         tokenStore.write(token)
+        // Signing in from the invite landing is its "Continue" (ux-design
+        // §4.1): the phone step follows, not the landing again.
+        invite.continuePastLanding()
         await refresh()
     }
 
@@ -87,6 +96,8 @@ final class AppState {
             Self.log.notice("Sign-out not confirmed by the server: \(String(describing: error), privacy: .public)")
         }
         tokenStore.clear()
+        // Whoever signs in next on this phone is not handed this person's link.
+        invite = InviteFlow()
         phase = .signedOut
     }
 
@@ -99,5 +110,79 @@ final class AppState {
             tokenStore.write(token)
         }
         await refresh()
+    }
+
+    // MARK: - Invite links (S6.3, ux-design §4.1, ADR 0109)
+
+    /// The code from an invite link, held in memory through sign-in, phone
+    /// and terms (architecture §2.5) and redeemed after them.
+    private(set) var invite = InviteFlow()
+
+    var pendingInviteCode: String? { invite.code }
+
+    /// What stands in front of the stage's screen for the held code, if anything.
+    var inviteLanding: InviteFlow.Landing? {
+        switch phase {
+        case .signedOut, .signedIn: invite.landing(on: screen)
+        case .launching, .unreachable: nil
+        }
+    }
+
+    /// The Router handed over a link's code. Past onboarding it is redeemed
+    /// at once; before, the preview says what the landing shows.
+    func holdInvite(_ code: String) async {
+        invite.hold(code)
+        if let me, InviteFlow.step(for: me.stage) == .redeem {
+            await redeemHeldInvite()
+            return
+        }
+        do {
+            let preview = try await api.previewInvite(code: code)
+            invite.previewed(preview, for: code)
+        } catch {
+            Self.log.notice("Invite preview failed: \(String(describing: error), privacy: .public)")
+            invite.previewUnavailable(for: code)
+        }
+        // The stage may have moved on while the preview was in flight.
+        await redeemHeldInvite()
+    }
+
+    /// "Continue" on the landing.
+    func continuePastInvite() {
+        invite.continuePastLanding()
+    }
+
+    func dismissInviteWelcome() {
+        invite.dismissWelcome()
+    }
+
+    /// Redeems the held code if the stage is past onboarding, then reloads
+    /// `/me`: the stage that follows is the server's (ADR 0032). Called after
+    /// every `/me` load, so whichever step finishes onboarding triggers it.
+    func redeemHeldInvite() async {
+        guard let me else { return }
+        if InviteFlow.step(for: me.stage) == .drop {
+            invite.dropped()
+            return
+        }
+        guard invite.shouldRedeem(at: me.stage), let code = invite.startRedeem() else { return }
+        let wasMember = me.stage == .active
+        do {
+            try await api.redeemInvite(code: code)
+            invite.admitted(wasMember: wasMember)
+            await refresh()
+        } catch APIError.server(_, "invite_not_valid", _) {
+            invite.refused()
+        } catch APIError.server(409, _, _) {
+            // needs_phone / needs_terms: /me was out of date. Reload it (not
+            // `refresh`, which would redeem again); the code waits for those
+            // steps. If /me still says otherwise, offer a retry, not a loop.
+            invite.interrupted()
+            await loadMe()
+            if let stage = self.me?.stage, InviteFlow.step(for: stage) == .redeem { invite.failed() }
+        } catch {
+            Self.log.error("Invite redeem failed: \(String(describing: error), privacy: .public)")
+            invite.failed()
+        }
     }
 }

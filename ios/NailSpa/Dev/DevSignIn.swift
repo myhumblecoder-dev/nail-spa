@@ -23,10 +23,7 @@ private struct DevSignInBody: Encodable {
 enum DevLaunch {
     /// `-UITestPersona <id>`: sign in as that persona at launch.
     static func persona(in arguments: [String]) -> String? {
-        guard let flag = arguments.firstIndex(of: "-UITestPersona"),
-              arguments.indices.contains(flag + 1),
-              !arguments[flag + 1].isEmpty else { return nil }
-        return arguments[flag + 1]
+        value(after: "-UITestPersona", in: arguments)
     }
 
     /// `-UITestResetSession`: start signed out. Every UI test that does not
@@ -34,6 +31,21 @@ enum DevLaunch {
     /// test's session from the Keychain and pass or fail by test order.
     static func resetSession(in arguments: [String]) -> Bool {
         arguments.contains("-UITestResetSession")
+    }
+
+    /// `-UITestSessionToken <token>`: adopt a session minted outside the app.
+    /// The invite UI tests sign a brand-new person in through the API (the
+    /// dev Apple key, ADR 0080) because only a new person can verify a fresh
+    /// number; personas are all spoken for (S6.3, ADR 0109).
+    static func sessionToken(in arguments: [String]) -> String? {
+        value(after: "-UITestSessionToken", in: arguments)
+    }
+
+    private static func value(after flag: String, in arguments: [String]) -> String? {
+        guard let index = arguments.firstIndex(of: flag),
+              arguments.indices.contains(index + 1),
+              !arguments[index + 1].isEmpty else { return nil }
+        return arguments[index + 1]
     }
 }
 

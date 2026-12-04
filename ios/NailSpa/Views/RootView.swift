@@ -17,10 +17,23 @@ struct RootView: View {
             case .unreachable:
                 UnreachableView()
             case .signedOut, .signedIn:
-                screen(appState.screen)
+                // An invite link's landing stands in front of the stage's
+                // screen until it is continued or redeemed (ADR 0109).
+                if let landing = appState.inviteLanding {
+                    InviteLandingView(landing: landing, signedOut: appState.phase == .signedOut)
+                } else {
+                    screen(appState.screen)
+                }
             }
         }
         .tint(Theme.accent)
+        // The Router parses links; AppState holds an invite's code through
+        // onboarding and redeems it. `initial`, so a link that cold-launched
+        // the app before this view existed is not lost.
+        .onChange(of: router.receivedInviteCode, initial: true) {
+            guard let code = router.takeInviteCode() else { return }
+            Task { await appState.holdInvite(code) }
+        }
         // Held routes (a tap or link while signed out or onboarding) apply
         // once the screen reaches stage active (architecture §10.4).
         .onChange(of: appState.screen, initial: true) { _, screen in

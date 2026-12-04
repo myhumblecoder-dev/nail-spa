@@ -1089,6 +1089,12 @@ first. Session token in the Keychain,
   Next route with `Content-Type: application/json`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
   signed-out holds the code through sign-in, phone and terms, then redeems.
+  The Router hands the code to `AppState` (`InviteFlow`), which holds it in
+  memory, shows the landing (inviter's first name, or the one "isn't
+  working" line) in front of sign-in, phone and terms, and redeems at the
+  first stage after terms (`needs_door`, `request_pending`,
+  `request_declined`, or `active` as a no-op), then reloads `/me`; signing
+  out forgets it ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
 - `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
   `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
   picks the tab and stack per role. A route that arrives before stage
@@ -1567,6 +1573,14 @@ member answers a vouch; requester sees pending; owner approves a card; owner
 marks completed/paid/no-show; client ↔ owner message; removed user sees the
 neutral screen; tapping a push routes to the right screen (the test sends the
 push with `simctl` from the script before launching).
+
+The invite tests (S6.3) need a person at the phone step with a number an
+invite was sent to, which no persona can be without breaking Nina's tests.
+They sign a brand-new person in through `POST /api/v1/auth/apple` with a
+token signed by the testkit key (so `.env.local` needs `AUTH_JWKS_OVERRIDE`
+from `.env.example`), start the app with the Debug-only
+`-UITestSessionToken`, give them a random `555` number, and delete the
+account when the test ends ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
 
 `scripts/ios-test.sh [unit|ui [--reset]]`:
 

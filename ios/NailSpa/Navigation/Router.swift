@@ -43,13 +43,15 @@ final class Router {
     /// a cold-launch tap before `/me` answered), applied in order once it is.
     private(set) var pending: [AppRoute] = []
 
-    /// The invite code held through sign-in, phone and terms (ADR 0024), for
-    /// the redeem step to read.
-    var pendingInviteCode: String? {
-        for route in pending.reversed() {
-            if case .invite(let code) = route { return code }
-        }
-        return nil
+    /// The code of the last invite link opened, until AppState takes it to
+    /// hold through onboarding and redeem (ADR 0024, 0109). The Router only
+    /// passes it on; RootView hands it over.
+    private(set) var receivedInviteCode: String?
+
+    /// Hands the invite code over, once.
+    func takeInviteCode() -> String? {
+        defer { receivedInviteCode = nil }
+        return receivedInviteCode
     }
 
     @ObservationIgnored private let webHosts: Set<String>
@@ -198,6 +200,13 @@ final class Router {
     // MARK: - Opening
 
     func open(_ route: AppRoute) {
+        if case .invite(let code) = route {
+            receivedInviteCode = code
+            // AppState holds the code through onboarding (ADR 0109). Queued
+            // here as well, it would be handed over again when the queue is
+            // replayed at stage active, after the redeem.
+            guard active != nil else { return }
+        }
         guard let active, let target = Self.target(for: route, on: active) else {
             pending.append(route)
             return

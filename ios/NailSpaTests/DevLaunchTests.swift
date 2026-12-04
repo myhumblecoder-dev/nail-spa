@@ -61,6 +61,15 @@ final class DevLaunchTests: XCTestCase {
         XCTAssertFalse(DevLaunch.resetSession(in: ["NailSpa", "-UITestPersona", "persona_l1"]))
     }
 
+    /// `-UITestSessionToken <token>`: a UI test that signed a brand-new
+    /// person in through the API (S6.3) starts the app as them.
+    func testReadsASessionTokenAfterTheFlag() {
+        XCTAssertEqual(DevLaunch.sessionToken(in: ["NailSpa", "-UITestSessionToken", "tok-123"]), "tok-123")
+        XCTAssertNil(DevLaunch.sessionToken(in: ["NailSpa", "-UITestSessionToken"]))
+        XCTAssertNil(DevLaunch.sessionToken(in: ["NailSpa", "-UITestSessionToken", ""]))
+        XCTAssertNil(DevLaunch.sessionToken(in: ["NailSpa", "-UITestPersona", "persona_l1"]))
+    }
+
     func testNoFlagOrNoValueIsNoPersona() {
         XCTAssertNil(DevLaunch.persona(in: ["NailSpa"]))
         XCTAssertNil(DevLaunch.persona(in: ["NailSpa", "-UITestPersona"]))

@@ -32,7 +32,7 @@ struct ClientTabs: View {
         switch tab {
         case .visit: VisitView(api: appState.api) { router.clientTab = .messages }
         case .messages: MessagesTab(api: appState.api)
-        case .invite: TabPlaceholder(title: "Invite a friend", detail: "Invite a friend to book with Yoyo.")
+        case .invite: InviteView(api: appState.api) { [appState] in await appState.refresh() }
         case .account: ClientAccountView()
         }
     }

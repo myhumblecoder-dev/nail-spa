@@ -69,4 +69,30 @@ enum ErrorCopy {
         if case .server(_, "terms_changed", _)? = error as? APIError { return termsChanged }
         return generic
     }
+
+    // MARK: - Invites (S6.3)
+
+    /// Every unusable link, on the landing (`{valid:false}`) and at the redeem
+    /// (`403 invite_not_valid`, including a link sent to another number):
+    /// one line, so none can be told apart (ux-design §4.1, §6.3; ADR 0037).
+    static let inviteNotValid = "This invite link isn't working. Ask your friend to send you a new one."
+
+    static let tooManyInvites = "That's a lot of invites for one day. Try again tomorrow."
+
+    /// `POST /invites` refusals. `cannot_invite` never shows in practice (the
+    /// tab is absent for anyone who can't invite, ADR 0066); if `/me` was
+    /// stale it reads as generic, and the tab goes on the next reload.
+    static func invite(_ error: Error) -> String {
+        guard case .server(let status, let code, let message)? = error as? APIError else { return generic }
+        switch code {
+        case "phone_required": return InviteForm.Problem.phoneRequired.message
+        case "bad_phone": return InviteForm.Problem.badPhone.message
+        case "bad_name": return InviteForm.Problem.badName.message
+        case "too_many_invites", "too_many_attempts": return tooManyInvites
+        case "cannot_invite": return generic
+        default:
+            if status == 429 { return tooManyInvites }
+            return message ?? generic
+        }
+    }
 }

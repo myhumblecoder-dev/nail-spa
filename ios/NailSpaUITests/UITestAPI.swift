@@ -18,6 +18,20 @@ struct UITestAPI {
         try Self.call(method, path, token: token, body: body)
     }
 
+    /// A call with no session: a sign-in, or a dev route.
+    @discardableResult
+    static func anonymous(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> (status: Int, json: [String: Any]) {
+        try call(method, path, token: nil, body: body)
+    }
+
+    /// The fake texts sent to `phone` (E.164), newest first (`GET /api/dev/outbox`).
+    static func texts(to phone: String) throws -> [String] {
+        let to = phone.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? phone
+        let reply = try anonymous("GET", "/api/dev/outbox?to=\(to)")
+        let entries = reply.json["entries"] as? [[String: Any]] ?? []
+        return entries.filter { $0["kind"] as? String == "sms" }.compactMap { $0["body"] as? String }
+    }
+
     private static func call(_ method: String, _ path: String, token: String?, body: [String: Any]?) throws -> (status: Int, json: [String: Any]) {
         var request = URLRequest(url: URL(string: UITestApp.baseURL + path)!)
         request.httpMethod = method
