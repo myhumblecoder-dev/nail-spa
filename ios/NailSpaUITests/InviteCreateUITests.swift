@@ -144,16 +144,22 @@ final class InviteCreateUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'invite.row.' AND label CONTAINS %@", label)).firstMatch
     }
 
-    /// Lists are lazy: scroll until the row exists and is on screen, down
-    /// first, then back up (an earlier row may have scrolled off the top).
+    /// Lists are lazy: scroll until the row exists and sits clear of the
+    /// floating tab bar, down first, then back up (an earlier row may have
+    /// scrolled off the top). "Hittable" is not enough: a row half under the
+    /// iOS 26 tab bar is hittable, and a swipe on it lands on the tab bar,
+    /// which switches tabs (seen in the UI run).
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<4 where !(element.exists && element.isHittable) {
-            app.swipeUp()
+        let list = app.collectionViews.firstMatch
+        let tabBar = app.tabBars.firstMatch
+        func clear() -> Bool {
+            guard element.exists, element.isHittable else { return false }
+            let bottom = tabBar.exists ? tabBar.frame.minY : app.frame.maxY
+            return element.frame.maxY < bottom - 8 && element.frame.minY > app.navigationBars.firstMatch.frame.maxY
         }
-        for _ in 0..<8 where !(element.exists && element.isHittable) {
-            app.swipeDown()
-        }
-        XCTAssertTrue(element.exists && element.isHittable, "row \(element) never showed", file: file, line: line)
+        for _ in 0..<4 where !clear() { list.swipeUp(velocity: .slow) }
+        for _ in 0..<8 where !clear() { list.swipeDown(velocity: .slow) }
+        XCTAssertTrue(clear(), "row \(element) never showed clear of the tab bar", file: file, line: line)
     }
 
     /// The seed's expired invite to Lee Wong, by its id in Kara's list.
