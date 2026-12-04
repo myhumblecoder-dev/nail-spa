@@ -1,7 +1,9 @@
 import type { Invite, Prisma, Settings } from '@prisma/client'
 import { admissionStage, canInvite, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
+import { canShowAddress, DEMO_ADDRESS } from '@/lib/addressWindow'
 import { maskPhone } from '@/lib/phone'
+import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
 import { preview } from '@/lib/copy'
 import type { CardFacts } from '@/lib/requestCard'
@@ -10,8 +12,10 @@ import type { CardFacts } from '@/lib/requestCard'
 // row (ADR 0036). Each builder names its output fields one by one, so a field
 // added to the schema, or a row handed in whole, cannot ride along.
 // Owner-only, never in a client DTO: notes, invitedBy/invitedById, depth,
-// noShowCount, other people's phones, the phrase, the address (ADR 0068),
-// request facts.
+// noShowCount, other people's phones, the phrase, request facts. The address
+// and its note are in no DTO here either: a client gets them only from
+// GET /api/v1/bookings/[id]/address, inside the address window (ADR 0110);
+// a booking carries just the yes/no, canShowAddress.
 
 /** What `/me` reads: enough to compute the stage, nothing owner-only. */
 export const ME_SELECT = {
@@ -27,7 +31,9 @@ export const ME_SELECT = {
   // The client's own yes/no, so the app can show the paused notice before a
   // refused booking. noShowCount, which sets it, stays owner-only.
   bookingPaused: true,
-  joinRequest: { select: { status: true } },
+  // The caller's own request: its status for the stage, and when it was sent
+  // for "Sent Mon 30 Nov". Never the names given, the facts or any answer.
+  joinRequest: { select: { status: true, createdAt: true } },
 } satisfies Prisma.UserSelect
 
 export type MeUser = Prisma.UserGetPayload<{ select: typeof ME_SELECT }>
@@ -42,9 +48,15 @@ export type MeDto = {
   phoneMasked: string | null
   isDemo: boolean
   bookingPaused: boolean
+  /**
+   * The studio date ("YYYY-MM-DD") the caller's own join request was sent, at
+   * `request_pending` only; null at every other stage. A declined requester
+   * sees the neutral screen, the same as removed and blocked, with no date.
+   */
+  requestSentOn: string | null
 }
 
-export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): MeDto {
+export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion' | 'timezone'>): MeDto {
   const stage = admissionStage(user, user.joinRequest, settings.termsVersion)
   return {
     id: user.id,
@@ -57,10 +69,16 @@ export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): M
     phoneMasked: maskPhone(user.phone),
     isDemo: user.isDemo,
     bookingPaused: user.bookingPaused,
+    // A filtered request is pending to its sender too, so it gets its date the
+    // same as any other (ADR 0037). The date only: the time is not shown.
+    requestSentOn:
+      stage === 'request_pending' && user.joinRequest
+        ? studioDateAndMinute(user.joinRequest.createdAt, settings.timezone).date
+        : null,
   }
 }
 
-/** `GET /api/v1/studio`. Never the address, its note (ADR 0068) or the phrase. */
+/** `GET /api/v1/studio`. Never the address, its note (ADR 0110) or the phrase. */
 export type StudioDto = Pick<
   Settings,
   | 'studioName'
@@ -128,8 +146,8 @@ export function serviceDto(service: ServiceDto): ServiceDto {
 
 /**
  * One of the caller's own bookings. The snapshots, never the live service
- * (ADR 0046), and never the address (ADR 0068), the client, the day hold or
- * how often it was changed.
+ * (ADR 0046), and never the address (only whether it may be shown, ADR 0110),
+ * the client, the day hold or how often it was changed.
  */
 export const BOOKING_SELECT = {
   id: true,
@@ -157,10 +175,24 @@ export type BookingDto = {
   canPay: boolean
   /** Change and Cancel are offered: booked and not today or earlier (ADR 0007). */
   canChange: boolean
+  /**
+   * Show the "Show address" control (ADR 0110): for a client, the address
+   * window is open for this visit and Yoyo has an address on file; for the
+   * demo account, any upcoming booked visit. The address itself comes only
+   * from `GET /api/v1/bookings/[id]/address`, which checks again.
+   */
+  canShowAddress: boolean
 }
 
-/** `at` is the studio's today and minute of day now (studioTime.studioDateAndMinute). */
-export function bookingDto(booking: BookingRow, at: { today: string; minute: number }): BookingDto {
+/**
+ * `at` is the studio's today and minute of day now (studioTime.studioDateAndMinute).
+ * `who.addressSet` is `hasAddress(settings)`: the yes/no, never the address.
+ */
+export function bookingDto(
+  booking: BookingRow,
+  at: { today: string; minute: number },
+  who: { addressSet: boolean; isDemo: boolean },
+): BookingDto {
   return {
     id: booking.id,
     date: booking.date,
@@ -172,7 +204,21 @@ export function bookingDto(booking: BookingRow, at: { today: string; minute: num
     paid: booking.paidAt !== null,
     canPay: owesPayment(booking, at),
     canChange: canClientChange(booking, at.today),
+    canShowAddress: canShowAddress(booking, at, who),
   }
+}
+
+/** `GET /api/v1/bookings/[id]/address`, once the route has checked `canShowAddress`. */
+export type AddressDto = { address: string; addressNote: string | null }
+
+/**
+ * The one client response that carries the address (ADR 0110). Named field by
+ * field, so nothing else on the Settings row rides along. The demo account
+ * gets DEMO_ADDRESS whatever is on file: Yoyo's home never reaches App Review.
+ */
+export function addressDto(settings: { address: string | null; addressNote: string | null }, who: { isDemo: boolean }): AddressDto {
+  if (who.isDemo) return { address: DEMO_ADDRESS.address, addressNote: DEMO_ADDRESS.addressNote }
+  return { address: settings.address ?? '', addressNote: settings.addressNote }
 }
 
 /**

@@ -1,6 +1,6 @@
 # 0080. Local sign-in uses a committed test key through a dev-only `AUTH_JWKS_OVERRIDE`
 
-- Status: Accepted
+- Status: Accepted; Google test tokens removed, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Server engineer (S3.1, #9), pending orchestrator review
 - Related: [0026](0026-own-thin-auth-layer-not-authjs.md), [0056](0056-provider-seams-with-fakes.md), [0057](0057-local-first-testing-with-fakes.md), [0058](0058-dev-tools-guarded-dev-only.md), [docs/local-testing.md](../local-testing.md)

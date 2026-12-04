@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import type { RequestStatus } from './membership'
 import {
   meDto,
   ME_SELECT,
@@ -21,10 +22,18 @@ import {
   ownerRequestCardDto,
   ownerRequestDto,
   OWNER_REQUEST_SELECT,
+  messageDto,
+  addressDto,
 } from './dto'
+import { DEMO_ADDRESS } from './addressWindow'
+
+// A real client with an address on file: the usual case.
+const REAL = { addressSet: true, isDemo: false }
 
 const verified = new Date('2026-11-01T12:00:00Z')
-const settings = { termsVersion: 1 }
+// Mon 30 Nov 2026, 10:15 in New York.
+const sentAt = new Date('2026-11-30T15:15:00Z')
+const settings = { termsVersion: 1, timezone: 'America/New_York' }
 
 // A full row's worth of owner-only data, so a DTO that spreads its input leaks
 // and fails the test below.
@@ -82,6 +91,7 @@ describe('meDto', () => {
       phoneMasked: '•••-•••-0101',
       isDemo: false,
       bookingPaused: false,
+      requestSentOn: null,
     })
   })
 
@@ -102,19 +112,63 @@ describe('meDto', () => {
 
   it('never lets anyone invite before they are active', () => {
     expect(meDto({ ...kara, status: 'REMOVED' }, settings).canInvite).toBe(false)
-    expect(meDto(kara, { termsVersion: 2 }).canInvite).toBe(false)
+    expect(meDto(kara, { ...settings, termsVersion: 2 }).canInvite).toBe(false)
     expect(meDto({ ...kara, status: 'PENDING', depth: null }, settings).canInvite).toBe(false)
   })
 
   it('reports the terms version the server wants, and the stage that follows from it', () => {
-    const dto = meDto(kara, { termsVersion: 2 })
+    const dto = meDto(kara, { ...settings, termsVersion: 2 })
     expect(dto.termsVersionRequired).toBe(2)
     expect(dto.stage).toBe('needs_terms')
   })
 
   it('carries the join request into the stage', () => {
-    const priya = { ...kara, status: 'PENDING' as const, depth: null, joinRequest: { status: 'CONFIRMING' as const } }
+    const priya = { ...kara, status: 'PENDING' as const, depth: null, joinRequest: { status: 'CONFIRMING' as const, createdAt: sentAt } }
     expect(meDto(priya, settings).stage).toBe('request_pending')
+  })
+
+  describe('requestSentOn (#130)', () => {
+    const pending = (status: RequestStatus, createdAt = sentAt) =>
+      ({ ...kara, status: 'PENDING' as const, depth: null, joinRequest: { status, createdAt } })
+
+    it("is the studio date the requester's own request was sent, for the Request sent screen", () => {
+      expect(meDto(pending('CONFIRMING'), settings).requestSentOn).toBe('2026-11-30')
+    })
+
+    it("is the studio's date, not UTC's: 03:30Z on 1 Dec is still 30 Nov in New York", () => {
+      const lateEvening = new Date('2026-12-01T03:30:00Z')
+      expect(meDto(pending('CONFIRMING', lateEvening), settings).requestSentOn).toBe('2026-11-30')
+      expect(meDto(pending('CONFIRMING', lateEvening), { ...settings, timezone: 'Europe/London' }).requestSentOn).toBe('2026-12-01')
+    })
+
+    it('is the same for every request that looks pending, so a filtered request looks like any other (ADR 0037)', () => {
+      for (const status of ['CONFIRMING', 'WITH_OWNER', 'FILTERED', 'APPROVED'] as const) {
+        const dto = meDto(pending(status), settings)
+        expect(dto.stage).toBe('request_pending')
+        expect(dto.requestSentOn).toBe('2026-11-30')
+      }
+    })
+
+    it('is null once declined: the neutral screen is the same as removed and blocked, with no date (ux §4.2, §5)', () => {
+      const dto = meDto(pending('DECLINED'), settings)
+      expect(dto.stage).toBe('request_declined')
+      expect(dto.requestSentOn).toBeNull()
+    })
+
+    it('is null at every stage without a pending request of their own', () => {
+      expect(meDto(kara, settings).requestSentOn).toBeNull()
+      expect(meDto({ ...kara, joinRequest: { status: 'APPROVED', createdAt: sentAt } }, settings).requestSentOn).toBeNull()
+      expect(meDto({ ...pending('CONFIRMING'), status: 'REMOVED' }, settings).requestSentOn).toBeNull()
+      expect(meDto({ ...pending('CONFIRMING'), phoneVerifiedAt: null }, settings).requestSentOn).toBeNull()
+      expect(meDto(pending('CONFIRMING'), { ...settings, termsVersion: 2 }).requestSentOn).toBeNull()
+      expect(meDto({ ...kara, status: 'PENDING', depth: null }, settings).requestSentOn).toBeNull()
+    })
+
+    it('is a date only, never the instant: the time of day is not shown', () => {
+      const json = JSON.stringify(meDto(pending('CONFIRMING'), settings))
+      expect(json).not.toContain(sentAt.toISOString())
+      expect(json).not.toContain('createdAt')
+    })
   })
 
   it('has a null name and phone before the phone step', () => {
@@ -137,7 +191,9 @@ describe('ME_SELECT', () => {
     for (const key of FORBIDDEN.filter((k) => !['phone', 'status', 'depth'].includes(k))) {
       expect(keys).not.toContain(key)
     }
-    expect(ME_SELECT.joinRequest).toEqual({ select: { status: true } })
+    // Only the caller's own request, and only its status and sent date: never
+    // the names given, the facts, the summary or anyone's answers.
+    expect(ME_SELECT.joinRequest).toEqual({ select: { status: true, createdAt: true } })
   })
 
   it('reads bookingPaused but not noShowCount: the yes/no is the client\'s own, the count is Yoyo\'s', () => {
@@ -232,7 +288,7 @@ describe('bookingDto', () => {
   const at = { today: '2026-12-01', minute: 540 }
 
   it('is exactly the documented shape', () => {
-    expect(bookingDto(row, at)).toEqual({
+    expect(bookingDto(row, at, REAL)).toEqual({
       id: 'bk1',
       date: '2026-12-04',
       startMinute: 630,
@@ -243,6 +299,7 @@ describe('bookingDto', () => {
       paid: false,
       canPay: false,
       canChange: true,
+      canShowAddress: false,
     })
   })
 
@@ -264,32 +321,109 @@ describe('bookingDto', () => {
       addressNote: 'side door',
       client: { phone: '+15555550101', notes: 'almond' },
     }
-    const dto = bookingDto(full as typeof row, at)
+    // Inside the window, with an address on file: still only the yes/no.
+    const dto = bookingDto(full as typeof row, { today: '2026-12-04', minute: 540 }, REAL)
+    expect(dto.canShowAddress).toBe(true)
     expect(Object.keys(dto).sort()).toEqual(
-      ['id', 'date', 'startMinute', 'serviceName', 'durationMinutes', 'priceCents', 'status', 'paid', 'canPay', 'canChange'].sort(),
+      ['id', 'date', 'startMinute', 'serviceName', 'durationMinutes', 'priceCents', 'status', 'paid', 'canPay', 'canChange', 'canShowAddress'].sort(),
     )
+    expect(dto).not.toHaveProperty('address')
+    expect(dto).not.toHaveProperty('addressNote')
     for (const value of ['1 Home St', 'side door', 'persona_l1', '+15555550101', 'almond']) {
       expect(JSON.stringify(dto)).not.toContain(value)
     }
   })
 
   it('cannot be changed on the day, in the past, or once it is no longer booked', () => {
-    expect(bookingDto({ ...row, date: '2026-12-01' }, at).canChange).toBe(false)
-    expect(bookingDto({ ...row, date: '2026-11-30' }, at).canChange).toBe(false)
-    expect(bookingDto({ ...row, status: 'CANCELLED' as never }, at).canChange).toBe(false)
+    expect(bookingDto({ ...row, date: '2026-12-01' }, at, REAL).canChange).toBe(false)
+    expect(bookingDto({ ...row, date: '2026-11-30' }, at, REAL).canChange).toBe(false)
+    expect(bookingDto({ ...row, status: 'CANCELLED' as never }, at, REAL).canChange).toBe(false)
   })
 
   it('offers Venmo once the visit has ended or Yoyo marked it completed, until it is paid (ux §4.9)', () => {
     const today = { ...row, date: '2026-12-01', startMinute: 600 } // 10:00–11:00
-    expect(bookingDto(today, { today: '2026-12-01', minute: 659 }).canPay).toBe(false)
-    expect(bookingDto(today, { today: '2026-12-01', minute: 660 }).canPay).toBe(true)
-    expect(bookingDto({ ...row, status: 'COMPLETED' as never }, at).canPay).toBe(true)
-    expect(bookingDto({ ...row, date: '2026-11-20' }, at).canPay).toBe(true)
+    expect(bookingDto(today, { today: '2026-12-01', minute: 659 }, REAL).canPay).toBe(false)
+    expect(bookingDto(today, { today: '2026-12-01', minute: 660 }, REAL).canPay).toBe(true)
+    expect(bookingDto({ ...row, status: 'COMPLETED' as never }, at, REAL).canPay).toBe(true)
+    expect(bookingDto({ ...row, date: '2026-11-20' }, at, REAL).canPay).toBe(true)
 
-    const paid = bookingDto({ ...row, status: 'COMPLETED' as never, paidAt: new Date('2026-12-01T15:00:00Z') as never }, at)
+    const paid = bookingDto({ ...row, status: 'COMPLETED' as never, paidAt: new Date('2026-12-01T15:00:00Z') as never }, at, REAL)
     expect(paid).toMatchObject({ paid: true, canPay: false })
-    expect(bookingDto({ ...row, date: '2026-11-20', status: 'CANCELLED' as never }, at).canPay).toBe(false)
-    expect(bookingDto({ ...row, date: '2026-11-20', status: 'NO_SHOW' as never }, at).canPay).toBe(false)
+    expect(bookingDto({ ...row, date: '2026-11-20', status: 'CANCELLED' as never }, at, REAL).canPay).toBe(false)
+    expect(bookingDto({ ...row, date: '2026-11-20', status: 'NO_SHOW' as never }, at, REAL).canPay).toBe(false)
+  })
+
+  it('offers Show address from 17:00 the evening before until the visit day ends (ADR 0110)', () => {
+    // Visit on Fri 4 Dec.
+    expect(bookingDto(row, { today: '2026-12-03', minute: 1019 }, REAL).canShowAddress).toBe(false)
+    expect(bookingDto(row, { today: '2026-12-03', minute: 1020 }, REAL).canShowAddress).toBe(true)
+    expect(bookingDto(row, { today: '2026-12-04', minute: 1439 }, REAL).canShowAddress).toBe(true)
+    expect(bookingDto(row, { today: '2026-12-05', minute: 0 }, REAL).canShowAddress).toBe(false)
+    expect(bookingDto({ ...row, status: 'COMPLETED' as never }, { today: '2026-12-04', minute: 700 }, REAL).canShowAddress).toBe(true)
+    expect(bookingDto({ ...row, status: 'CANCELLED' as never }, { today: '2026-12-04', minute: 700 }, REAL).canShowAddress).toBe(false)
+  })
+
+  it('offers the demo account Show address on any upcoming booked visit, address or not (owner ruling)', () => {
+    const demo = { addressSet: false, isDemo: true }
+    // Two days before, 09:00: outside any real client's window.
+    expect(bookingDto(row, { today: '2026-12-02', minute: 540 }, demo).canShowAddress).toBe(true)
+    expect(bookingDto(row, { today: '2026-12-02', minute: 540 }, REAL).canShowAddress).toBe(false)
+    expect(bookingDto({ ...row, status: 'CANCELLED' as never }, { today: '2026-12-02', minute: 540 }, demo).canShowAddress).toBe(false)
+    expect(bookingDto(row, { today: '2026-12-05', minute: 540 }, demo).canShowAddress).toBe(false)
+  })
+
+  it('never offers Show address when no address is set', () => {
+    expect(bookingDto(row, { today: '2026-12-04', minute: 600 }, { ...REAL, addressSet: false }).canShowAddress).toBe(false)
+  })
+})
+
+describe('every client DTO (ADR 0110: the address goes out only through GET /bookings/[id]/address)', () => {
+  it('has no address or addressNote key, even when its input carries them', () => {
+    const extra = { address: '1 Home St', addressNote: 'side door' }
+    const now = new Date('2026-12-04T15:00:00Z')
+    const dtos: Record<string, object> = {
+      me: meDto({ ...kara, ...extra } as MeUser, { ...settings, ...extra }),
+      studio: studioDto({ ...settings, studioName: "Yoyo's", ownerName: 'Yoyo', dayStartMinute: 540, dayEndMinute: 1020, slotStepMinutes: 30, bookingWindowDays: 28, venmoHandle: null, ...extra } as never),
+      terms: termsDto({ termsVersion: 1, studioTerms: 'x', ...extra } as never),
+      service: serviceDto({ id: 's', name: 'Gel', priceCents: 1, durationMinutes: 60, ...extra } as never),
+      booking: bookingDto(
+        { id: 'b', date: '2026-12-04', startMinute: 600, serviceName: 'Gel', durationMinutes: 60, priceCents: 1, status: 'BOOKED', paidAt: null, ...extra } as never,
+        { today: '2026-12-04', minute: 540 },
+        REAL,
+      ),
+      invite: inviteDto({ id: 'i', inviteeName: 'Lee', expiresAt: now, usedAt: null, revokedAt: null, ...extra } as never, now),
+      confirmation: confirmationDto(
+        { id: 'c', answer: null, createdAt: now, request: { id: 'r', status: 'CONFIRMING', nameGiven: 'Priya', deadlineAt: now }, ...extra } as never,
+        now,
+      ),
+      message: messageDto({ id: 'm', body: 'hi', fromOwner: false, createdAt: now, readAt: null, ...extra } as never),
+    }
+    for (const [name, dto] of Object.entries(dtos)) {
+      expect(Object.keys(dto), name).not.toContain('address')
+      expect(Object.keys(dto), name).not.toContain('addressNote')
+      expect(JSON.stringify(dto), name).not.toContain('1 Home St')
+    }
+  })
+})
+
+describe('addressDto (ADR 0110)', () => {
+  const settings = { address: '1 Home St', addressNote: 'side door', secretPhrase: 'babycakes', ownerName: 'Yoyo' }
+
+  it('is exactly the address and its note, even when handed the whole Settings row', () => {
+    const dto = addressDto(settings as never, { isDemo: false })
+    expect(dto).toEqual({ address: '1 Home St', addressNote: 'side door' })
+    expect(JSON.stringify(dto)).not.toContain('babycakes')
+  })
+
+  it('a missing note is null', () => {
+    expect(addressDto({ address: '1 Home St', addressNote: null }, { isDemo: false })).toEqual({ address: '1 Home St', addressNote: null })
+  })
+
+  it('the demo account gets the placeholder, never the real address', () => {
+    const dto = addressDto(settings as never, { isDemo: true })
+    expect(dto).toEqual(DEMO_ADDRESS)
+    expect(JSON.stringify(dto)).not.toContain('1 Home St')
+    expect(JSON.stringify(dto)).not.toContain('side door')
   })
 })
 

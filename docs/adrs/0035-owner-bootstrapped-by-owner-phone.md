@@ -1,6 +1,6 @@
 # 0035. The owner is bootstrapped by verifying `OWNER_PHONE`
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §2.5](../architecture.md#25-admission-state-machine)

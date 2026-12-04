@@ -17,7 +17,6 @@ const link = 'nailspa://bookings/bk_1'
 // Every SMS in ux-design §6.1 that the studio sends (the code text is Twilio
 // Verify's own template, ADR 0049), built with sample variables.
 const sms: Record<string, string> = {
-  invite: copy.inviteText(studio, { inviterName: 'Kara Lee', expiresOn: '2026-12-04', link: 'nailspa://i/ABC' }),
   bookingConfirmation: copy.bookingConfirmationText(studio, {
     date: '2026-12-04',
     startMinute: 630,
@@ -53,12 +52,12 @@ const push: Record<string, copy.PushCopy> = {
   ownerMessage: copy.ownerMessagePush({ clientName: 'Jamie Ortiz', text: 'Running 5 min late' }),
   briefing: copy.briefingPush({ visit: { clientName: 'Jamie Ortiz', startMinute: 630, serviceName: 'Gel manicure' }, notes: 1 }),
   unpaidNudge: copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 1 }),
-  reminder: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure', textDelivered: true }),
-  reminderNoText: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure', textDelivered: false }),
+  reminder: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure' }),
   messageFromOwner: copy.messageFromOwnerPush(studio, { text: 'See you soon' }),
   memberAsk: copy.memberAskPush({ requesterName: 'Kara Lee' }),
   cancelledByOwner: copy.cancelledByOwnerPush(studio, { date: '2026-12-04' }),
   ownerSignInAdded: copy.ownerSignInAddedPush(studio),
+  newMember: copy.newMemberPush({ memberName: 'Lee', inviterName: 'Kara' }),
 }
 
 describe('SMS copy (ux-design §6.1)', () => {
@@ -79,9 +78,6 @@ describe('SMS copy (ux-design §6.1)', () => {
   })
 
   it('reads exactly as agreed', () => {
-    expect(sms.invite).toBe(
-      "Yoyo's: Kara Lee invited you to book nails with Yoyo. Your personal link (expires Fri 4 Dec): nailspa://i/ABC"
-    )
     expect(sms.bookingConfirmation).toBe(
       "Yoyo's: you're booked for Fri 4 Dec at 10:30am — Gel manicure, $45. We'll text the address the day before. Change or cancel: nailspa://bookings/bk_1"
     )
@@ -181,6 +177,13 @@ describe('SMS copy (ux-design §6.1)', () => {
 })
 
 describe('push copy (ux-design §6.2)', () => {
+  it('the reminder push points at the app and never carries the address, even with one set (ADR 0110)', () => {
+    const p = copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure' })
+    expect(p.body).toContain('The address is in the app.')
+    expect(p.title + p.body).not.toContain(ADDRESS)
+    expect(p.title + p.body).not.toContain(studio.addressNote)
+  })
+
   it('never contains the address (lock-screen privacy)', () => {
     for (const p of Object.values(push)) {
       expect(p.title + p.body).not.toContain(ADDRESS)
@@ -190,14 +193,14 @@ describe('push copy (ux-design §6.2)', () => {
 
   it('reads exactly as agreed', () => {
     expect(push.requestCard).toEqual({ title: 'New request', body: 'Jamie Ortiz — 1 of 2 confirmed. Tap to decide.' })
+    expect(push.newMember).toEqual({ title: 'New member', body: 'Lee, via Kara' })
     expect(push.newBooking).toEqual({ title: 'New booking', body: 'Jamie · Fri 4 Dec, 10:30am · Gel manicure' })
     expect(push.bookingMoved).toEqual({ title: 'Booking moved', body: 'Jamie moved to Sat 5 Dec, 11:00am' })
     expect(push.ownerCancellation).toEqual({ title: 'Cancelled', body: "Jamie cancelled Fri 4 Dec. That day's open again." })
     expect(push.ownerMessage).toEqual({ title: 'Jamie Ortiz', body: 'Running 5 min late' })
     expect(push.briefing).toEqual({ title: 'Tomorrow', body: 'Jamie at 10:30am — Gel manicure. 1 note.' })
     expect(push.unpaidNudge).toEqual({ title: 'Payment', body: 'Did Jamie pay today? Tap to mark it.' })
-    expect(push.reminder).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. The address is in your texts.' })
-    expect(push.reminderNoText).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. Message Yoyo for the address.' })
+    expect(push.reminder).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. The address is in the app.' })
     expect(push.messageFromOwner).toEqual({ title: 'Yoyo', body: 'See you soon' })
     expect(push.memberAsk).toEqual({ title: 'Quick question', body: 'Does Kara Lee know you? Tap to answer.' })
     expect(push.cancelledByOwner).toEqual({

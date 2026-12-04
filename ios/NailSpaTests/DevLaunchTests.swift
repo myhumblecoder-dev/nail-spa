@@ -61,19 +61,35 @@ final class DevLaunchTests: XCTestCase {
         XCTAssertFalse(DevLaunch.resetSession(in: ["NailSpa", "-UITestPersona", "persona_l1"]))
     }
 
-    /// `-UITestSessionToken <token>`: a UI test that signed a brand-new
-    /// person in through the API (S6.3) starts the app as them.
-    func testReadsASessionTokenAfterTheFlag() {
-        XCTAssertEqual(DevLaunch.sessionToken(in: ["NailSpa", "-UITestSessionToken", "tok-123"]), "tok-123")
-        XCTAssertNil(DevLaunch.sessionToken(in: ["NailSpa", "-UITestSessionToken"]))
-        XCTAssertNil(DevLaunch.sessionToken(in: ["NailSpa", "-UITestSessionToken", ""]))
-        XCTAssertNil(DevLaunch.sessionToken(in: ["NailSpa", "-UITestPersona", "persona_l1"]))
-    }
-
     func testNoFlagOrNoValueIsNoPersona() {
         XCTAssertNil(DevLaunch.persona(in: ["NailSpa"]))
         XCTAssertNil(DevLaunch.persona(in: ["NailSpa", "-UITestPersona"]))
         XCTAssertNil(DevLaunch.persona(in: ["NailSpa", "-UITestPersona", ""]))
+    }
+
+    /// `-DevAppleIdentityToken <testkit jwt>` stands in for the Apple sheet,
+    /// which needs an Apple ID, so the rest of Sign in with Apple runs
+    /// against the local server (ADR 0080).
+    func testReadsATestkitAppleTokenAsACredential() throws {
+        let credential = try XCTUnwrap(DevLaunch.appleCredential(in: ["NailSpa", "-DevAppleIdentityToken", "a.b.c"]))
+        XCTAssertEqual(credential.identityToken, Data("a.b.c".utf8))
+        XCTAssertNil(credential.fullName)
+        XCTAssertNotNil(credential.authorizationCode)
+    }
+
+    /// `-DevAppleFullName "Nina Park"` plays a first authorization.
+    func testTheDevFullNameIsGivenThenFamilyName() throws {
+        let credential = try XCTUnwrap(DevLaunch.appleCredential(
+            in: ["NailSpa", "-DevAppleIdentityToken", "a.b.c", "-DevAppleFullName", "Nina Park"]
+        ))
+        XCTAssertEqual(credential.fullName?.givenName, "Nina")
+        XCTAssertEqual(credential.fullName?.familyName, "Park")
+    }
+
+    func testNoDevAppleTokenIsNoCredential() {
+        XCTAssertNil(DevLaunch.appleCredential(in: ["NailSpa"]))
+        XCTAssertNil(DevLaunch.appleCredential(in: ["NailSpa", "-DevAppleIdentityToken"]))
+        XCTAssertNil(DevLaunch.appleCredential(in: ["NailSpa", "-DevAppleIdentityToken", ""]))
     }
 }
 #endif

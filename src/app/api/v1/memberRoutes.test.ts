@@ -27,7 +27,7 @@ const files = routeFiles(V1_DIR)
 
 describe('member and signed-in routes', () => {
   it('finds the routes it is meant to check', () => {
-    expect(files).toEqual(expect.arrayContaining(['me/route.ts', 'auth/signout/route.ts']))
+    expect(files).toEqual(expect.arrayContaining(['me/route.ts', 'auth/signout/route.ts', 'bookings/[id]/address/route.ts']))
   })
 
   it.each(files)('%s: every exported handler opens with requireMember, requireSignedIn or requireOwner', (file) => {

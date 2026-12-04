@@ -28,6 +28,14 @@ final class AppState {
     /// Implicitly unwrapped only because its 401 hook needs `self`, which
     /// does not exist until every stored property is set.
     @ObservationIgnored private(set) var api: APIClient!
+
+    /// The `authorizationCode` from this launch's Sign in with Apple, for
+    /// account deletion to send so the server can revoke Apple's tokens
+    /// (ADR 0041). Memory only, never the Keychain: it is a credential, it is
+    /// single-use and lives about five minutes, so a stored one would be
+    /// stale by the time anyone deleted. Nil after a relaunch, a sign-out or
+    /// any other sign-in; deletion then has to ask Apple for a fresh one.
+    @ObservationIgnored private(set) var appleAuthorizationCode: String?
     @ObservationIgnored private let tokenStore: TokenStoring
     @ObservationIgnored private static let log = Logger(subsystem: "dev.myhumblecoder.nailspa", category: "app")
 
@@ -40,9 +48,11 @@ final class AppState {
     }
 
     /// The session is gone (sign-out, or a 401 for it): forget everything
-    /// that was this person's, the held invite code included, so whoever
-    /// signs in next on this phone is not handed it (ADR 0109).
+    /// that was this person's, the Apple code and the held invite code
+    /// included, so whoever signs in next on this phone is not handed them
+    /// (ADR 0041, 0109).
     private func sessionEnded() {
+        appleAuthorizationCode = nil
         invite = InviteFlow()
         phase = .signedOut
     }
@@ -87,14 +97,25 @@ final class AppState {
         }
     }
 
-    /// Adopts a session token from any sign-in (Apple, Google, or the Debug
+    /// Adopts a session token whose owner `/me` must still say (the Debug
     /// persona picker) and loads who it belongs to.
     func signIn(token: String) async {
+        appleAuthorizationCode = nil
         tokenStore.write(token)
         // Signing in from the invite landing is its "Continue" (ux-design
         // §4.1): the phone step follows, not the landing again.
         invite.continuePastLanding()
         await refresh()
+    }
+
+    /// Adopts a native sign-in's answer. The stage comes from the answer
+    /// itself, not a `/me` reload (ADR 0078): a blocked identity's token
+    /// authenticates nothing, so `/me` would say "signed out" where the
+    /// answer says "removed".
+    func adoptSignIn(_ reply: SignInReply, appleAuthorizationCode code: String?) {
+        tokenStore.write(reply.token)
+        appleAuthorizationCode = code
+        phase = .signedIn(reply.me)
     }
 
     /// Forgets the session on the phone even when the server cannot be told,

@@ -81,8 +81,8 @@ Run the **NailSpa** scheme (Debug) on any iPhone simulator. Debug builds talk to
 `http://localhost:3000`; to point elsewhere, add the launch argument
 `-APIBaseURL http://<host>:3000` in the scheme.
 
-The sign-in screen shows Apple and Google as usual and, in Debug only, a
-**Developer: sign in as…** list. Pick a persona:
+The sign-in screen shows Sign in with Apple (the only sign-in, ADR 0110) and,
+in Debug only, a **Developer: sign in as…** list. Pick a persona:
 
 | Persona | Lands on |
 |---|---|
@@ -92,7 +92,7 @@ The sign-in screen shows Apple and Google as usual and, in Debug only, a
 | Priya (requester) | "Thanks, Priya." — the request-sent screen |
 | Nina (newcomer) | Verify your phone — the start of onboarding |
 | Rae (removed) | The neutral screen: "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." |
-| Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (it could otherwise text a number a reviewer types) |
+| Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (a reviewer could otherwise make a link that admits anyone) |
 
 Rae is blocked by phone (`+15555550105`), email (`rae@example.com`) and Apple
 `sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). Sign a
@@ -126,6 +126,24 @@ shares `signin:ip:unknown`); the 31st is `429 {"error":"too_many_attempts"}`.
 Clear it with `DELETE FROM "RateLimit"` in your database, or move the dev clock
 an hour on.
 
+**The app's Sign in with Apple with a test token.** Apple's sheet needs an
+Apple ID and a signed build, so in the Simulator a Debug launch argument
+stands in for it: `-DevAppleIdentityToken <jwt>` (and, to play a first
+authorization, `-DevAppleFullName "Nina Park"`). Everything after the sheet is
+the shipping code: the `POST /api/v1/auth/apple` body, the answer's stage on
+screen (ADR 0078) and the in-memory authorization code. The tokens expire in
+10 minutes.
+
+```bash
+xcrun simctl launch --terminate-running-process booted dev.myhumblecoder.nailspa \
+  -DevAppleIdentityToken "$(kit apple 001.newcomer)" -DevAppleFullName "Nina Park"
+# Rae: lands on the neutral removed screen
+xcrun simctl launch --terminate-running-process booted dev.myhumblecoder.nailspa \
+  -DevAppleIdentityToken "$(kit apple dev-apple-sub-rae)"
+```
+
+Add `-APIBaseURL http://localhost:<port>` when your server is not on 3000.
+
 The phone step with `curl` (token `$T` from a sign-in or `POST /api/dev/signin`):
 
 ```bash
@@ -154,12 +172,23 @@ has the same list at `http://localhost:3000/dev`.
 3. Accept the terms.
 4. Open the seeded invite: `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000`
    — she is admitted at depth 2, invited by Kara.
+5. Yoyo gets one push, "New member: Nina, via Kara", routed to `/owner/today`:
+   it is on `/dev/outbox` under her dev device `dev-owner-device`.
 
-Any invite link that can't be used (the seeded expired one, a used or revoked
-one, a made-up code, or one sent to a different number, which only shows after
-phone verification) gives the same message: "This invite link isn't working.
-Ask your friend to send you a new one." As Kara, inviting an existing client's
-number says "Invite sent" but puts no text in the outbox.
+An invite is a single-use link bound to nothing but its code (ADR 0110): it
+is not tied to a number, so **whoever redeems it first gets in**, any persona
+or new account past the phone step and the terms, not only the person it was
+made for. The seeded `DEVINVITE…` link works for anyone once per seed; re-seed
+to use it again. A second person opening a used link, the seeded expired one,
+a revoked one, a made-up code, or one from an inviter who has since been
+removed all get the same message: "This invite link isn't working. Ask your
+friend to send you a new one." Until S3 removes the phone step, redeeming
+still needs a verified phone (`409 needs_phone`).
+
+As Kara, making an invite takes only a name (`POST /api/v1/invites`
+`{"name":"Lee Wong"}` → `201 {invite, link}`). The app shares the link from
+the share sheet; the server sends nothing, so nothing appears in the outbox.
+A `phone` in the body is ignored.
 
 **Request to join** (sign in as Nina after a reset, or use `/dev` on the web)
 
@@ -275,11 +304,49 @@ curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-typ
 
 | To test | Set the clock to (studio time) |
 |---|---|
-| Day-before reminder (with address) | ≥ 17:00 the day before a `BOOKED` booking |
+| Day-before reminder (text with address; push "The address is in the app.") | ≥ 17:00 the day before a `BOOKED` booking |
+| Address window (`canShowAddress`, `GET /api/v1/bookings/<id>/address`) | 17:00 the day before a `BOOKED` booking until 23:59 on its day (walkthrough below; the demo persona is exempt) |
 | Owner evening briefing | ≥ 19:00 the evening before (push "Tomorrow" in the outbox; then `GET /api/v1/owner/briefing?date=<tomorrow>` as Yoyo shows the narration and her notes verbatim; `AI_MONTHLY_CEILING_USD=0` gives the template) |
 | Unpaid nudge (owner push; a text only if Yoyo has no device) | ≥ 18:00 on a day with a completed, unpaid booking, or one still `BOOKED` past its end (e.g. Kara's day, 18:05) |
 | Request deadline | after Priya's `deadlineAt` (seed: 47 h after seeding): she goes to Yoyo's Requests and Yoyo gets "New request" |
 | Lost member ask | any time before Priya's deadline: the seed sends no ask, so the first tick texts Kara "Priya Shah has asked to join and says you know each other" |
+
+**The address window** (ADR 0110). The seed gives Yoyo an address and Kara a
+visit "tomorrow" (`bk_kara_tomorrow`), counted from the clock when you seeded.
+So the walkthrough reads the visit's date from the API instead of assuming it.
+Mia has no booking of Kara's, so asking for Kara's id as Mia is refused exactly
+as an unknown id is:
+
+```bash
+signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
+KARA=$(signin persona_l1); MIA=$(signin persona_l2)
+clock() { curl -s -X POST localhost:3000/api/dev/clock -H 'content-type: application/json' -d "{\"now\":\"$1\"}"; }
+addr() { curl -s -i localhost:3000/api/v1/bookings/bk_kara_tomorrow/address -H "authorization: Bearer $1"; }
+
+VISIT=$(curl -s localhost:3000/api/v1/bookings -H "authorization: Bearer $KARA" \
+  | jq -r '.upcoming[] | select(.id == "bk_kara_tomorrow") | .date')
+EVE=$(node -e 'const d = new Date(process.argv[1] + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); console.log(d.toISOString().slice(0, 10))' "$VISIT")
+# The offset must be the studio's (America/New_York) on $EVE: -05:00 in winter
+# (EST), -04:00 from the second Sunday in March to the first Sunday in
+# November (EDT). With the wrong one, the clock lands an hour off and 16:59
+# reads as 15:59 or 17:59.
+OFF=-05:00
+
+clock "${EVE}T16:59:00${OFF}"
+addr $KARA    # 404 {"error":"not_found"}; GET /api/v1/bookings shows canShowAddress false
+clock "${EVE}T17:00:00${OFF}"
+addr $KARA    # 200 {"address":"123 Example Lane, Springfield","addressNote":"Side door, ring the bell."}
+              # with cache-control: private, no-store; canShowAddress is now true
+addr $MIA     # 404 {"error":"not_found"}, byte for byte the same as Kara's at 16:59
+curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-type: application/json'
+```
+
+The demo persona (`persona_demo`) is not held to the window (owner ruling):
+for any of its upcoming booked visits, at any time of day, `canShowAddress` is
+true and the route returns a fixed placeholder, never Yoyo's address, even if
+she has none set. Book one as the demo persona and `curl` its id the same way.
+For everyone else, clearing the address in Yoyo's Settings makes every call a
+404 and `canShowAddress` false.
 
 The clock also drives booking rules (the window and "today"), so you can test
 "28 days ahead" or "today is never bookable" the same way. There is no
@@ -320,7 +387,7 @@ in your database), send her any text through the notify route, and see
 `sent` with `lastError` `opted_out`, and the next text `skipped` with
 `no_channel` (ADR 0104). Re-seed to undo.
 
-`to` is a user id or `{"phone": "+1555…"}`; `event` is any row of the table at
+`to` is a user id (nothing is sent to a bare number); `event` is any row of the table at
 the top of `src/lib/notify.ts`, and `data` its fields (the `EventData` type).
 The key stays in the `Notice` table, so pick a fresh one per try (or delete
 `Notice` rows with that key prefix afterwards).
@@ -359,7 +426,8 @@ scripts/ios-test.sh ui --reset   # the same with pnpm db:reset (a person only)
 
 Both iOS modes use the first available iPhone simulator, so they work on any
 runtime. UI tests sign in through the dev route with
-`-UITestPersona <id>`, never through Apple or Google.
+`-UITestPersona <id>`, never through Apple's sheet (`SignInUITests` checks
+only that the signed-out screen offers Sign in with Apple and nothing else).
 
 `ui` seeds whatever `DATABASE_URL` points at (environment, then `.env.local`).
 When several people or agents test at once, give each checkout its own
@@ -401,7 +469,10 @@ You can launch the app as a persona by hand too: add
 Each fake can be swapped for the real thing locally to check an integration:
 `SMS_PROVIDER=twilio` (with Twilio test or real credentials and **your own**
 number — the seeded `555-01xx` numbers are fictional), `LLM_PROVIDER=anthropic`
-with `ANTHROPIC_API_KEY`, real Apple/Google sign-in with the Debug client IDs.
+with `ANTHROPIC_API_KEY`. Real Sign in with Apple needs a build signed by the
+team, an App ID with the Sign in with Apple capability, and an Apple ID
+signed in on the Simulator or device; the server then needs
+`AUTH_JWKS_OVERRIDE` removed from `.env.local` so it checks Apple's real keys.
 Real push needs a physical device. Universal links (`https://…/i/…`) need the
 real domain, so they are checked on TestFlight; locally `nailspa://` stands in.
 

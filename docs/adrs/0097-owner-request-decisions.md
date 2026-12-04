@@ -1,6 +1,6 @@
 # 0097. Owner request decisions: admit only a PENDING requester, user row first; `decidedAt` marks Yoyo's decisions
 
-- Status: Accepted
+- Status: Accepted; approve and decline notices are pushes, not texts, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-03
 - Deciders: Server engineer (S7.4), orchestrator
 - Related: [architecture §4](../architecture.md#owner-apiv1owner-all-requireowner), [architecture §5.4](../architecture.md#54-join-requests), [ux-design §4.6](../ux-design.md#46-owner-request-card), [0003](0003-secret-phrase-request-door.md), [0036](0036-owner-only-data-location-shape-scope.md), [0069](0069-identical-neutral-responses.md), [0070](0070-approved-requester-invited-by-first-confirmer.md), [0090](0090-invite-redeem-transaction-and-who-gets-the-text.md), [0095](0095-request-card-built-in-two-idempotent-steps.md)

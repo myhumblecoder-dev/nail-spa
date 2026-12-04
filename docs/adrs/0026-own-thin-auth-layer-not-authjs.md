@@ -1,6 +1,6 @@
 # 0026. Own thin auth layer (Apple and Google ID tokens via `jose`), not Auth.js
 
-- Status: Accepted
+- Status: Accepted; Apple on iOS is the only sign-in (no Google, no web sign-in), amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §2.1–2.2](../architecture.md#21-one-session-model-for-app-and-web), [0027](0027-one-session-table-bearer-and-cookie.md), [0030](0030-identity-is-provider-sub-no-email-linking.md)

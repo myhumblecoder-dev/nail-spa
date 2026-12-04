@@ -1,6 +1,6 @@
 # 0031. A verified phone links sign-in providers: the phone is the person
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §2.4](../architecture.md#24-account-linking-the-phone-is-the-person), [0030](0030-identity-is-provider-sub-no-email-linking.md), [0033](0033-phone-verification-required.md)

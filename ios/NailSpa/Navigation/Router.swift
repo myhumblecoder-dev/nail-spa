@@ -113,8 +113,8 @@ final class Router {
         return .unknown
     }
 
-    /// A URL → route, or nil when the URL is not ours (another domain, or
-    /// Google Sign-In's callback), so another handler may take it.
+    /// A URL → route, or nil when the URL is not ours (another domain or
+    /// scheme), so another handler may take it.
     ///
     /// `nailspa://i/<code>` puts the first segment in the host position;
     /// `https://<domain>/i/<code>` has it in the path. Both become `/i/<code>`.

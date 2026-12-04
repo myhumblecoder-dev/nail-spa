@@ -1,6 +1,6 @@
 # 0057. Local-first testing: every flow runs in the iOS Simulator against a local stack
 
-- Status: Accepted
+- Status: Accepted; no phone code, and the outbox holds pushes and in-app records, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §14](../architecture.md#14-local-development-and-testing), [local-testing.md](../local-testing.md), [0044](0044-clock-is-only-source-of-now.md), [0056](0056-provider-seams-with-fakes.md), [0058](0058-dev-tools-guarded-dev-only.md), [0059](0059-localhost-only-seed-fictional-numbers.md)

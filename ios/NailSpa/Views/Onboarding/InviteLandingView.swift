@@ -64,7 +64,7 @@ struct InviteLandingView: View {
     @ViewBuilder
     private var next: some View {
         if signedOut {
-            SignInButtons()
+            SignInButtons(appState: appState)
                 .padding(.top, 8)
         } else {
             Button("Continue") { appState.continuePastInvite() }

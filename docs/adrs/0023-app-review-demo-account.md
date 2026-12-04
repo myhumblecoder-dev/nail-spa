@@ -1,6 +1,6 @@
 # 0023. App Review demo account whose bookings never hold a day
 
-- Status: Accepted
+- Status: Accepted; the demo account (Apple sign-in through a reusable demo invite, a placeholder address) amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §10.6](../architecture.md#106-distribution-and-app-review), [0045](0045-one-client-per-day-unique-dayhold.md)

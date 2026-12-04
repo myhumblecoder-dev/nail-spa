@@ -1,6 +1,6 @@
 # 0086. The phone step: a blocked number removes a newcomer, links merge under one lock and are announced, limits never lock a number out for long
 
-- Status: Accepted
+- Status: Superseded by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
 - Date: 2026-12-01
 - Deciders: Server engineer (S3.3, #11), pending orchestrator review
 - Related: [architecture §2.4](../architecture.md#24-account-linking-the-phone-is-the-person), [§2.5](../architecture.md#25-admission-state-machine), [§8.1](../architecture.md#81-rate-limits-postgres-fixed-windows-srclibratelimitts), [0031](0031-verified-phone-links-providers.md), [0033](0033-phone-verification-required.md), [0035](0035-owner-bootstrapped-by-owner-phone.md), [0037](0037-no-enumeration.md), [0038](0038-rate-limits-in-postgres.md), [0039](0039-block-list-hmac-identity-key.md), [0069](0069-identical-neutral-responses.md), [0074](0074-removed-members-refused-by-default.md)

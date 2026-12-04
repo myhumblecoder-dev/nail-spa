@@ -48,7 +48,7 @@ struct RootView: View {
     @ViewBuilder
     private func screen(_ screen: Screen) -> some View {
         switch screen {
-        case .signIn: SignInView()
+        case .signIn: SignInView(appState: appState)
         // After each step `/me` is reloaded and the stage picks the next
         // screen (ADR 0032); neither view decides where to go.
         case .verifyPhone:
