@@ -29,6 +29,8 @@ export const noticeKey = {
   briefing: (date: string) => `briefing:${date}`,
   unpaid: (date: string) => `unpaid:${date}`,
   requestCard: (requestId: string) => `request-card:${requestId}`,
+  /** An invite admits at most once, so its id alone names the event (ADR 0110, Q5). */
+  ownerNewMember: (inviteId: string) => `owner-new-member:${inviteId}`,
   /** A member is removed at most once. */
   removed: (userId: string) => `removed:${userId}`,
   /** A request is decided at most once (ADR 0097), so the id alone names the event. */

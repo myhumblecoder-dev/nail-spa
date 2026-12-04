@@ -122,12 +122,17 @@ describe('seed', () => {
     expect(bookings.some((b) => b.clientId === 'persona_l2' && b.status === 'COMPLETED' && !b.paidAt)).toBe(true)
   })
 
-  it('seeds the dev invite to Nina’s number, still valid, and an expired one', async () => {
+  // ADR 0110: an invite is a link bound to nothing but its code, so whoever
+  // opens the dev invite first (Nina, or any persona or new account) gets in.
+  it('seeds the dev invite from Kara, still valid and bound to no number, and an expired one', async () => {
     const dev = await prisma.invite.findUnique({ where: { codeHash: hashCode('DEVINVITE0000000000000') } })
-    expect(dev).toMatchObject({ inviterId: 'persona_l1', toPhone: '+15555550104' })
+    expect(dev).toMatchObject({ inviterId: 'persona_l1', inviteeName: 'Nina', toPhone: '' })
     expect(inviteState(dev!, new Date(NOW))).toBe('valid')
     const states = (await prisma.invite.findMany()).map((i) => inviteState(i, new Date(NOW)))
     expect(states).toContain('expired')
+    const seeded = await prisma.invite.findMany({ where: { id: { in: ['inv_kara_nina', 'inv_kara_expired'] } } })
+    expect(seeded).toHaveLength(2)
+    for (const invite of seeded) expect(invite.toPhone).toBe('')
   })
 
   it('seeds Priya’s request waiting on Kara, with Jen S. matching nobody, due in 47 hours', async () => {

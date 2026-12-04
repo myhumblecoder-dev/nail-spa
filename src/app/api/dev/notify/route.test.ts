@@ -39,21 +39,11 @@ describe('POST /api/dev/notify', () => {
     expect(notify).toHaveBeenCalledWith('persona_l1', 'message_from_owner', { key: 't1', data: { text: 'Hi' } })
   })
 
-  it('accepts a phone recipient', async () => {
-    vi.mocked(notify).mockResolvedValue({ status: 'sent', channels: ['sms'] })
-
-    await post({
-      to: { phone: '+15555550104' },
-      event: 'invite',
-      key: 'i1',
-      data: { inviterName: 'Kara', expiresOn: '2026-12-09', code: 'X' },
-    })
-
-    expect(notify).toHaveBeenCalledWith({ phone: '+15555550104' }, 'invite', expect.anything())
-  })
-
   it.each([
     ['an unknown event', { to: 'persona_l1', event: 'nope', key: 'k', data: {} }],
+    // ADR 0110: no invite text, so nothing is addressed to a bare number.
+    ['the retired invite event', { to: 'persona_l1', event: 'invite', key: 'k', data: {} }],
+    ['a phone recipient', { to: { phone: '+15555550104' }, event: 'request_approved', key: 'k', data: {} }],
     ['an inherited property as event', { to: 'persona_l1', event: 'toString', key: 'k', data: {} }],
     ['no key', { to: 'persona_l1', event: 'request_approved', data: {} }],
     ['an empty key', { to: 'persona_l1', event: 'request_approved', key: '', data: {} }],

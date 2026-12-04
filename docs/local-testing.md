@@ -92,7 +92,7 @@ in Debug only, a **Developer: sign in as…** list. Pick a persona:
 | Priya (requester) | "Thanks, Priya." — the request-sent screen |
 | Nina (newcomer) | Verify your phone — the start of onboarding |
 | Rae (removed) | The neutral screen: "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." |
-| Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (it could otherwise text a number a reviewer types) |
+| Demo (App Review) | Client mode; bookings don't hold the day; depth 2, so no Invite tab (a reviewer could otherwise make a link that admits anyone) |
 
 Rae is blocked by phone (`+15555550105`), email (`rae@example.com`) and Apple
 `sub` `dev-apple-sub-rae` (also an apple `Account` row on her user). Sign a
@@ -172,12 +172,23 @@ has the same list at `http://localhost:3000/dev`.
 3. Accept the terms.
 4. Open the seeded invite: `xcrun simctl openurl booted nailspa://i/DEVINVITE0000000000000`
    — she is admitted at depth 2, invited by Kara.
+5. Yoyo gets one push, "New member: Nina, via Kara", routed to `/owner/today`:
+   it is on `/dev/outbox` under her dev device `dev-owner-device`.
 
-Any invite link that can't be used (the seeded expired one, a used or revoked
-one, a made-up code, or one sent to a different number, which only shows after
-phone verification) gives the same message: "This invite link isn't working.
-Ask your friend to send you a new one." As Kara, inviting an existing client's
-number says "Invite sent" but puts no text in the outbox.
+An invite is a single-use link bound to nothing but its code (ADR 0110): it
+is not tied to a number, so **whoever redeems it first gets in**, any persona
+or new account past the phone step and the terms, not only the person it was
+made for. The seeded `DEVINVITE…` link works for anyone once per seed; re-seed
+to use it again. A second person opening a used link, the seeded expired one,
+a revoked one, a made-up code, or one from an inviter who has since been
+removed all get the same message: "This invite link isn't working. Ask your
+friend to send you a new one." Until S3 removes the phone step, redeeming
+still needs a verified phone (`409 needs_phone`).
+
+As Kara, making an invite takes only a name (`POST /api/v1/invites`
+`{"name":"Lee Wong"}` → `201 {invite, link}`). The app shares the link from
+the share sheet; the server sends nothing, so nothing appears in the outbox.
+A `phone` in the body is ignored.
 
 **Request to join** (sign in as Nina after a reset, or use `/dev` on the web)
 
@@ -376,7 +387,7 @@ in your database), send her any text through the notify route, and see
 `sent` with `lastError` `opted_out`, and the next text `skipped` with
 `no_channel` (ADR 0104). Re-seed to undo.
 
-`to` is a user id or `{"phone": "+1555…"}`; `event` is any row of the table at
+`to` is a user id (nothing is sent to a bare number); `event` is any row of the table at
 the top of `src/lib/notify.ts`, and `data` its fields (the `EventData` type).
 The key stays in the `Notice` table, so pick a fresh one per try (or delete
 `Notice` rows with that key prefix afterwards).
