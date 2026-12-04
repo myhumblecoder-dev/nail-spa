@@ -83,6 +83,7 @@ describe('messages (Postgres)', () => {
     const before = await countUnreadThreads()
 
     const sent = await postClientMessage({ id: reader, name: 'DB Msg Reader' }, 'Can I do almond shape?')
+    if (!sent) throw new Error('the reader is not deleted, so the post must store')
     expect(await countUnreadThreads()).toBe(before + 1)
 
     const inbox = await ownerThreads()

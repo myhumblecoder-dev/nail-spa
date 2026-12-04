@@ -8,6 +8,7 @@ import { hit, JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
 import { matchName } from '@/lib/nameMatch'
 import { notify } from '@/lib/notify'
 import { personName } from '@/lib/personName'
+import { lockLiveUser } from '@/lib/liveUser'
 import {
   CONFIRMATION_SELECT,
   confirmationDto,
@@ -138,19 +139,25 @@ export async function submitJoinRequest(
   })
 
   try {
-    const request = await prisma.joinRequest.create({
-      data: {
-        requesterId: user.id,
-        status: filtered ? 'FILTERED' : 'CONFIRMING',
-        nameGiven: body.name,
-        phraseOk,
-        createdAt: now,
-        // Stored, so changing the setting never moves a live request (membership.requestStage).
-        deadlineAt: new Date(now.getTime() + settings.requestTimeoutHours * HOUR),
-        confirmations: { create: confirmationRows(body.knownMembers, memberIds, filtered, now) },
-      },
-      select: { id: true, confirmations: { select: { id: true, memberId: true } } },
+    // A deleted requester (a deletion that committed while this ran) stores
+    // nothing: their request would outlive the wipe (lockLiveUser).
+    const request = await prisma.$transaction(async (tx) => {
+      if (!(await lockLiveUser(tx, user.id))) return null
+      return tx.joinRequest.create({
+        data: {
+          requesterId: user.id,
+          status: filtered ? 'FILTERED' : 'CONFIRMING',
+          nameGiven: body.name,
+          phraseOk,
+          createdAt: now,
+          // Stored, so changing the setting never moves a live request (membership.requestStage).
+          deadlineAt: new Date(now.getTime() + settings.requestTimeoutHours * HOUR),
+          confirmations: { create: confirmationRows(body.knownMembers, memberIds, filtered, now) },
+        },
+        select: { id: true, confirmations: { select: { id: true, memberId: true } } },
+      })
     })
+    if (!request) return { stage: 'removed', asks: [] }
     const asks = request.confirmations.flatMap((c) =>
       c.memberId ? [{ confirmationId: c.id, memberId: c.memberId, requesterName: body.name }] : [],
     )
@@ -252,10 +259,17 @@ export async function answerConfirmation(
   const row = await findConfirmation(memberId, id)
   if (!row || confirmationState(row, now) !== 'open') return refusal(row, now)
 
-  const { count } = await prisma.joinConfirmation.updateMany({
-    where: { id, memberId, answer: null, request: liveRequest(now) },
-    data: { answer: body.answer, note: body.note, respondedAt: now },
+  // Under a share lock on the member: an answer racing their account
+  // deletion must not leave a note the deletion already cleared.
+  const count = await prisma.$transaction(async (tx) => {
+    if (!(await lockLiveUser(tx, memberId))) return null
+    const { count } = await tx.joinConfirmation.updateMany({
+      where: { id, memberId, answer: null, request: liveRequest(now) },
+      data: { answer: body.answer, note: body.note, respondedAt: now },
+    })
+    return count
   })
+  if (count === null) return refusal(null, now)
   if (count === 0) return refusal(await findConfirmation(memberId, id), now)
 
   return { ok: true, requestId: row.request.id, confirmation: confirmationDto({ ...row, answer: body.answer }, now) }

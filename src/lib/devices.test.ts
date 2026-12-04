@@ -1,17 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { registerDeviceToken, unregisterDeviceToken, listDeviceTokens } from './devices'
 import { prisma } from '@/lib/db'
+import { lockLiveUser } from '@/lib/liveUser'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: vi.fn(),
     deviceToken: { upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
   },
 }))
+// The share-locked liveness check is proven on Postgres (src/lib/deletion.db.test.ts).
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
 
 const mockPrisma = vi.mocked(prisma, true)
 
 describe('registerDeviceToken', () => {
-  beforeEach(() => vi.resetAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
+    vi.mocked(lockLiveUser).mockResolvedValue(true)
+  })
 
   it('upserts so a relaunch reissuing the same token is not a collision', async () => {
     await registerDeviceToken('user-1', 'tok')
@@ -21,6 +29,13 @@ describe('registerDeviceToken', () => {
       create: { token: 'tok', userId: 'user-1', platform: 'ios' },
       update: { userId: 'user-1', platform: 'ios' },
     })
+  })
+
+  it('registers nothing for a deleted account, checked under the user lock (review of PR #132)', async () => {
+    vi.mocked(lockLiveUser).mockResolvedValue(false)
+    await expect(registerDeviceToken('user-1', 'tok')).resolves.toBeNull()
+    expect(lockLiveUser).toHaveBeenCalledWith(prisma, 'user-1')
+    expect(mockPrisma.deviceToken.upsert).not.toHaveBeenCalled()
   })
 
   it('rebinds a device that signs into a different account', async () => {
@@ -34,7 +49,11 @@ describe('registerDeviceToken', () => {
 })
 
 describe('unregisterDeviceToken', () => {
-  beforeEach(() => vi.resetAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
+    vi.mocked(lockLiveUser).mockResolvedValue(true)
+  })
 
   it('reports how many rows went away', async () => {
     mockPrisma.deviceToken.deleteMany.mockResolvedValue({ count: 1 } as never)
@@ -50,7 +69,11 @@ describe('unregisterDeviceToken', () => {
 })
 
 describe('listDeviceTokens', () => {
-  beforeEach(() => vi.resetAllMocks())
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
+    vi.mocked(lockLiveUser).mockResolvedValue(true)
+  })
 
   it('scopes to the user', async () => {
     mockPrisma.deviceToken.findMany.mockResolvedValue([] as never)

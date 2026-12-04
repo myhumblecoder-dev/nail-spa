@@ -76,8 +76,10 @@ export type ClaimResult =
 // One lock for every phone claim. Claims are rare (once per person), so
 // serialising them costs nothing and makes "no owner exists, so this one
 // becomes owner" and "this user is still empty, so merge it" true at the
-// moment of writing, not just at the moment of reading.
-const CLAIM_LOCK = 86_0033
+// moment of writing, not just at the moment of reading. Account deletion
+// (deletion.ts) takes it too, so a link can't move a sign-in onto a member
+// who is being deleted.
+export const CLAIM_LOCK = 86_0033
 
 /** Applies a proven number to `userId`. The code must already be approved. */
 export async function claimVerifiedPhone(input: {

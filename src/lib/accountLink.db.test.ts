@@ -162,6 +162,40 @@ describe('claimVerifiedPhone (database)', () => {
     expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ name: 'Kara Lee', phoneVerifiedAt: NOW })
   })
 
+  it('changes an ACTIVE member to a free number: she stays active and her old number is free again (S12.1)', async () => {
+    const old = freshPhone()
+    const next = freshPhone()
+    const id = await makeUser({ status: 'ACTIVE', name: 'Kara Lee', phone: old, phoneVerifiedAt: new Date('2026-01-01T00:00:00Z'), depth: 1, joinedVia: 'INVITE' })
+
+    await expect(claimVerifiedPhone({ userId: id, phone: next, name: 'Kara Lee', now: NOW, ownerPhone: null })).resolves.toEqual({
+      kind: 'verified',
+      userId: id,
+    })
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      phone: next,
+      phoneVerifiedAt: NOW,
+      status: 'ACTIVE',
+      depth: 1,
+    })
+    const newcomer = await makeUser({ status: 'PENDING' })
+    await expect(claimVerifiedPhone({ userId: newcomer, phone: old, name: 'Someone', now: NOW, ownerPhone: null })).resolves.toEqual({
+      kind: 'verified',
+      userId: newcomer,
+    })
+  })
+
+  it("refuses an ACTIVE member another live member's number: phone in use, nothing changes (S12.1)", async () => {
+    const theirs = freshPhone()
+    const mine = freshPhone()
+    await makeUser({ status: 'ACTIVE', phone: theirs, phoneVerifiedAt: NOW, depth: 1, joinedVia: 'INVITE' })
+    const id = await makeUser({ status: 'ACTIVE', phone: mine, phoneVerifiedAt: NOW, depth: 1, joinedVia: 'INVITE' })
+
+    await expect(claimVerifiedPhone({ userId: id, phone: theirs, name: 'Kara', now: NOW, ownerPhone: null })).resolves.toEqual({
+      kind: 'in_use',
+    })
+    expect(await prisma.user.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'ACTIVE', phone: mine })
+  })
+
   it('refuses to merge away a user with history: phone in use, nothing moves', async () => {
     const phone = freshPhone()
     await makeUser({ status: 'ACTIVE', phone, phoneVerifiedAt: NOW, depth: 1, joinedVia: 'INVITE' })

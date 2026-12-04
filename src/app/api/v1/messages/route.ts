@@ -36,5 +36,7 @@ export async function POST(request: Request) {
   if (!parsed.success) return Response.json(INVALID_BODY, { status: 400 })
 
   const message = await postClientMessage(user, parsed.data.body)
+  // The account was deleted while this request was in flight.
+  if (!message) return Response.json({ error: 'signed_out' }, { status: 401, headers: NO_STORE })
   return Response.json({ message }, { status: 201 })
 }

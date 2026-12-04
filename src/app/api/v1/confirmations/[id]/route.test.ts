@@ -2,17 +2,21 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { after } from 'next/server'
 import { GET, POST } from './route'
 import { prisma } from '@/lib/db'
+import { lockLiveUser } from '@/lib/liveUser'
 import { authenticate } from '@/lib/apiAuth'
 import { now } from '@/lib/clock'
 
 // The route runs the real joinRequests.ts and dto.ts against a mocked database.
 vi.mock('@/lib/db', () => ({
   prisma: {
+    $transaction: vi.fn(),
     settings: { upsert: vi.fn() },
     joinConfirmation: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     joinRequest: { updateMany: vi.fn() },
   },
 }))
+// The share-locked liveness check is proven on Postgres (src/lib/deletion.db.test.ts).
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
@@ -59,6 +63,8 @@ const post = (body: unknown, id = 'conf_priya_kara') => POST(req('POST', body), 
 
 beforeEach(() => {
   vi.resetAllMocks()
+  vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
+  vi.mocked(lockLiveUser).mockResolvedValue(true)
   deferred = []
   vi.mocked(now).mockReturnValue(NOW)
   mockPrisma.settings.upsert.mockResolvedValue({ termsVersion: 1 } as never)
