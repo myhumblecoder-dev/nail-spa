@@ -68,10 +68,10 @@ final class InviteCreateUITests: XCTestCase {
     func testTheListShowsEachStateAndASwipeRevokesAnUnusedInvite() throws {
         // One a friend has used, and one still unused. The seed gives her an
         // unused one (Nina) and an expired one (Lee Wong).
-        let friend = try UITestNewcomer.signUp()
+        let friend = try UITestNewcomer.signUp(name: "Jo Park")
         people.append(friend)
         let joined = try UITestInvites.create(from: "persona_l1", name: "Jo Park")
-        try friend.acceptThroughTheAPI(code: joined.code, name: "Jo Park")
+        try friend.acceptThroughTheAPI(code: joined.code)
         let unused = try UITestInvites.create(from: "persona_l1", name: "Pat Lane")
         let expiredID = try seededExpiredInvite()
 

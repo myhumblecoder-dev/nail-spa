@@ -14,26 +14,30 @@ import XCTest
 /// the same `sub` through develop's `-DevAppleIdentityToken`, so the shipping
 /// Sign in with Apple code runs; the tests use their own API session for
 /// set-up and for `delete()`, which removes the person at the end.
+///
+/// There is no phone step (S3, ADR 0110): a new sign-in starts at the terms.
+/// The terms can be accepted only once there is a name (`409 needs_name`),
+/// and until I2 adds the terms-screen name field the only way to have one is
+/// Apple's first-authorisation name, so each person signs up with one.
 struct UITestNewcomer {
     let sub: String
+    /// Apple's `fullName`, given at the first sign-in: the person's name.
+    let name: String
     /// This test's own API session, for set-up and clean-up.
     let token: String
-    /// The ten digits typed at the phone step, which the server still asks
-    /// for until S3 removes it (ADR 0110). Random only so that two people in
-    /// one run, or a past run, never claim the same number; an invite is no
-    /// longer bound to any number.
-    let number: String
 
-    var e164: String { "+1" + number }
     var api: UITestAPI { UITestAPI(token: token) }
 
     /// `AUTH_APPLE_BUNDLE_ID` in `.env.example`: the app's bundle id.
     private static let appleAudience = "dev.myhumblecoder.nailspa"
 
-    static func signUp(file: StaticString = #filePath, line: UInt = #line) throws -> UITestNewcomer {
+    /// `name` must pass the person-name rule, or the server keeps none.
+    static func signUp(name: String, file: StaticString = #filePath, line: UInt = #line) throws -> UITestNewcomer {
         let sub = "uitest-\(UUID().uuidString.lowercased())"
         let identityToken = try UITestIdentityToken.apple(sub: sub, audience: appleAudience)
-        let reply = try UITestAPI.anonymous("POST", "/api/v1/auth/apple", body: ["identityToken": identityToken])
+        let reply = try UITestAPI.anonymous(
+            "POST", "/api/v1/auth/apple", body: ["identityToken": identityToken, "fullName": name]
+        )
         guard reply.status == 200, let token = reply.json["token"] as? String else {
             XCTFail(
                 "Apple sign-in for a new person got \(reply.status) \(reply.json). Is AUTH_JWKS_OVERRIDE from .env.example in .env.local (ADR 0080)?",
@@ -41,7 +45,9 @@ struct UITestNewcomer {
             )
             throw UITestNewcomerError.signInFailed
         }
-        return UITestNewcomer(sub: sub, token: token, number: randomNumber())
+        let me = reply.json["me"] as? [String: Any]
+        XCTAssertEqual(me?["name"] as? String, name, "the server kept no name for \(name)", file: file, line: line)
+        return UITestNewcomer(sub: sub, name: name, token: token)
     }
 
     /// A fresh ID token for the same person, for the app to sign in with.
@@ -49,17 +55,9 @@ struct UITestNewcomer {
         try UITestIdentityToken.apple(sub: sub, audience: Self.appleAudience)
     }
 
-    /// A number no seeded persona holds: 555, then an exchange from 200.
-    static func randomNumber() -> String {
-        "555" + String(Int.random(in: 2_000_000...9_999_999))
-    }
-
-    /// Onboarding and the redeem through the API, as the app would do them:
-    /// for a test that needs an invite already used. The phone calls go when
-    /// S3 removes the phone step.
-    func acceptThroughTheAPI(code: String, name: String) throws {
-        try expect(api.call("POST", "/api/v1/phone/start", body: ["phone": e164]), 200, "phone/start")
-        try expect(api.call("POST", "/api/v1/phone/check", body: ["phone": e164, "code": UITestOnboarding.code, "name": name]), 200, "phone/check")
+    /// Terms and the redeem through the API, as the app would do them: for a
+    /// test that needs an invite already used.
+    func acceptThroughTheAPI(code: String) throws {
         let terms = try api.call("GET", "/api/v1/terms")
         let version = try XCTUnwrap(terms.json["version"] as? Int, "no terms version in \(terms.json)")
         try expect(api.call("POST", "/api/v1/terms/accept", body: ["version": version]), 200, "terms/accept")

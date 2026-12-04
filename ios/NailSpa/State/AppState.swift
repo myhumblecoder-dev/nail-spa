@@ -223,7 +223,7 @@ final class AppState {
             // The session is gone and `sessionEnded` already forgot the code.
             return
         } catch APIError.server(409, _, _) {
-            // needs_terms (or, until S3, needs_phone): /me was out of date. Reload it (not
+            // needs_terms or needs_name (#147): not yet, never "isn't working". /me was out of date. Reload it (not
             // `refresh`, which would redeem again); the code waits for those
             // steps. If /me still says otherwise, offer a retry, not a loop.
             invite.interrupted()

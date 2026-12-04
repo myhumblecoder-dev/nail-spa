@@ -8,8 +8,8 @@ import XCTest
 ///
 /// Each test signs brand-new people in (`UITestNewcomer`), so these tests
 /// neither need nor disturb Nina, whom OnboardingUITests and
-/// RequestPendingUITests take through her own steps. Until S3 removes the
-/// phone step, onboarding still asks each person for a number.
+/// RequestPendingUITests take through her own steps. There is no phone step
+/// (S3): onboarding is the terms, and each person brings Apple's name.
 final class InviteAcceptUITests: XCTestCase {
     private var people: [UITestNewcomer] = []
 
@@ -27,7 +27,7 @@ final class InviteAcceptUITests: XCTestCase {
     /// The story's smoke scenario: Kara's link → "Kara invited you to book
     /// with Yoyo." → onboarding → "Welcome! You can book now." on Visit.
     func testANewcomerFollowsTheLinkThroughOnboardingToVisit() throws {
-        let friend = try newcomer()
+        let friend = try newcomer("Sam Rivera")
         let invite = try UITestInvites.create(from: "persona_l1", name: "Sam Rivera")
 
         let app = try UITestApp.launch(as: friend)
@@ -38,7 +38,7 @@ final class InviteAcceptUITests: XCTestCase {
         attachScreenshot("invite-landing")
         app.buttons["invite.continue"].tap()
 
-        onboard(app, as: friend, name: "Sam Rivera")
+        agreeToTerms(app)
 
         assertWelcomed(app)
         // A level-2 client: no Invite tab (ADR 0066).
@@ -52,18 +52,18 @@ final class InviteAcceptUITests: XCTestCase {
     func testALinkAdmitsWhoeverUsesItFirstAndNobodyAfter() throws {
         let invite = try UITestInvites.create(from: "persona_l1", name: "Lee Wong")
 
-        let first = try newcomer()
+        let first = try newcomer("Pat Lane")
         let app = try UITestApp.launch(as: first)
         assertAtOnboarding(app)
         UITestApp.open(invite.appLink, in: app)
         XCTAssertTrue(app.staticTexts["Kara invited you to book with Yoyo."].waitForExistence(timeout: UITestApp.timeout), "no landing")
         app.buttons["invite.continue"].tap()
-        onboard(app, as: first, name: "Pat Lane")
+        agreeToTerms(app)
         assertWelcomed(app)
         attachScreenshot("invite-first-redeemer-admitted")
 
         // The second person: the preview already says the link is used.
-        let second = try newcomer()
+        let second = try newcomer("Robin Hale")
         let again = try UITestApp.launch(as: second)
         assertAtOnboarding(again)
         UITestApp.open(invite.appLink, in: again)
@@ -77,11 +77,11 @@ final class InviteAcceptUITests: XCTestCase {
     /// used one, opened after onboarding, says the same at the redeem.
     func testExpiredAndUsedLinksAreNotWorking() throws {
         // A link someone has already used.
-        let first = try newcomer()
+        let first = try newcomer("Jo Park")
         let used = try UITestInvites.create(from: "persona_l1", name: "Jo Park")
-        try first.acceptThroughTheAPI(code: used.code, name: "Jo Park")
+        try first.acceptThroughTheAPI(code: used.code)
 
-        let second = try newcomer()
+        let second = try newcomer("Robin Hale")
         let app = try UITestApp.launch(as: second)
         assertAtOnboarding(app)
 
@@ -93,7 +93,8 @@ final class InviteAcceptUITests: XCTestCase {
         app.buttons["invite.continue"].tap()
 
         // Nothing is held any more: onboarding leads to the join form.
-        UITestOnboarding.bringToTheDoor(app, name: "Robin Hale", number: second.number)
+        agreeToTerms(app)
+        XCTAssertTrue(app.textFields["join.phrase"].waitForExistence(timeout: UITestApp.timeout), "no join form")
 
         // Past onboarding, a link is redeemed at once: a used one is refused.
         UITestApp.open(used.appLink, in: app)
@@ -105,30 +106,21 @@ final class InviteAcceptUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func newcomer() throws -> UITestNewcomer {
-        let person = try UITestNewcomer.signUp()
+    /// A new person with Apple's name `name` (the terms need one, S3).
+    private func newcomer(_ name: String) throws -> UITestNewcomer {
+        let person = try UITestNewcomer.signUp(name: name)
         people.append(person)
         return person
     }
 
-    /// Signed in and not yet through onboarding: the phone step while the
-    /// server still has it (until S3), the terms after.
+    /// Signed in and not yet through onboarding: the terms (S3: no phone step).
     private func assertAtOnboarding(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let phone = app.staticTexts["Verify your phone"]
-        let terms = app.buttons["terms.agree"]
-        let deadline = Date().addingTimeInterval(UITestApp.timeout)
-        while Date() < deadline, !phone.exists, !terms.exists {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        }
-        XCTAssertTrue(phone.exists || terms.exists, "not at onboarding", file: file, line: line)
+        XCTAssertTrue(app.buttons["terms.agree"].waitForExistence(timeout: UITestApp.timeout), "not at the terms", file: file, line: line)
+        XCTAssertFalse(app.staticTexts["Verify your phone"].exists, "a phone step showed", file: file, line: line)
     }
 
-    /// Whatever onboarding the server asks for, then I agree.
-    private func onboard(_ app: XCUIApplication, as person: UITestNewcomer, name: String, file: StaticString = #filePath, line: UInt = #line) {
-        if app.textFields["phone.name"].waitForExistence(timeout: 3) {
-            UITestOnboarding.sendCode(app, name: name, number: person.number, file: file, line: line)
-            UITestOnboarding.enter(UITestOnboarding.code, in: app, file: file, line: line)
-        }
+    /// Onboarding is the terms: I agree.
+    private func agreeToTerms(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let agree = app.buttons["terms.agree"]
         XCTAssertTrue(agree.waitForExistence(timeout: UITestApp.timeout), "no terms", file: file, line: line)
         XCTAssertTrue(app.staticTexts["terms.text"].waitForExistence(timeout: UITestApp.timeout), "no terms text", file: file, line: line)

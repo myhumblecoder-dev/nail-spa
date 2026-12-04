@@ -380,6 +380,62 @@ final class InviteRedeemStateTests: XCTestCase {
         XCTAssertNil(state.pendingInviteCode)
     }
 
+    // MARK: - 409 needs_name (S3, #147)
+
+    /// Redeem answers `409 needs_terms`, then `409 needs_name` for a caller
+    /// with no usable name. Like needs_terms, that is "not yet", not "this
+    /// link isn't working": the code waits, nothing loops, and the redeem
+    /// runs again once the stage moves on.
+    func testARedeemThatNeedsANameWaitsAndRunsAgainLater() async {
+        routes["GET /api/v1/me"] = (200, me("needs_door"))
+        routes["POST /api/v1/invites/redeem"] = (409, #"{"error":"needs_name"}"#)
+        await state.start()
+        // /me answered the door, but by the redeem the server wants a name:
+        // after the 409 it says the person is back at terms.
+        StubURLProtocol.handler = { [routes, me] request in
+            let key = StubRoutes.key(request)
+            if key == "POST /api/v1/invites/redeem" { routes["GET /api/v1/me"] = (200, me("needs_terms")) }
+            let (status, body) = routes[key] ?? (404, "")
+            return (status, Data(body.utf8))
+        }
+        await state.holdInvite(code)
+
+        XCTAssertEqual(calls.filter { $0 == "POST /api/v1/invites/redeem" }.count, 1, "the redeem looped")
+        XCTAssertEqual(state.pendingInviteCode, code, "the code was dropped")
+        XCTAssertNotEqual(state.inviteLanding, .notValid, "a missing name read as an unusable link")
+        XCTAssertNil(state.inviteLanding, "the terms screen should show, for the name")
+        XCTAssertEqual(state.screen, .terms)
+
+        // Name given and terms accepted: the next /me load redeems.
+        routes["GET /api/v1/me"] = (200, me("needs_door"))
+        routes["POST /api/v1/invites/redeem"] = (200, #"{"stage":"active","me":\#(me("active"))}"#)
+        StubURLProtocol.handler = { [routes, me] request in
+            let key = StubRoutes.key(request)
+            if key == "POST /api/v1/invites/redeem" { routes["GET /api/v1/me"] = (200, me("active")) }
+            let (status, body) = routes[key] ?? (404, "")
+            return (status, Data(body.utf8))
+        }
+        await state.refresh()
+
+        XCTAssertEqual(calls.filter { $0 == "POST /api/v1/invites/redeem" }.count, 2)
+        XCTAssertEqual(state.me?.stage, .active)
+        XCTAssertTrue(state.invite.showsWelcome)
+    }
+
+    /// If /me still says the door after `needs_name` (a stale or odd
+    /// answer), the app offers Try again rather than redeeming in a loop,
+    /// and still never says the link isn't working.
+    func testANeedsNameWhileMeStillSaysTheDoorOffersARetry() async {
+        routes["GET /api/v1/me"] = (200, me("needs_door"))
+        routes["POST /api/v1/invites/redeem"] = (409, #"{"error":"needs_name"}"#)
+        await state.start()
+        await state.holdInvite(code)
+
+        XCTAssertEqual(calls.filter { $0 == "POST /api/v1/invites/redeem" }.count, 1, "the redeem looped")
+        XCTAssertEqual(state.pendingInviteCode, code)
+        XCTAssertEqual(state.inviteLanding, .retry)
+    }
+
     // MARK: - Declined and removed (review of #140)
 
     private let notValidBody = #"{"error":"invite_not_valid","message":"This invite link isn't working. Ask your friend to send you a new one."}"#

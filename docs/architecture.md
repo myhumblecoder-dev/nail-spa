@@ -1703,8 +1703,10 @@ RequestPendingUITests. So each invite test makes brand-new people: an Apple
 ID token for a random `sub`, signed in the UI-test target with the testkit
 key (`.env.local` needs `AUTH_JWKS_OVERRIDE` from `.env.example`), handed to
 the app through the Debug-only `-DevAppleIdentityToken`, so the shipping
-Sign in with Apple code runs. Each person's account is deleted when the
-test ends ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
+Sign in with Apple code runs. Each brings Apple's first-authorisation name
+(`fullName`, and `-DevAppleFullName` for the app), because the terms can't
+be accepted without a name (`409 needs_name`). Each person's account is
+deleted when the test ends ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
 
 `scripts/ios-test.sh [unit|ui [--reset]]`:
 

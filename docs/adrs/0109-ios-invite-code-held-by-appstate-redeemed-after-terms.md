@@ -36,7 +36,8 @@ spend her onboarding and her one join request in the same run.
   (`onUnauthorized`) or on `/me`. A link opened while signed out is kept
   for the sign-in that follows.
 - **When to redeem.** The onboarding stages wait (`needs_terms`, an unknown
-  stage, and `needs_phone` for as long as the server still has it).
+  stage, and the app's `needs_phone` case until I2 removes it; the server
+  no longer sends it).
   `needs_door`, `request_pending`, `request_declined` and `active` redeem at
   once, after every `/me` load and after a Sign in with Apple answer, then
   reload `/me` (ADR 0032): a requester, pending or declined, may still be
@@ -60,8 +61,9 @@ spend her onboarding and her one join request in the same run.
 - **Each answer.** `200` from a stage other than `active`: "Welcome! You can
   book now." on Visit until dismissed; from `active`: nothing (ux-design:
   "skip straight to home"). `403 invite_not_valid`, which includes a link
-  someone else used first: the same one line, then the join form. `409`
-  (the stage moved back under us): `/me` is reloaded and the code waits,
+  someone else used first: the same one line, then the join form. `409
+  needs_terms` or `409 needs_name` (not yet, never "isn't working"; `409`
+  means the stage moved back under us): `/me` is reloaded and the code waits,
   never a redeem loop. Anything else: the generic line and Try again, with
   the code kept.
 - **The Invite tab (ux-design §4.1a).** One field, "Who's this for?", and
@@ -98,9 +100,9 @@ spend her onboarding and her one join request in the same run.
   being killed; the person taps the link again. Until a link has been
   created in the session, the footnote has no days to show; an additive
   `inviteTtlDays` on a client DTO would let it show before the first link.
-- Follow-ups: S8.2 opens `InviteView` from People's "+". S3 removes the
-  phone step, and with it `needs_phone` from the waiting stages and the
-  UI tests' phone numbers.
+- Follow-ups: S8.2 opens `InviteView` from People's "+". I2 removes the
+  phone screen and the `needs_phone` case from the waiting stages, and adds
+  the terms-screen name field (the UI tests' new people bring Apple's name).
 
 ## Alternatives considered
 

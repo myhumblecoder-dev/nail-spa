@@ -15,7 +15,7 @@ extension APIClient {
     /// `200 {stage, me}` when admitted, or as a no-op for a member. The body
     /// is not read: the app reloads `/me` (ADR 0032). Refusals are
     /// `403 invite_not_valid` (every unusable link, one answer) and
-    /// `409 needs_terms` (`needs_phone` until S3).
+    /// `409 needs_terms`, then `409 needs_name` for a caller with no name yet.
     func redeemInvite(code: String) async throws {
         let _: InviteIgnored = try await send("/api/v1/invites/redeem", method: "POST", body: InviteCode(code: code))
     }
