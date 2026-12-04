@@ -84,6 +84,8 @@ describe('claimVerifiedPhone (database)', () => {
       deviceTokens: { create: { token: `${RUN}-device`, apnsEnv: 'sandbox' } },
       sessions: { create: { tokenHash: hashToken(`${RUN}-old-token`), expires: new Date('2027-01-01T00:00:00Z') } },
     })
+    // The link texts the member about the new sign-in; afterAll removes its Notice.
+    noticeKeys.push(`sign-in-added:${empty}`)
 
     const result = await claimVerifiedPhone({ userId: empty, phone, name: 'Someone Else', now: NOW, ownerPhone: null })
     expect(result).toMatchObject({ kind: 'linked', userId: member })

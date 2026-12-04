@@ -4,7 +4,11 @@
 
 type Env = Record<string, string | undefined>
 
-/** Everything the real Twilio providers need. The server refuses to start without them (ADR 0104). */
+/**
+ * Everything the real Twilio providers need. A production build refuses to
+ * finish without them (scripts/vercel-build.mjs keeps the same list); a running
+ * server only warns at start and fails each send (ADR 0104).
+ */
 export const TWILIO_ENV = [
   'TWILIO_ACCOUNT_SID',
   'TWILIO_AUTH_TOKEN',

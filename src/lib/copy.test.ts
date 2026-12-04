@@ -42,6 +42,7 @@ const sms: Record<string, string> = {
     notes: 1,
   }),
   briefingNobody: copy.briefingText(studio, { visit: null, notes: 0 }),
+  requestCard: copy.requestCardText(studio, { requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 }),
 }
 
 const push: Record<string, copy.PushCopy> = {
@@ -132,6 +133,13 @@ describe('SMS copy (ux-design §6.1)', () => {
     )
     expect(copy.briefingText(studio, { visit, notes: 3 })).toBe(
       "Yoyo's: tomorrow, Jamie at 10:00am — Spa pedicure. Your briefing and 3 notes are in the app."
+    )
+  })
+
+  it("the owner's request-card text is worded for a text: where to decide, nothing to tap (ADR 0108)", () => {
+    expect(sms.requestCard).toBe("Yoyo's: new request from Jamie Ortiz — 1 of 2 confirmed. Decide in the app.")
+    expect(copy.requestCardText(studio, { requesterName: 'Kara Lee', confirmed: 0, asked: 1 })).toBe(
+      "Yoyo's: new request from Kara Lee — 0 of 1 confirmed. Decide in the app."
     )
   })
 
