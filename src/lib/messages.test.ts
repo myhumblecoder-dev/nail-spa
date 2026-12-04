@@ -127,6 +127,13 @@ describe('clientThread', () => {
     expect(await clientThread('persona_l1', 'msg_mia_1')).toEqual({ ok: false, error: 'invalid_before' })
     expect(db.message.findMany).not.toHaveBeenCalled()
   })
+
+  it('a bad before marks nothing read: the 400 leaves the thread as it was (issue #113)', async () => {
+    db.message.findFirst.mockResolvedValue(null)
+
+    expect(await clientThread('persona_l1', 'nope')).toEqual({ ok: false, error: 'invalid_before' })
+    expect(db.message.updateMany).not.toHaveBeenCalled()
+  })
 })
 
 describe('postClientMessage', () => {
@@ -139,7 +146,7 @@ describe('postClientMessage', () => {
     expect(notifyOwner).not.toHaveBeenCalled()
   })
 
-  it('stores the message in the caller’s thread and pushes Yoyo with key message:<id>', async () => {
+  it('stores the message in the caller’s thread at clock.now() and pushes Yoyo with key message:<id>', async () => {
     db.message.create.mockResolvedValue(row('msg_new', { body: 'Can I do almond shape?' }) as never)
 
     const message = await postClientMessage({ id: 'persona_l1', name: 'Kara Lee' }, 'Can I do almond shape?')
@@ -151,7 +158,7 @@ describe('postClientMessage', () => {
       createdAt: '2026-12-01T10:00:00.000Z',
     })
     expect(db.message.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { clientId: 'persona_l1', fromOwner: false, body: 'Can I do almond shape?' } })
+      expect.objectContaining({ data: { clientId: 'persona_l1', fromOwner: false, body: 'Can I do almond shape?', createdAt: AT } })
     )
     expect(notifyOwner).toHaveBeenCalledWith('owner_new_message', {
       key: 'message:msg_new',
@@ -288,6 +295,19 @@ describe('ownerThread', () => {
     expect(db.message.updateMany).not.toHaveBeenCalled()
   })
 
+  it('a bad before is invalid_before and marks nothing read (issue #113)', async () => {
+    db.user.findUnique.mockResolvedValue({ id: 'persona_l1', name: 'Kara Lee', role: 'CLIENT', status: 'ACTIVE' } as never)
+    db.message.findFirst.mockResolvedValue(null)
+
+    expect(await ownerThread('persona_l1', 'nope')).toEqual({
+      ok: false,
+      status: 400,
+      error: 'invalid_before',
+      message: expect.any(String),
+    })
+    expect(db.message.updateMany).not.toHaveBeenCalled()
+  })
+
   it('a removed client’s thread still reads, with canReply false', async () => {
     db.user.findUnique.mockResolvedValue({ id: 'persona_x', name: 'Rae', role: 'CLIENT', status: 'REMOVED' } as never)
     const result = await ownerThread('persona_x')
@@ -296,7 +316,7 @@ describe('ownerThread', () => {
 })
 
 describe('ownerReply', () => {
-  it('stores Yoyo’s reply and sends message_from_owner with key message:<id>', async () => {
+  it('stores Yoyo’s reply at clock.now() and sends message_from_owner with key message:<id>', async () => {
     db.user.findUnique.mockResolvedValue({ id: 'persona_l1', name: 'Kara Lee', role: 'CLIENT', status: 'ACTIVE' } as never)
     db.message.create.mockResolvedValue(row('msg_reply', { fromOwner: true, body: 'Of course!' }) as never)
 
@@ -307,7 +327,7 @@ describe('ownerReply', () => {
       message: { id: 'msg_reply', body: 'Of course!', fromOwner: true, createdAt: '2026-12-01T10:00:00.000Z', readAt: null },
     })
     expect(db.message.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { clientId: 'persona_l1', fromOwner: true, body: 'Of course!' } })
+      expect.objectContaining({ data: { clientId: 'persona_l1', fromOwner: true, body: 'Of course!', createdAt: AT } })
     )
     expect(notify).toHaveBeenCalledWith('persona_l1', 'message_from_owner', {
       key: 'message:msg_reply',
