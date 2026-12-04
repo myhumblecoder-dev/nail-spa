@@ -17,7 +17,7 @@ const ADDRESS = '123 Example Lane, Springfield'
 const NOTE = 'Side door, ring twice.'
 const settings = { termsVersion: 1, timezone: 'America/New_York', address: ADDRESS, addressNote: NOTE }
 
-const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', isDemo: false, phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', isDemo: false, termsVersion: 1 }
 const mia = { ...kara, id: 'persona_l2' }
 const demo = { ...kara, id: 'persona_demo', isDemo: true }
 const removed = { ...kara, id: 'persona_removed', status: 'REMOVED' }

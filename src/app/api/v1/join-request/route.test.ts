@@ -40,9 +40,7 @@ const nina = {
   role: 'CLIENT',
   status: 'PENDING',
   name: 'Nina',
-  phone: '+15555550104',
-  email: null,
-  phoneVerifiedAt: new Date('2026-11-30T12:00:00Z'),
+  email: 'nina@example.com',
   termsVersion: 1,
 }
 
@@ -121,7 +119,7 @@ describe('POST /api/v1/join-request', () => {
       'wrong phrase': () => post({ ...RIGHT, phrase: 'letmein' }),
       blocked: () => {
         mockPrisma.blockedIdentity.findMany.mockResolvedValue([
-          { kind: 'phone', valueHmac: identityHmac('phone', nina.phone) },
+          { kind: 'email', valueHmac: identityHmac('email', nina.email) },
         ] as never)
         return post(RIGHT)
       },
@@ -190,10 +188,18 @@ describe('POST /api/v1/join-request', () => {
   })
 
   it('a caller not yet at needs_door gets a 202 no-op with their stage', async () => {
-    mockAuthenticate.mockResolvedValue({ user: { ...nina, phoneVerifiedAt: null }, via: 'bearer' } as never)
+    mockAuthenticate.mockResolvedValue({ user: { ...nina, termsVersion: null }, via: 'bearer' } as never)
     const res = await post(RIGHT)
     expect(res.status).toBe(202)
-    expect(await res.json()).toEqual({ stage: 'needs_phone' })
+    expect(await res.json()).toEqual({ stage: 'needs_terms' })
+    expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
+  })
+
+  it('409 needs_name for a caller at needs_door with no name, asking nobody (review of #147)', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { ...nina, name: null }, via: 'bearer' } as never)
+    const res = await post(RIGHT)
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'needs_name' })
     expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
   })
 

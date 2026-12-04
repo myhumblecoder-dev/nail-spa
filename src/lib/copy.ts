@@ -99,11 +99,6 @@ export function bookingPausedText(studio: StudioNames): string {
   )
 }
 
-/** After a verified phone links a new Apple or Google sign-in to a member (ADR 0031, 0086). */
-export function signInAddedText(studio: StudioNames): string {
-  return say(studio, `a new sign-in was added to your ${studio.studioName} account. If this wasn't you, message ${studio.ownerName}.`)
-}
-
 /**
  * Yoyo replied and the client has no device to push to (ADR 0093). Not the
  * reply itself: a text is a nudge to open the thread, and it keeps message
@@ -212,11 +207,6 @@ function unpaidWho(v: { clientName: string; count: number }): { who: string; it:
 export function unpaidNudgePush(v: { clientName: string; count: number }): PushCopy {
   const { who, it } = unpaidWho(v)
   return { title: 'Payment', body: `Did ${who} pay today? Tap to mark ${it}.` }
-}
-
-/** The owner's own devices hear about a sign-in added to her account (ADR 0086). */
-export function ownerSignInAddedPush(studio: StudioNames): PushCopy {
-  return { title: 'New sign-in', body: `A new sign-in was added to your ${studio.studioName} account.` }
 }
 
 /**

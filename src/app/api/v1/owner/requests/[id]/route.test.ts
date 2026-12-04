@@ -15,7 +15,7 @@ const mockAuthenticate = vi.mocked(authenticate)
 const mockGet = vi.mocked(getOwnerRequest)
 
 const NOW = new Date('2026-12-01T15:00:00Z')
-const admitted = { status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const admitted = { status: 'ACTIVE', termsVersion: 1 }
 const yoyo = { id: 'persona_owner', role: 'OWNER', ...admitted }
 const kara = { id: 'persona_l1', role: 'CLIENT', ...admitted }
 

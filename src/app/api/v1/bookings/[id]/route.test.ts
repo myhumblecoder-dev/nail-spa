@@ -11,7 +11,7 @@ vi.mock('@/lib/bookingService', () => ({ changeBooking: vi.fn(), cancelBooking: 
 const mockPrisma = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
-const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', termsVersion: 1 }
 const mia = { ...kara, id: 'persona_l2' }
 const dto = {
   id: 'bk_kara_tomorrow',

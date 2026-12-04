@@ -25,8 +25,6 @@
 // | owner_new_message            | owner  | -          | yes  | /owner/threads/<clientId> |
 // | owner_briefing               | owner  | if no push | yes  | /owner/briefing/<date>    |
 // | owner_unpaid_nudge           | owner  | if no push | yes  | /owner/today              |
-// | sign_in_added                | member | yes        | -    | -                         |
-// | owner_sign_in_added          | owner  | -          | yes  | /owner/today              |
 //
 // There is no invite text: the inviter shares the link themselves (ADR 0110),
 // so every recipient is a user id.
@@ -78,8 +76,6 @@ export type EventData = {
   owner_new_message: { clientId: string; clientName: string; text: string }
   owner_briefing: { date: string; visit: BriefingVisit | null; notes: number }
   owner_unpaid_nudge: { clientId: string; clientName: string; count: number }
-  sign_in_added: Record<string, never>
-  owner_sign_in_added: Record<string, never>
 }
 
 export type NotifyEvent = keyof EventData
@@ -213,11 +209,6 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
     // Without a device Yoyo would never hear about it; the push's "Tap to
     // mark it" makes no sense in a text, so it has its own words (ADR 0100).
     { smsFallback: (s, d) => copy.unpaidNudgeText(s, d), aboutClient: (d) => d.clientId }
-  ),
-  sign_in_added: textOnly((s) => copy.signInAddedText(s)),
-  owner_sign_in_added: ownerPush(
-    (s) => copy.ownerSignInAddedPush(s),
-    () => appRoute.ownerToday
   ),
 }
 

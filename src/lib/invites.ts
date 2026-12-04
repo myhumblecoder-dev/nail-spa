@@ -132,15 +132,14 @@ type Redeemer = {
   id: string
   status: MemberStatus
   name: string | null
-  phoneVerifiedAt: Date | null
   termsVersion: number | null
 }
 
 export type RedeemResult =
   | { kind: 'admitted' }
   | { kind: 'already_member' }
-  | { kind: 'needs_phone' }
   | { kind: 'needs_terms' }
+  | { kind: 'needs_name' }
   | { kind: 'not_valid' }
 
 // Thrown inside the transaction to roll it back; never escapes redeemInvite.
@@ -174,14 +173,14 @@ export async function redeemInvite(
   switch (admissionStage(user, null, currentTermsVersion)) {
     case 'removed':
       return { kind: 'not_valid' }
-    // The phone step stays until S3 removes it (ADR 0110 follow-ups).
-    case 'needs_phone':
-      return { kind: 'needs_phone' }
     case 'needs_terms':
       return { kind: 'needs_terms' }
     case 'active':
       return { kind: 'already_member' }
   }
+  // Nobody is admitted nameless (review of #147). terms/accept already needs
+  // a name, so only a row that accepted terms before that rule gets here.
+  if (!user.name) return { kind: 'needs_name' }
 
   let admitted: { inviteId: string; inviterName: string | null }
   try {
@@ -205,7 +204,7 @@ export async function redeemInvite(
       if (claimed.count === 0) throw new NotValid()
 
       const admit = await tx.user.updateMany({
-        where: { id: user.id, status: 'PENDING', phoneVerifiedAt: { not: null } },
+        where: { id: user.id, status: 'PENDING' },
         data: {
           status: 'ACTIVE',
           depth: inviteeDepth(inviter.depth),

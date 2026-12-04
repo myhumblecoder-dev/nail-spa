@@ -38,7 +38,6 @@ export function phraseMatches(input: string, phrase: string): boolean {
 // The one stage both clients render (architecture §2.5, ADR 0032). Clients
 // never derive it from raw fields.
 export type Stage =
-  | 'needs_phone'
   | 'needs_terms'
   | 'needs_door'
   | 'request_pending'
@@ -49,7 +48,7 @@ export type Stage =
 export type RequestStatus = 'CONFIRMING' | 'WITH_OWNER' | 'FILTERED' | 'APPROVED' | 'DECLINED'
 
 export function admissionStage(
-  user: { status: MemberStatus; phoneVerifiedAt: Date | null; termsVersion: number | null },
+  user: { status: MemberStatus; termsVersion: number | null },
   joinRequest: { status: RequestStatus } | null,
   currentTermsVersion: number,
 ): Stage {
@@ -57,7 +56,8 @@ export function admissionStage(
   // nothing else (ADR 0069). A deleted account has no sessions, so this is only
   // a safe answer should one ever be asked about.
   if (user.status === 'REMOVED' || user.status === 'DELETED') return 'removed'
-  if (!user.phoneVerifiedAt) return 'needs_phone'
+  // There is no phone step (ADR 0110): a user once held at needs_phone, in
+  // local or preview data only, simply moves on to the next gate (Q3).
   if (user.termsVersion === null || user.termsVersion < currentTermsVersion) return 'needs_terms'
   if (user.status === 'ACTIVE') return 'active'
 

@@ -218,8 +218,6 @@ describe('redeemInvite', () => {
     id: 'persona_newcomer',
     status: 'PENDING' as const,
     name: 'Nina Park',
-    phone: '+15555550104',
-    phoneVerifiedAt: new Date('2026-12-01T14:00:00Z'),
     termsVersion: 1,
   }
   const CURRENT_TERMS = 1
@@ -261,7 +259,7 @@ describe('redeemInvite', () => {
     // No phone in the condition and none written (ADR 0110); the name is
     // never written here either (the owner's follow-up ruling on Q2).
     expect(tx.user.updateMany).toHaveBeenCalledWith({
-      where: { id: nina.id, status: 'PENDING', phoneVerifiedAt: { not: null } },
+      where: { id: nina.id, status: 'PENDING' },
       data: { status: 'ACTIVE', depth: 2, invitedById: kara.id, joinedVia: 'INVITE', admittedAt: NOW },
     })
     // Owner ruling (review of PR #106): admission through an invite ends any
@@ -270,10 +268,10 @@ describe('redeemInvite', () => {
   })
 
   // ADR 0110: the link is bound to nothing but its code, so whoever redeems
-  // it first is admitted, whatever number they verified.
+  // it first is admitted; nobody has a number to compare.
   it('admits whoever redeems first: the invite is not bound to a number', async () => {
     runTx({ invite: { ...devInvite, toPhone: '+15555550107' }, inviterRows: karaActive })
-    const stranger = { ...nina, id: 'u_stranger', name: 'Sam Rivera', phone: '+15555550109' }
+    const stranger = { ...nina, id: 'u_stranger', name: 'Sam Rivera' }
     expect(await redeemInvite(stranger, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'admitted' })
   })
 
@@ -285,7 +283,7 @@ describe('redeemInvite', () => {
 
   it('is a no-op for an ACTIVE member: the invite stays unused and nothing is written or sent', async () => {
     const tx = runTx({ invite: devInvite, inviterRows: [{ id: yoyo.id, depth: 0, name: 'Yoyo' }] })
-    const activeMia = { ...nina, id: mia.id, status: 'ACTIVE' as const, phone: '+15555550102' }
+    const activeMia = { ...nina, id: mia.id, status: 'ACTIVE' as const }
 
     expect(await redeemInvite(activeMia, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'already_member' })
     expect(db.$transaction).not.toHaveBeenCalled()
@@ -302,12 +300,21 @@ describe('redeemInvite', () => {
     expect(db.$transaction).not.toHaveBeenCalled()
   })
 
-  // Until S3 removes the phone step, redeem still waits for it.
-  it('needs a verified phone, then the current terms', async () => {
-    expect(await redeemInvite({ ...nina, phoneVerifiedAt: null }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'needs_phone' })
+  // There is no phone step (ADR 0110): only the current terms come first.
+  it('needs the current terms, and nothing about a phone', async () => {
     expect(await redeemInvite({ ...nina, termsVersion: null }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'needs_terms' })
     expect(await redeemInvite(nina, CODE, NOW, 2)).toEqual({ kind: 'needs_terms' })
     expect(db.$transaction).not.toHaveBeenCalled()
+  })
+
+  // Nobody is admitted nameless (review of #147). Only a row that accepted
+  // terms before that rule can get here: terms/accept now needs a name.
+  it('is needs_name for a caller with no name, after the terms check, touching nothing', async () => {
+    const tx = runTx({ invite: devInvite, inviterRows: karaActive })
+    expect(await redeemInvite({ ...nina, name: null }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'needs_name' })
+    expect(await redeemInvite({ ...nina, name: null, termsVersion: null }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'needs_terms' })
+    expect(db.$transaction).not.toHaveBeenCalled()
+    expect(tx.invite.updateMany).not.toHaveBeenCalled()
   })
 
   it('is invite_not_valid for an unknown code, writing and sending nothing', async () => {
@@ -373,9 +380,11 @@ describe('redeemInvite', () => {
       expect(mockNotifyOwner.mock.calls[0][1].data).toEqual({ memberId: nina.id, memberName: 'Someone', inviterName: 'a member' })
     })
 
-    it('a member with no name yet is "Someone"', async () => {
+    // A nameless member can't redeem any more (needs_name); a name stored
+    // before sign-in names were sanitised can still be unsafe.
+    it('a member whose stored name fails personName is "Someone"', async () => {
       runTx({ invite: devInvite, inviterRows: karaActive })
-      await redeemInvite({ ...nina, name: null }, CODE, NOW, CURRENT_TERMS)
+      await redeemInvite({ ...nina, name: 'Nina\u202Ekrap' }, CODE, NOW, CURRENT_TERMS)
       expect(mockNotifyOwner.mock.calls[0][1].data).toMatchObject({ memberName: 'Someone' })
     })
 

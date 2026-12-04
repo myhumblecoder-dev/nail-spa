@@ -28,7 +28,7 @@ const mockAfter = vi.mocked(after)
 
 const NOW = new Date('2026-12-01T15:00:00Z')
 const DEADLINE = new Date('2026-12-03T14:00:00Z')
-const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const kara = { id: 'persona_l1', role: 'CLIENT', status: 'ACTIVE', termsVersion: 1 }
 const mia = { ...kara, id: 'persona_l2' }
 
 const row = (over: { answer?: 'YES' | 'NO' | null; status?: string; deadlineAt?: Date } = {}) => ({

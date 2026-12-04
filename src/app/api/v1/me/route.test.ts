@@ -27,14 +27,11 @@ const mockAfter = vi.mocked(after)
 const APP_URL = 'http://localhost:3000'
 const NOW = new Date('2026-12-03T15:00:00Z')
 
-const verified = new Date('2026-11-01T12:00:00Z')
 const priyaRow = {
   id: 'persona_requester',
   name: 'Priya Shah',
   role: 'CLIENT',
   status: 'PENDING',
-  phone: '+15555550103',
-  phoneVerifiedAt: verified,
   termsVersion: 1,
   depth: null,
   isDemo: false,
@@ -76,7 +73,6 @@ describe('GET /api/v1/me', () => {
       stage: 'request_pending',
       canInvite: false,
       termsVersionRequired: 1,
-      phoneMasked: '•••-•••-0103',
       isDemo: false,
       bookingPaused: false,
       requestSentOn: '2026-11-30',
@@ -92,6 +88,13 @@ describe('GET /api/v1/me', () => {
     mockPrisma.user.findUnique.mockResolvedValue(priyaRow as never)
 
     expect((await get()).headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  it('gives a newcomer whom Apple sent no name name: null at needs_terms, so the terms screen asks (ADR 0110)', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_newcomer' }, via: 'bearer' } as never)
+    mockPrisma.user.findUnique.mockResolvedValue({ ...priyaRow, id: 'persona_newcomer', name: null, termsVersion: null, joinRequest: null } as never)
+
+    await expect((await get()).json()).resolves.toMatchObject({ id: 'persona_newcomer', name: null, stage: 'needs_terms' })
   })
 
   it('answers a removed member with stage removed, not 403: the app needs it to show the neutral screen', async () => {
@@ -123,8 +126,6 @@ const karaMe = {
   name: 'Kara Lee-Wong',
   role: 'CLIENT',
   status: 'ACTIVE',
-  phone: '+15555550101',
-  phoneVerifiedAt: verified,
   termsVersion: 1,
   depth: 1,
   isDemo: false,
@@ -173,7 +174,6 @@ describe('PATCH /api/v1/me (change name)', () => {
       stage: 'active',
       canInvite: true,
       termsVersionRequired: 1,
-      phoneMasked: '•••-•••-0101',
       isDemo: false,
       bookingPaused: false,
       requestSentOn: null,
@@ -207,8 +207,29 @@ describe('PATCH /api/v1/me (change name)', () => {
     expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
-  it('accepts a one-letter name, as the phone step does', async () => {
+  it('accepts a one-letter name', async () => {
     expect((await send('PATCH', { name: 'K' })).status).toBe(200)
+  })
+
+  // The terms screen asks for a name when Apple sent none (ADR 0110) and saves
+  // it here before accepting, so it must work at needs_terms.
+  it('lets a newcomer at needs_terms with no name set one, and answers her stage', async () => {
+    const nina = { id: 'persona_newcomer', role: 'CLIENT', status: 'PENDING', termsVersion: null, name: null }
+    mockAuthenticate.mockResolvedValue({ user: nina, via: 'bearer' } as never)
+    mockPrisma.user.findUnique.mockResolvedValue({
+      ...karaMe,
+      ...nina,
+      name: 'Nina',
+      depth: null,
+    } as never)
+
+    const res = await send('PATCH', { name: 'Nina' })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ name: 'Nina', stage: 'needs_terms', canInvite: false })
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: 'persona_newcomer', status: { not: 'DELETED' } },
+      data: { name: 'Nina' },
+    })
   })
 
   it('is 401 signed_out without a session', async () => {

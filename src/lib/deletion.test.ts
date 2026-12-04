@@ -3,7 +3,6 @@ import { prisma } from '@/lib/db'
 import { notifyOwner } from '@/lib/notify'
 import { cancelForRemoval } from '@/lib/bookingService'
 import { getProviders } from '@/lib/providers'
-import { CLAIM_LOCK } from '@/lib/accountLink'
 import { MAX_ATTEMPTS } from '@/lib/notices'
 import { deleteAccount, revokeAppleTokens, TOMBSTONE } from './deletion'
 
@@ -99,13 +98,13 @@ describe('deleteAccount refusals', () => {
 })
 
 describe('deleteAccount: the tombstone (ADR 0040, 0105)', () => {
-  it('takes the phone-claim lock, then the row lock, before reading', async () => {
+  it("takes only the user's row lock before reading: with no phone step there is no claim lock (ADR 0110)", async () => {
     await deleteAccount('persona_l1', AT)
 
-    expect(sqlOf(db.$executeRaw)).toContain('pg_advisory_xact_lock')
-    expect(db.$executeRaw.mock.calls[0].slice(1)).toEqual([CLAIM_LOCK])
+    // The owner bootstrap locks the same row, so the two can't interleave
+    // (ownerBootstrap.ts; the race is run in deletion.db.test.ts).
+    expect(db.$executeRaw).not.toHaveBeenCalled()
     expect(sqlOf(db.$queryRaw)).toMatch(/FOR NO KEY UPDATE/)
-    expect(db.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(db.$queryRaw.mock.invocationCallOrder[0])
     expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.user.findUnique.mock.invocationCallOrder[0])
   })
 

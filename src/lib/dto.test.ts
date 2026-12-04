@@ -55,8 +55,6 @@ const kara: MeUser = {
   name: 'Kara Lee',
   role: 'CLIENT',
   status: 'ACTIVE',
-  phone: '+15555550101',
-  phoneVerifiedAt: verified,
   termsVersion: 1,
   depth: 1,
   isDemo: false,
@@ -75,6 +73,8 @@ const FORBIDDEN = [
   'addressNote',
   'facts',
   'phone',
+  'phoneMasked',
+  'phoneVerifiedAt',
   'email',
   'status',
 ]
@@ -88,7 +88,6 @@ describe('meDto', () => {
       stage: 'active',
       canInvite: true,
       termsVersionRequired: 1,
-      phoneMasked: '•••-•••-0101',
       isDemo: false,
       bookingPaused: false,
       requestSentOn: null,
@@ -159,7 +158,6 @@ describe('meDto', () => {
       expect(meDto(kara, settings).requestSentOn).toBeNull()
       expect(meDto({ ...kara, joinRequest: { status: 'APPROVED', createdAt: sentAt } }, settings).requestSentOn).toBeNull()
       expect(meDto({ ...pending('CONFIRMING'), status: 'REMOVED' }, settings).requestSentOn).toBeNull()
-      expect(meDto({ ...pending('CONFIRMING'), phoneVerifiedAt: null }, settings).requestSentOn).toBeNull()
       expect(meDto(pending('CONFIRMING'), { ...settings, termsVersion: 2 }).requestSentOn).toBeNull()
       expect(meDto({ ...kara, status: 'PENDING', depth: null }, settings).requestSentOn).toBeNull()
     })
@@ -171,9 +169,16 @@ describe('meDto', () => {
     })
   })
 
-  it('has a null name and phone before the phone step', () => {
-    const nina = { ...kara, name: null, phone: null, phoneVerifiedAt: null, termsVersion: null, status: 'PENDING' as const, depth: null }
-    expect(meDto(nina, settings)).toMatchObject({ name: null, phoneMasked: null, stage: 'needs_phone', canInvite: false })
+  it('has a null name right after a sign-in without one, so the terms screen knows to ask (ADR 0110)', () => {
+    const nina = { ...kara, name: null, termsVersion: null, status: 'PENDING' as const, depth: null }
+    expect(meDto(nina, settings)).toMatchObject({ name: null, stage: 'needs_terms', canInvite: false })
+  })
+
+  it('carries no phone field at all, even for a legacy row that holds one (ADR 0110)', () => {
+    const legacy = { ...kara, phone: '+15555550101', phoneVerifiedAt: verified } as MeUser
+    const dto = meDto(legacy, settings)
+    expect(Object.keys(dto).filter((k) => /phone/i.test(k))).toEqual([])
+    expect(JSON.stringify(dto)).not.toContain('0101')
   })
 
   it("tells the client their own booking is paused, so the app can say so up front (S9.7)", () => {
@@ -188,7 +193,7 @@ describe('meDto', () => {
 describe('ME_SELECT', () => {
   it('selects only what meDto needs: nothing owner-only reaches the route', () => {
     const keys = Object.keys(ME_SELECT)
-    for (const key of FORBIDDEN.filter((k) => !['phone', 'status', 'depth'].includes(k))) {
+    for (const key of FORBIDDEN.filter((k) => !['status', 'depth'].includes(k))) {
       expect(keys).not.toContain(key)
     }
     // Only the caller's own request, and only its status and sent date: never

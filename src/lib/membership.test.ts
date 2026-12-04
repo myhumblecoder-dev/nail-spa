@@ -304,17 +304,24 @@ describe('bestMember', () => {
 })
 
 describe('admissionStage', () => {
-  const verified = new Date('2026-11-01T12:00:00Z')
-  const base = { status: 'PENDING' as const, phoneVerifiedAt: verified, termsVersion: 1 }
+  // No phone field anywhere (ADR 0110): the order is sign in → terms → admitted.
+  const base = { status: 'PENDING' as const, termsVersion: 1 }
   const stage = (over: Partial<Parameters<typeof admissionStage>[0]> = {}, request: Parameters<typeof admissionStage>[1] = null, current = 1) =>
     admissionStage({ ...base, ...over }, request, current)
 
-  it('is needs_phone before the phone is verified, whatever else is true', () => {
-    expect(stage({ phoneVerifiedAt: null, termsVersion: null })).toBe('needs_phone')
-    expect(stage({ status: 'ACTIVE', phoneVerifiedAt: null })).toBe('needs_phone')
+  it('starts a new sign-in at needs_terms: there is no phone step (ADR 0110)', () => {
+    expect(stage({ termsVersion: null })).toBe('needs_terms')
   })
 
-  it('is needs_terms after the phone until the current version is accepted', () => {
+  it('moves a user who was at needs_phone straight on, ignoring any old phone field (Q3)', () => {
+    // Local or preview rows from before the change carry phoneVerifiedAt: null.
+    const legacy = { status: 'PENDING' as const, termsVersion: null, phoneVerifiedAt: null }
+    expect(admissionStage(legacy, null, 1)).toBe('needs_terms')
+    expect(admissionStage({ ...legacy, termsVersion: 1 }, null, 1)).toBe('needs_door')
+    expect(admissionStage({ ...legacy, status: 'ACTIVE', termsVersion: 1 }, null, 1)).toBe('active')
+  })
+
+  it('is needs_terms until the current version is accepted', () => {
     expect(stage({ termsVersion: null })).toBe('needs_terms')
     expect(stage({ termsVersion: 1 }, null, 2)).toBe('needs_terms')
   })
@@ -348,7 +355,7 @@ describe('admissionStage', () => {
 
   it('is removed for a REMOVED or DELETED person, before every other gate', () => {
     expect(stage({ status: 'REMOVED' })).toBe('removed')
-    expect(stage({ status: 'REMOVED', phoneVerifiedAt: null, termsVersion: null })).toBe('removed')
+    expect(stage({ status: 'REMOVED', termsVersion: null })).toBe('removed')
     expect(stage({ status: 'DELETED' })).toBe('removed')
   })
 })

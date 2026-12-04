@@ -77,9 +77,10 @@ export function parseJoinRequest(raw: unknown): ParsedJoinRequest {
 }
 
 export type MemberAsk = { confirmationId: string; memberId: string; requesterName: string }
-export type SubmitResult = { stage: Stage; asks: MemberAsk[] }
+/** `needsName`: at needs_door with no name yet; nothing was written or counted. */
+export type SubmitResult = { stage: Stage; asks: MemberAsk[]; needsName?: true }
 
-type Requester = Pick<User, 'id' | 'status' | 'phone' | 'email' | 'phoneVerifiedAt' | 'termsVersion'>
+type Requester = Pick<User, 'id' | 'status' | 'name' | 'email' | 'termsVersion'>
 
 // What each named person becomes on the request. Filtered: nobody is attached,
 // so no member query can ever surface the request. Otherwise one row per
@@ -118,6 +119,10 @@ export async function submitJoinRequest(
   const existing = await prisma.joinRequest.findUnique({ where: { requesterId: user.id }, select: { status: true } })
   const stage = admissionStage(user, existing, settings.termsVersion)
   if (stage !== 'needs_door') return { stage, asks: [] }
+  // A request is a way in, so it needs a name like the others (review of
+  // #147). It depends only on the caller's own row, so it reveals nothing.
+  // Only a row that accepted terms before terms/accept needed a name gets here.
+  if (!user.name) return { stage, asks: [], needsName: true }
 
   const [rate, members, accounts] = await Promise.all([
     hit(JOIN_REQUEST_LIMIT.key(ip), JOIN_REQUEST_LIMIT.limit, JOIN_REQUEST_LIMIT.windowMs, now),
@@ -126,10 +131,11 @@ export async function submitJoinRequest(
     prisma.account.findMany({ where: { userId: user.id }, select: { provider: true, providerAccountId: true, email: true } }),
   ])
 
-  // Every identity the person presents, as at sign-in (ADR 0039). Blocked
-  // people are normally stopped before they get here; this is the backstop.
+  // Every identity the person presents, as at sign-in (ADR 0039): the Apple
+  // sub and the emails, never a phone (ADR 0110). Blocked people are normally
+  // stopped before they get here; this is the backstop.
   const candidates = [
-    ...candidatesFor({ phone: user.phone, emails: [user.email, ...accounts.map((a) => a.email)] }),
+    ...candidatesFor({ emails: [user.email, ...accounts.map((a) => a.email)] }),
     ...accounts.flatMap((a) => (a.provider === 'apple' ? candidatesFor({ apple: a.providerAccountId }) : [])),
   ]
   const blocked = isBlocked(candidates, await findBlocked(candidates))

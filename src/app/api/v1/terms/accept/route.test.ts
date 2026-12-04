@@ -27,22 +27,19 @@ type Row = {
   name: string
   role: string
   status: string
-  phone: string
-  phoneVerifiedAt: Date | null
   termsVersion: number | null
   termsAcceptedAt: Date | null
   depth: number | null
   isDemo: boolean
 }
 
-// Nina after the phone check: PENDING, verified, no terms yet, no join request.
+// Nina just after signing in: PENDING, no terms yet, no join request, and no
+// phone (there is no phone step, ADR 0110).
 const nina: Row = {
   id: 'persona_newcomer',
   name: 'Nina',
   role: 'CLIENT',
   status: 'PENDING',
-  phone: '+15555550104',
-  phoneVerifiedAt: verified,
   termsVersion: null,
   termsAcceptedAt: null,
   depth: null,
@@ -57,8 +54,6 @@ const meRow = (user: Row, termsVersion: number) => ({
   name: user.name,
   role: user.role,
   status: user.status,
-  phone: user.phone,
-  phoneVerifiedAt: user.phoneVerifiedAt,
   termsVersion,
   depth: user.depth,
   isDemo: user.isDemo,
@@ -143,13 +138,38 @@ describe('POST /api/v1/terms/accept', () => {
     expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
   })
 
-  it('needs a verified phone first: 409 needs_phone and nothing stored', async () => {
-    signedIn({ ...nina, phoneVerifiedAt: null })
+  it('never asks for a phone: a user with a legacy unverified phone row accepts like anyone (ADR 0110)', async () => {
+    // A user who was at needs_phone before the change (local or preview data only, Q3).
+    signedIn({ ...nina, phone: null, phoneVerifiedAt: null } as Row)
+    stored(meRow(nina, 1))
+
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(200)
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(conditionalWrite('persona_newcomer', 1))
+    expect((await res.json()).stage).toBe('needs_door')
+  })
+
+  // The server, not only the app, makes sure nobody is admitted nameless
+  // (review of #147): the terms screen saves the name with PATCH /me first.
+  it('is 409 needs_name while the caller has no name, storing nothing', async () => {
+    signedIn({ ...nina, name: null })
 
     const res = await post({ version: 1 })
     expect(res.status).toBe(409)
-    await expect(res.json()).resolves.toEqual({ error: 'needs_phone' })
+    await expect(res.json()).resolves.toEqual({ error: 'needs_name' })
     expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('accepts once the name is saved (PATCH /me, then accept)', async () => {
+    signedIn({ ...nina, name: null })
+    expect((await post({ version: 1 })).status).toBe(409)
+
+    // The next request reads the session row again, now with the name.
+    signedIn({ ...nina, name: 'Nina Park' })
+    stored({ ...meRow(nina, 1), name: 'Nina Park' })
+    const res = await post({ version: 1 })
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ name: 'Nina Park', stage: 'needs_door' })
   })
 
   it.each([

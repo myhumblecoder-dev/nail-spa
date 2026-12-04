@@ -133,8 +133,8 @@ async function main() {
         })
         await tx.closedDay.deleteMany({})
         // Every limit starts from zero. Windows outlive a seed otherwise, so a
-        // few UI runs in ten minutes would hit phone/start's per-number limit
-        // (PR #123). Local only: the guard above refuses any other database.
+        // few UI runs in a row would hit one (PR #123). Local only: the guard
+        // above refuses any other database.
         await tx.rateLimit.deleteMany({})
 
         for (const s of SERVICES) {
@@ -163,7 +163,7 @@ async function main() {
           { id: P.demo, name: 'App Review', phone: '+15555550106', depth: 2, joinedVia: 'REQUEST', invitedById: null, isDemo: true, ...admitted(30) },
           { id: P.rae, status: 'REMOVED', name: 'Rae', email: 'rae@example.com', phone: '+15555550105', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(120), removedAt: ago(20 * DAY) },
           { id: P.priya, status: 'PENDING', name: 'Priya Shah', phone: '+15555550103', phoneVerifiedAt: ago(HOUR), termsAcceptedAt: ago(HOUR), termsVersion: 1 },
-          // The start of onboarding: no phone, no terms.
+          // The start of onboarding (ADR 0110: no phone step): needs_terms.
           { id: P.nina, status: 'PENDING', name: 'Nina' },
           { id: JAMIE, status: 'PENDING', name: 'Jamie Ortiz', phone: '+15555550123', phoneVerifiedAt: ago(3 * DAY), termsAcceptedAt: ago(3 * DAY), termsVersion: 1 },
         ] as const
@@ -435,18 +435,17 @@ async function main() {
       console.log(`db:seed: seeded for studio today ${today} (${timezone}, now ${now.toISOString()}).\n`)
       console.table(
         [
-          ['persona_owner', 'Yoyo (owner)', '+15555550100', 'owner mode'],
-          ['persona_l1', 'Kara Lee (level 1)', '+15555550101', 'booked tomorrow 10:00; asked about Priya'],
-          ['persona_l2', 'Mia Chen (level 2)', '+15555550102', 'two no-shows, booking paused'],
-          ['persona_requester', 'Priya Shah', '+15555550103', 'request with the members'],
-          ['persona_newcomer', 'Nina', '(none yet)', 'phone step, terms, then the dev invite'],
-          ['persona_removed', 'Rae (removed)', '+15555550105', 'neutral removed screen'],
-          ['persona_demo', 'App Review (demo)', '+15555550106', 'bookings hold no day'],
-        ].map(([id, who, phone, state]) => ({ id, who, phone, state })),
+          ['persona_owner', 'Yoyo (owner)', 'owner mode'],
+          ['persona_l1', 'Kara Lee (level 1)', 'booked tomorrow 10:00; asked about Priya'],
+          ['persona_l2', 'Mia Chen (level 2)', 'two no-shows, booking paused'],
+          ['persona_requester', 'Priya Shah', 'request with the members'],
+          ['persona_newcomer', 'Nina', 'terms, then the dev invite'],
+          ['persona_removed', 'Rae (removed)', 'neutral removed screen'],
+          ['persona_demo', 'App Review (demo)', 'bookings hold no day'],
+        ].map(([id, who, state]) => ({ id, who, state })),
       )
       console.log(`\nDev invite (Kara, for Nina; first redeemer wins): nailspa://i/${DEV_INVITE_CODE}`)
       console.log(`Expired invite:           nailspa://i/${EXPIRED_INVITE_CODE}`)
-      console.log('Phone code with the fake provider: 000000')
     })
   } finally {
     await prisma.$disconnect()

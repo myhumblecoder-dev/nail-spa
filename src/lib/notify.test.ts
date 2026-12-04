@@ -689,8 +689,6 @@ const samples: { [E in NotifyEvent]: EventData[E] } = {
   owner_new_message: { clientId: 'persona_l1', clientName: 'Kara Lee', text: 'Running late' },
   owner_briefing: { date: '2026-12-04', visit: null, notes: 0 },
   owner_unpaid_nudge: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
-  sign_in_added: {},
-  owner_sign_in_added: {},
 }
 
 describe('notify: every push carries a route', () => {

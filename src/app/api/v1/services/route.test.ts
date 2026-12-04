@@ -10,7 +10,7 @@ vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 const mockPrisma = vi.mocked(prisma, true)
 const mockAuthenticate = vi.mocked(authenticate)
 
-const member = { id: 'persona_l2', role: 'CLIENT', status: 'ACTIVE', phoneVerifiedAt: new Date('2026-11-01T00:00:00Z'), termsVersion: 1 }
+const member = { id: 'persona_l2', role: 'CLIENT', status: 'ACTIVE', termsVersion: 1 }
 
 const get = () => GET(new Request('http://localhost:3000/api/v1/services', { headers: { authorization: 'Bearer t' } }))
 
