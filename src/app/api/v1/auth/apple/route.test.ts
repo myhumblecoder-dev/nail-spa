@@ -123,6 +123,7 @@ describe('POST /api/v1/auth/apple', () => {
       phoneMasked: null,
       isDemo: false,
       bookingPaused: false,
+      requestSentOn: null,
     })
     expect(mockSession).not.toHaveBeenCalled()
   })

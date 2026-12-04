@@ -2,6 +2,7 @@ import type { Invite, Prisma, Settings } from '@prisma/client'
 import { admissionStage, canInvite, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
 import { maskPhone } from '@/lib/phone'
+import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
 import { preview } from '@/lib/copy'
 import type { CardFacts } from '@/lib/requestCard'
@@ -27,7 +28,9 @@ export const ME_SELECT = {
   // The client's own yes/no, so the app can show the paused notice before a
   // refused booking. noShowCount, which sets it, stays owner-only.
   bookingPaused: true,
-  joinRequest: { select: { status: true } },
+  // The caller's own request: its status for the stage, and when it was sent
+  // for "Sent Mon 30 Nov". Never the names given, the facts or any answer.
+  joinRequest: { select: { status: true, createdAt: true } },
 } satisfies Prisma.UserSelect
 
 export type MeUser = Prisma.UserGetPayload<{ select: typeof ME_SELECT }>
@@ -42,9 +45,15 @@ export type MeDto = {
   phoneMasked: string | null
   isDemo: boolean
   bookingPaused: boolean
+  /**
+   * The studio date ("YYYY-MM-DD") the caller's own join request was sent, at
+   * `request_pending` only; null at every other stage. A declined requester
+   * sees the neutral screen, the same as removed and blocked, with no date.
+   */
+  requestSentOn: string | null
 }
 
-export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): MeDto {
+export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion' | 'timezone'>): MeDto {
   const stage = admissionStage(user, user.joinRequest, settings.termsVersion)
   return {
     id: user.id,
@@ -57,6 +66,12 @@ export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion'>): M
     phoneMasked: maskPhone(user.phone),
     isDemo: user.isDemo,
     bookingPaused: user.bookingPaused,
+    // A filtered request is pending to its sender too, so it gets its date the
+    // same as any other (ADR 0037). The date only: the time is not shown.
+    requestSentOn:
+      stage === 'request_pending' && user.joinRequest
+        ? studioDateAndMinute(user.joinRequest.createdAt, settings.timezone).date
+        : null,
   }
 }
 

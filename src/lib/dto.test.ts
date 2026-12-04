@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import type { RequestStatus } from './membership'
 import {
   meDto,
   ME_SELECT,
@@ -24,7 +25,9 @@ import {
 } from './dto'
 
 const verified = new Date('2026-11-01T12:00:00Z')
-const settings = { termsVersion: 1 }
+// Mon 30 Nov 2026, 10:15 in New York.
+const sentAt = new Date('2026-11-30T15:15:00Z')
+const settings = { termsVersion: 1, timezone: 'America/New_York' }
 
 // A full row's worth of owner-only data, so a DTO that spreads its input leaks
 // and fails the test below.
@@ -82,6 +85,7 @@ describe('meDto', () => {
       phoneMasked: '•••-•••-0101',
       isDemo: false,
       bookingPaused: false,
+      requestSentOn: null,
     })
   })
 
@@ -102,19 +106,63 @@ describe('meDto', () => {
 
   it('never lets anyone invite before they are active', () => {
     expect(meDto({ ...kara, status: 'REMOVED' }, settings).canInvite).toBe(false)
-    expect(meDto(kara, { termsVersion: 2 }).canInvite).toBe(false)
+    expect(meDto(kara, { ...settings, termsVersion: 2 }).canInvite).toBe(false)
     expect(meDto({ ...kara, status: 'PENDING', depth: null }, settings).canInvite).toBe(false)
   })
 
   it('reports the terms version the server wants, and the stage that follows from it', () => {
-    const dto = meDto(kara, { termsVersion: 2 })
+    const dto = meDto(kara, { ...settings, termsVersion: 2 })
     expect(dto.termsVersionRequired).toBe(2)
     expect(dto.stage).toBe('needs_terms')
   })
 
   it('carries the join request into the stage', () => {
-    const priya = { ...kara, status: 'PENDING' as const, depth: null, joinRequest: { status: 'CONFIRMING' as const } }
+    const priya = { ...kara, status: 'PENDING' as const, depth: null, joinRequest: { status: 'CONFIRMING' as const, createdAt: sentAt } }
     expect(meDto(priya, settings).stage).toBe('request_pending')
+  })
+
+  describe('requestSentOn (#130)', () => {
+    const pending = (status: RequestStatus, createdAt = sentAt) =>
+      ({ ...kara, status: 'PENDING' as const, depth: null, joinRequest: { status, createdAt } })
+
+    it("is the studio date the requester's own request was sent, for the Request sent screen", () => {
+      expect(meDto(pending('CONFIRMING'), settings).requestSentOn).toBe('2026-11-30')
+    })
+
+    it("is the studio's date, not UTC's: 03:30Z on 1 Dec is still 30 Nov in New York", () => {
+      const lateEvening = new Date('2026-12-01T03:30:00Z')
+      expect(meDto(pending('CONFIRMING', lateEvening), settings).requestSentOn).toBe('2026-11-30')
+      expect(meDto(pending('CONFIRMING', lateEvening), { ...settings, timezone: 'Europe/London' }).requestSentOn).toBe('2026-12-01')
+    })
+
+    it('is the same for every request that looks pending, so a filtered request looks like any other (ADR 0037)', () => {
+      for (const status of ['CONFIRMING', 'WITH_OWNER', 'FILTERED', 'APPROVED'] as const) {
+        const dto = meDto(pending(status), settings)
+        expect(dto.stage).toBe('request_pending')
+        expect(dto.requestSentOn).toBe('2026-11-30')
+      }
+    })
+
+    it('is null once declined: the neutral screen is the same as removed and blocked, with no date (ux §4.2, §5)', () => {
+      const dto = meDto(pending('DECLINED'), settings)
+      expect(dto.stage).toBe('request_declined')
+      expect(dto.requestSentOn).toBeNull()
+    })
+
+    it('is null at every stage without a pending request of their own', () => {
+      expect(meDto(kara, settings).requestSentOn).toBeNull()
+      expect(meDto({ ...kara, joinRequest: { status: 'APPROVED', createdAt: sentAt } }, settings).requestSentOn).toBeNull()
+      expect(meDto({ ...pending('CONFIRMING'), status: 'REMOVED' }, settings).requestSentOn).toBeNull()
+      expect(meDto({ ...pending('CONFIRMING'), phoneVerifiedAt: null }, settings).requestSentOn).toBeNull()
+      expect(meDto(pending('CONFIRMING'), { ...settings, termsVersion: 2 }).requestSentOn).toBeNull()
+      expect(meDto({ ...kara, status: 'PENDING', depth: null }, settings).requestSentOn).toBeNull()
+    })
+
+    it('is a date only, never the instant: the time of day is not shown', () => {
+      const json = JSON.stringify(meDto(pending('CONFIRMING'), settings))
+      expect(json).not.toContain(sentAt.toISOString())
+      expect(json).not.toContain('createdAt')
+    })
   })
 
   it('has a null name and phone before the phone step', () => {
@@ -137,7 +185,9 @@ describe('ME_SELECT', () => {
     for (const key of FORBIDDEN.filter((k) => !['phone', 'status', 'depth'].includes(k))) {
       expect(keys).not.toContain(key)
     }
-    expect(ME_SELECT.joinRequest).toEqual({ select: { status: true } })
+    // Only the caller's own request, and only its status and sent date: never
+    // the names given, the facts, the summary or anyone's answers.
+    expect(ME_SELECT.joinRequest).toEqual({ select: { status: true, createdAt: true } })
   })
 
   it('reads bookingPaused but not noShowCount: the yes/no is the client\'s own, the count is Yoyo\'s', () => {
