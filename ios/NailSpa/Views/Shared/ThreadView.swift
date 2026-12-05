@@ -6,6 +6,8 @@ import SwiftUI
 struct ThreadView: View {
     @State private var store: ThreadStore
     @State private var draft = ""
+    /// The message the Report sheet is open for.
+    @State private var reporting: Message?
     @Environment(Router.self) private var router
     /// Yoyo's inbox, so opening a thread clears its dot and the tab badge.
     @Environment(InboxStore.self) private var inbox: InboxStore?
@@ -19,6 +21,26 @@ struct ThreadView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.bg.ignoresSafeArea())
             .safeAreaInset(edge: .bottom) { bottomBar }
+            .overlay(alignment: .top) { reportLine }
+            .confirmationDialog(
+                "Report this message?",
+                isPresented: Binding(get: { reporting != nil }, set: { if !$0 { reporting = nil } }),
+                titleVisibility: .visible,
+                presenting: reporting
+            ) { message in
+                // One tap either way: a reason is optional (ADR 0113).
+                ForEach(ReportReason.allCases, id: \.self) { reason in
+                    Button(reason.label) { report(message, reason) }
+                        .accessibilityIdentifier("report.reason.\(reason.rawValue)")
+                }
+                Button("Report without a reason") { report(message, nil) }
+                    .accessibilityIdentifier("report.noReason")
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text(isOwner
+                     ? "It's kept on record. The message stays in this thread."
+                     : "Pick a reason if you like. We look at every report within a day.")
+            }
             .navigationTitle(store.otherName ?? (isOwner ? "" : "Messages"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -101,7 +123,11 @@ struct ThreadView: View {
                             case .notice:
                                 SystemLine(text: message.body, time: time)
                             case .mine, .theirs:
-                                MessageBubble(text: message.body, mine: store.row(message) == .mine, time: time)
+                                MessageBubble(
+                                    text: message.body, mine: store.row(message) == .mine, time: time,
+                                    onReport: MessageReport.canReport(message, in: store.ref)
+                                        ? { reporting = message } : nil
+                                )
                             }
                         }
                         .id(message.id)
@@ -128,6 +154,35 @@ struct ThreadView: View {
     }
 
     private static let bottom = "thread.bottom"
+
+    private func report(_ message: Message, _ reason: ReportReason?) {
+        Task { await store.report(message, reason: reason) }
+    }
+
+    /// The quiet confirmation (or why it didn't go): a line at the top of the
+    /// thread that goes by itself, nothing to dismiss.
+    @ViewBuilder
+    private var reportLine: some View {
+        if let result = store.reportResult {
+            Text(result.text)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 14)
+                .background(Theme.card, in: Capsule())
+                .overlay { Capsule().stroke(Theme.border, lineWidth: 1) }
+                .padding(.top, 8)
+                .padding(.horizontal, Theme.gutter)
+                .transition(.opacity)
+                .accessibilityIdentifier(result == .reported ? "report.done" : "report.failed")
+                .task(id: result) {
+                    AccessibilityNotification.Announcement(result.text).post()
+                    try? await Task.sleep(for: .seconds(4))
+                    if !Task.isCancelled { withAnimation { store.clearReportResult() } }
+                }
+        }
+    }
 
     @ViewBuilder
     private var bottomBar: some View {

@@ -16,6 +16,9 @@ struct MessageBubble: View {
     let time: String
     var delivery: Delivery = .delivered
     var onRetry: (() -> Void)? = nil
+    /// Set only on the other side's messages (MessageReport.canReport): a
+    /// Report action in the bubble's context menu, and for VoiceOver.
+    var onReport: (() -> Void)? = nil
 
     var body: some View {
         HStack {
@@ -36,13 +39,13 @@ struct MessageBubble: View {
                         }
                     }
                     .opacity(delivery == .sending ? 0.6 : 1)
-                    .textSelection(.enabled)
+                    .modifier(PressMenu(text: text, onReport: onReport))
                 footer
             }
             if !mine { Spacer(minLength: 48) }
         }
         // Read as one line; a failed one keeps its retry button reachable.
-        .modifier(SpokenAsOne(label: spoken, enabled: delivery != .failed))
+        .modifier(SpokenAsOne(label: spoken, enabled: delivery != .failed, onReport: onReport))
     }
 
     @ViewBuilder
@@ -66,9 +69,32 @@ struct MessageBubble: View {
         }
     }
 
+    /// Text selection's own long-press menu, or, where the message can be
+    /// reported, a context menu of Copy and Report: the two can't share one
+    /// long press, so Copy moves into the menu.
+    private struct PressMenu: ViewModifier {
+        let text: String
+        let onReport: (() -> Void)?
+
+        func body(content: Content) -> some View {
+            if let onReport {
+                content
+                    .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .contextMenu {
+                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                        Button("Report", systemImage: "exclamationmark.bubble", action: onReport)
+                            .accessibilityIdentifier("message.report")
+                    }
+            } else {
+                content.textSelection(.enabled)
+            }
+        }
+    }
+
     private struct SpokenAsOne: ViewModifier {
         let label: String
         let enabled: Bool
+        let onReport: (() -> Void)?
 
         func body(content: Content) -> some View {
             if enabled {
@@ -76,6 +102,11 @@ struct MessageBubble: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(label)
                     .accessibilityIdentifier("message.bubble")
+                    // The context menu is a long press; VoiceOver gets it
+                    // as a named action on the one combined element.
+                    .accessibilityActions {
+                        if let onReport { Button("Report", action: onReport) }
+                    }
             } else {
                 content
             }
