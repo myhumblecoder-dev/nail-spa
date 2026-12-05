@@ -1,11 +1,12 @@
 // Invites (architecture §5.3; ADRs 0002, 0037, 0047, 0090, 0110): create,
 // list, revoke, preview and redeem. An invite is a single-use link bound to
-// nothing but its code. Routes under api/v1/invites stay thin; the rules live
+// nothing but its code; the App Review demo invite (src/lib/demoInvite.ts) is
+// the one reusable one. Routes under api/v1/invites stay thin; the rules live
 // here and take `now` as an argument.
 
 import { Prisma, type Invite } from '@prisma/client'
 import { prisma } from '@/lib/db'
-import { admissionStage, canInvite, inviteState, inviteeDepth, type MemberStatus } from '@/lib/membership'
+import { admissionStage, canInvite, inviteState, inviteeDepth, MAX_DEPTH, type MemberStatus } from '@/lib/membership'
 import { hashCode, newCode } from '@/lib/codes'
 import { getSettings } from '@/lib/settings'
 import { notifyOwner } from '@/lib/notify'
@@ -163,6 +164,11 @@ class NotValid extends Error {}
  * back. The name is never written here (ADR 0110, Q2 as revised).
  *
  * After the commit Yoyo is told who joined and via whom (Q5), once per invite.
+ *
+ * The App Review demo invite (`Invite.demo`, ADR 0110 Q10) is the exception:
+ * it is never claimed, so every reviewer can use it while it is unrevoked
+ * and unexpired; its redeemer is admitted with `isDemo` at MAX_DEPTH in the
+ * same transaction, and Yoyo is not told.
  */
 export async function redeemInvite(
   user: Redeemer,
@@ -182,12 +188,12 @@ export async function redeemInvite(
   // a name, so only a row that accepted terms before that rule gets here.
   if (!user.name) return { kind: 'needs_name' }
 
-  let admitted: { inviteId: string; inviterName: string | null }
+  let admitted: { inviteId: string; inviterName: string | null; demo: boolean }
   try {
     admitted = await prisma.$transaction(async (tx) => {
       const invite = await tx.invite.findUnique({
         where: { codeHash: hashCode(code) },
-        select: { id: true, inviterId: true },
+        select: { id: true, inviterId: true, demo: true, expiresAt: true, revokedAt: true },
       })
       if (!invite) throw new NotValid()
 
@@ -197,21 +203,34 @@ export async function redeemInvite(
         throw new NotValid()
       }
 
-      const claimed = await tx.invite.updateMany({
-        where: { id: invite.id, usedAt: null, revokedAt: null, expiresAt: { gt: now } },
-        data: { usedAt: now, usedById: user.id },
-      })
-      if (claimed.count === 0) throw new NotValid()
+      if (invite.demo) {
+        // The App Review demo invite (ADR 0110, Q10) is the one reusable code:
+        // never claimed, so each review's reviewer can use it, and good only
+        // while unrevoked and unexpired (inviteState never sees it used).
+        if (inviteState({ ...invite, usedAt: null }, now) !== 'valid') throw new NotValid()
+      } else {
+        const claimed = await tx.invite.updateMany({
+          where: { id: invite.id, usedAt: null, revokedAt: null, expiresAt: { gt: now } },
+          data: { usedAt: now, usedById: user.id },
+        })
+        if (claimed.count === 0) throw new NotValid()
+      }
 
       const admit = await tx.user.updateMany({
         where: { id: user.id, status: 'PENDING' },
-        data: {
-          status: 'ACTIVE',
-          depth: inviteeDepth(inviter.depth),
-          invitedById: inviter.id,
-          joinedVia: 'INVITE',
-          admittedAt: now,
-        },
+        data: invite.demo
+          ? // isDemo in this transaction, not after: the account must never
+            // exist as a real member, even for a moment (its bookings would
+            // hold days). At MAX_DEPTH it can never make a link that admits
+            // anyone, whoever the demo invite's inviter is.
+            { status: 'ACTIVE', depth: MAX_DEPTH, invitedById: inviter.id, joinedVia: 'INVITE', admittedAt: now, isDemo: true }
+          : {
+              status: 'ACTIVE',
+              depth: inviteeDepth(inviter.depth),
+              invitedById: inviter.id,
+              joinedVia: 'INVITE',
+              admittedAt: now,
+            },
       })
       if (admit.count === 0) throw new NotValid()
 
@@ -220,7 +239,7 @@ export async function redeemInvite(
       // confirmations cascade) kills the members' vouch links and keeps the
       // cron from ever carding Yoyo or declining a member.
       await tx.joinRequest.deleteMany({ where: { requesterId: user.id } })
-      return { inviteId: invite.id, inviterName: inviter.name }
+      return { inviteId: invite.id, inviterName: inviter.name, demo: invite.demo }
     })
   } catch (error) {
     if (error instanceof NotValid) return { kind: 'not_valid' }
@@ -229,7 +248,10 @@ export async function redeemInvite(
     throw error
   }
 
-  await tellOwnerNewMember(user, admitted)
+  // App Review joining is not news for Yoyo (carry-over from #145). The demo
+  // invite admits many people under one id, so its per-invite key would not
+  // fit either; notify's isDemo skip is the backstop.
+  if (!admitted.demo) await tellOwnerNewMember(user, admitted)
   return { kind: 'admitted' }
 }
 

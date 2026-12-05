@@ -205,6 +205,38 @@ As Kara, making an invite takes only a name (`POST /api/v1/invites`
 the share sheet; the server sends nothing, so nothing appears in the outbox.
 A `phone` in the body is ignored.
 
+**The App Review demo invite** (ADR 0110, Q10; architecture §5.3, §10.6).
+`pnpm demo:invite` is the owner's script for production; it refuses a local
+database unless you pass `--allow-local`. Locally:
+
+```bash
+pnpm demo:invite --allow-local      # prints "Demo invite code: <code>" and its nailspa:// link
+pnpm demo:invite --allow-local      # again: a new code; the old one now answers like any dead link
+```
+
+Redeem it as a brand-new Apple test identity (the `kit` helper from §2; your
+server's port):
+
+```bash
+SI=$(curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
+  -d "{\"identityToken\":\"$(kit apple 001.reviewer)\",\"fullName\":\"Avery Reviewer\"}")
+T=$(echo "$SI" | jq -r .token)
+curl -s localhost:3000/api/v1/terms/accept -H 'content-type: application/json' \
+  -H "authorization: Bearer $T" -d '{"version":1}'
+curl -s localhost:3000/api/v1/invites/redeem -H 'content-type: application/json' \
+  -H "authorization: Bearer $T" -d '{"code":"<code>"}'   # stage "active", me.isDemo true, canInvite false
+```
+
+Or in the Simulator: launch with `-DevAppleIdentityToken "$(kit apple
+001.reviewer)"`, accept the terms, then `xcrun simctl openurl booted
+nailspa://i/<code>`. Nothing reaches Yoyo: `/dev/outbox` has no "New
+member" push. Book a visit as the reviewer: it holds no day, stays off
+Yoyo's calendar, has `canShowAddress` true at once, and
+`GET /api/v1/bookings/<id>/address` answers the sample "1 Sample Street,
+Springfield", never Yoyo's address. A second identity can redeem the same
+code. `pnpm demo:invite --allow-local --revoke` closes it; a re-seed deletes
+Yoyo's invites, the demo one with them.
+
 **Request to join** (sign in as Nina after a reset, or use `/dev` on the web)
 
 Enter the phrase `babycakes` and two names ("Kara Lee", "Jen S."). The answer is

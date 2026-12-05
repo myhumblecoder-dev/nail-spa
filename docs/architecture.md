@@ -681,10 +681,26 @@ The invariants that matter:
   Lee, via Kara", §9), so a forwarded link is noticed.
 - An invite works only while its inviter is `ACTIVE`; a removed inviter's
   invites preview as `{valid:false}` and redeem as `invite_not_valid`.
-- **The App Review demo invite** is the one reusable code. An owner-run script
-  that refuses a local database recreates it before each submission, and its
-  redeemer becomes `isDemo` (§10.6). How it is stored is that story's (S8)
-  design, additive only.
+- **The App Review demo invite** is the one reusable code (§10.6). It is an
+  ordinary `Invite` row from Yoyo with the additive `demo = true`, labelled
+  "App Review". Redeem never claims it (`usedAt` and `usedById` stay null), so
+  every reviewer can use it while it is unrevoked and unexpired, and the
+  inviter lock still applies. Its redeemer is admitted with `isDemo = true` at
+  depth 2 (`MAX_DEPTH`, so the account can never invite), `joinedVia INVITE`,
+  `invitedById` Yoyo, all in the redeem transaction; `owner_new_member` is
+  not sent (notify's `isDemo` skip is the backstop). Preview, redeem and their
+  errors answer exactly as for any invite (ADR 0037); preview never reads the
+  flag. Only `pnpm demo:invite` (`scripts/demo-invite.ts`,
+  `src/lib/demoInvite.ts`) creates one: in one transaction it revokes every
+  live demo invite and creates a fresh random code (30 days; `--days N`, up to
+  90), touching no other invite and no user. A fresh code each run, rather
+  than one well-known code, means a code from old review notes dies at the
+  next run, and it fits hashed codes (ADR 0047): a code can be replaced, never
+  printed again. `--revoke` only closes the door; demo accounts already
+  admitted stay. The script refuses a local `DATABASE_URL` unless
+  `--allow-local` (the slip it catches is a forgotten inline production URL,
+  which leaves `.env.local`'s local one in place), and a run against a remote
+  database never uses the dev clock.
 
 ### 5.4 Join requests
 
@@ -1349,7 +1365,20 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   The reviewer signs in with their own Apple ID and redeems a **reusable demo
   invite code** written in the review notes; its redeemer becomes
   `isDemo = true`. An owner-run script that refuses a local database recreates
-  the code before each submission. The demo account is exempt from the
+  the code before each submission (§5.3):
+
+  ```bash
+  DATABASE_URL='<production url>' LINK_BASE='https://<domain>' pnpm demo:invite
+  ```
+
+  It prints the code and the link once; the link goes in the review notes.
+  `pnpm demo:invite --revoke`, run the same way after the review, closes it.
+  Until `ios/REVIEW-NOTES.md` exists, the draft for its fenced block: "This
+  app is invite-only. To reach every client feature: 1. Sign in with Apple.
+  2. Accept the terms (enter a name if asked). 3. Open this invite link on
+  the device: `<link>`. Your account becomes a demo account: its bookings
+  never take a real client's day, and it shows a sample address. Deleting the
+  account ends demo access until we make a new link."  The demo account is exempt from the
   address window: it sees the fixed placeholder `DEMO_ADDRESS` on any
   upcoming `BOOKED` visit at any time, and never the real address (§3). Demo bookings never hold a day and are
   hidden from Yoyo's calendar (`dayHold` stays null), so a reviewer booking on
@@ -1441,6 +1470,7 @@ nail-spa/
 │   └── local-testing.md            the local end-to-end walkthrough
 ├── prisma/schema.prisma, seed.ts   db push, additive only; seed is localhost-only
 ├── scripts/vercel-build.mjs        guarded schema push, then next build
+├── scripts/demo-invite.ts          `pnpm demo:invite`: the App Review demo invite (owner-run, §10.6)
 ├── scripts/ios-test.sh             unit / ui / all on the first iPhone simulator
 ├── scripts/sim-push.sh             send a route-carrying push to the booted Simulator
 ├── vercel.json                     build command + hourly cron
