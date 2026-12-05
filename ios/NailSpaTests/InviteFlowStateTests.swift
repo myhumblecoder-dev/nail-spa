@@ -9,11 +9,10 @@ final class InviteFlowStateTests: XCTestCase {
 
     // MARK: - Which stage redeems
 
-    /// Sign-in, phone and terms come first (architecture §2.5); every stage
+    /// Sign-in and terms come first (architecture §2.5); every stage
     /// after them redeems, including a requester's (a declined requester may
     /// still be invited) and a member's, which the server answers as a no-op.
     func testTheCodeWaitsThroughOnboardingAndRedeemsAfterTerms() {
-        XCTAssertEqual(InviteFlow.step(for: .needsPhone), .wait)
         XCTAssertEqual(InviteFlow.step(for: .needsTerms), .wait)
         XCTAssertEqual(InviteFlow.step(for: .unknown), .wait)
         XCTAssertEqual(InviteFlow.step(for: .needsDoor), .redeem)
@@ -48,7 +47,7 @@ final class InviteFlowStateTests: XCTestCase {
         var flow = InviteFlow()
         XCTAssertFalse(flow.shouldRedeem(at: .needsDoor), "nothing held")
         flow.hold(code)
-        XCTAssertFalse(flow.shouldRedeem(at: .needsPhone))
+        XCTAssertFalse(flow.shouldRedeem(at: .needsTerms))
         XCTAssertTrue(flow.shouldRedeem(at: .needsDoor))
         XCTAssertEqual(flow.startRedeem(), code)
         XCTAssertFalse(flow.shouldRedeem(at: .needsDoor), "a second refresh must not redeem twice")
@@ -60,10 +59,10 @@ final class InviteFlowStateTests: XCTestCase {
     func testTheLandingNamesTheInviterOnceThePreviewSaysValid() {
         var flow = InviteFlow()
         flow.hold(code)
-        XCTAssertEqual(flow.landing(on: .verifyPhone), .checking)
+        XCTAssertEqual(flow.landing(on: .terms), .checking)
         flow.previewed(InvitePreview(valid: true, inviterFirstName: "Kara"))
         XCTAssertEqual(flow.landing(on: .signIn), .invited(inviterFirstName: "Kara"))
-        XCTAssertEqual(flow.landing(on: .verifyPhone), .invited(inviterFirstName: "Kara"))
+        XCTAssertEqual(flow.landing(on: .terms), .invited(inviterFirstName: "Kara"))
         XCTAssertEqual(flow.landing(on: .terms), .invited(inviterFirstName: "Kara"))
     }
 
@@ -72,7 +71,7 @@ final class InviteFlowStateTests: XCTestCase {
         flow.hold(code)
         flow.previewed(InvitePreview(valid: true, inviterFirstName: "Kara"))
         flow.continuePastLanding()
-        XCTAssertNil(flow.landing(on: .verifyPhone))
+        XCTAssertNil(flow.landing(on: .terms))
         XCTAssertNil(flow.landing(on: .terms))
         XCTAssertEqual(flow.code, code)
     }
@@ -84,10 +83,10 @@ final class InviteFlowStateTests: XCTestCase {
         var flow = InviteFlow()
         flow.hold(code)
         flow.previewed(InvitePreview(valid: false, inviterFirstName: nil))
-        XCTAssertEqual(flow.landing(on: .verifyPhone), .notValid)
+        XCTAssertEqual(flow.landing(on: .terms), .notValid)
         flow.continuePastLanding()
         XCTAssertNil(flow.code)
-        XCTAssertNil(flow.landing(on: .verifyPhone))
+        XCTAssertNil(flow.landing(on: .terms))
         XCTAssertFalse(flow.shouldRedeem(at: .needsDoor))
     }
 
@@ -98,7 +97,7 @@ final class InviteFlowStateTests: XCTestCase {
         var flow = InviteFlow()
         flow.hold(code)
         flow.previewUnavailable()
-        XCTAssertEqual(flow.landing(on: .verifyPhone), .invited(inviterFirstName: nil))
+        XCTAssertEqual(flow.landing(on: .terms), .invited(inviterFirstName: nil))
         XCTAssertEqual(flow.code, code)
     }
 
@@ -186,7 +185,7 @@ final class InviteFlowStateTests: XCTestCase {
         flow.previewed(InvitePreview(valid: false, inviterFirstName: nil))
         flow.hold("OTHERCODE")
         XCTAssertEqual(flow.code, "OTHERCODE")
-        XCTAssertEqual(flow.landing(on: .verifyPhone), .checking)
+        XCTAssertEqual(flow.landing(on: .terms), .checking)
     }
 
     /// A preview answer for a code no longer held is ignored.
@@ -194,7 +193,7 @@ final class InviteFlowStateTests: XCTestCase {
         var flow = InviteFlow()
         flow.hold("OTHERCODE")
         flow.previewed(InvitePreview(valid: false, inviterFirstName: nil), for: code)
-        XCTAssertEqual(flow.landing(on: .verifyPhone), .checking)
+        XCTAssertEqual(flow.landing(on: .terms), .checking)
     }
 
     // MARK: - Copy
@@ -216,7 +215,7 @@ final class InviteRedeemStateTests: XCTestCase {
     private let code = "DEVINVITE0000000000000"
 
     private func me(_ stage: String) -> String {
-        #"{"id":"persona_newcomer","name":"Nina Park","role":"CLIENT","stage":"\#(stage)","canInvite":false,"termsVersionRequired":1,"phoneMasked":null,"isDemo":false}"#
+        #"{"id":"persona_newcomer","name":"Nina Park","role":"CLIENT","stage":"\#(stage)","canInvite":false,"termsVersionRequired":1,"isDemo":false}"#
     }
 
     override func setUp() async throws {
@@ -243,16 +242,16 @@ final class InviteRedeemStateTests: XCTestCase {
     private var calls: [String] { StubURLProtocol.recorded.map(StubRoutes.key) }
 
     func testAHeldCodeIsRedeemedOnceTheStageReachesTheDoorAndMeIsReloaded() async {
-        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["GET /api/v1/me"] = (200, me("needs_terms"))
         routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
         await state.start()
         await state.holdInvite(code)
 
         XCTAssertEqual(state.pendingInviteCode, code)
         XCTAssertEqual(state.inviteLanding, .invited(inviterFirstName: "Kara"))
-        XCTAssertFalse(calls.contains("POST /api/v1/invites/redeem"), "redeemed before the phone step")
+        XCTAssertFalse(calls.contains("POST /api/v1/invites/redeem"), "redeemed before the terms")
 
-        // Phone, then terms: each step reloads /me (ADR 0032).
+        // Past the landing, still at the terms: each step reloads /me (ADR 0032).
         state.continuePastInvite()
         routes["GET /api/v1/me"] = (200, me("needs_terms"))
         await state.refresh()
@@ -349,9 +348,9 @@ final class InviteRedeemStateTests: XCTestCase {
     /// must not drop an unusable link's message before it was read: seen in
     /// the UI run, where opening a link re-ran the Debug Apple sign-in.
     func testSigningInAgainWhileSignedInLeavesTheLandingAlone() async {
-        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["GET /api/v1/me"] = (200, me("needs_terms"))
         routes["POST /api/v1/invites/preview"] = (200, #"{"valid":false}"#)
-        routes["POST /api/v1/auth/apple"] = (200, appleReply("needs_phone"))
+        routes["POST /api/v1/auth/apple"] = (200, appleReply("needs_terms"))
         await state.start()
         await state.holdInvite(code)
         XCTAssertEqual(state.inviteLanding, .notValid)
@@ -422,18 +421,37 @@ final class InviteRedeemStateTests: XCTestCase {
         XCTAssertTrue(state.invite.showsWelcome)
     }
 
-    /// If /me still says the door after `needs_name` (a stale or odd
-    /// answer), the app offers Try again rather than redeeming in a loop,
-    /// and still never says the link isn't working.
-    func testANeedsNameWhileMeStillSaysTheDoorOffersARetry() async {
+    /// `needs_name` while /me still says the door: a row that accepted the
+    /// terms before they needed a name (I2, ADR 0110). Not a Try again that
+    /// can only fail again: the person is sent to the name field on the
+    /// terms screen, the code waits, and once the name is saved and the
+    /// terms accepted the redeem runs and welcomes them.
+    func testANeedsNameAtTheDoorAsksForTheNameThenRedeems() async {
         routes["GET /api/v1/me"] = (200, me("needs_door"))
         routes["POST /api/v1/invites/redeem"] = (409, #"{"error":"needs_name"}"#)
         await state.start()
         await state.holdInvite(code)
 
         XCTAssertEqual(calls.filter { $0 == "POST /api/v1/invites/redeem" }.count, 1, "the redeem looped")
-        XCTAssertEqual(state.pendingInviteCode, code)
-        XCTAssertEqual(state.inviteLanding, .retry)
+        XCTAssertEqual(state.pendingInviteCode, code, "the code was dropped")
+        XCTAssertNil(state.inviteLanding, "the name field should show, not a landing")
+        XCTAssertEqual(state.screen, .terms)
+        XCTAssertTrue(state.termsAsksName)
+
+        // Name saved and terms accepted (TermsModel), then finishedTerms.
+        routes["POST /api/v1/invites/redeem"] = (200, #"{"stage":"active","me":\#(me("active"))}"#)
+        StubURLProtocol.handler = { [routes, me] request in
+            let key = StubRoutes.key(request)
+            if key == "POST /api/v1/invites/redeem" { routes["GET /api/v1/me"] = (200, me("active")) }
+            let (status, body) = routes[key] ?? (404, "")
+            return (status, Data(body.utf8))
+        }
+        await state.finishedTerms()
+
+        XCTAssertEqual(calls.filter { $0 == "POST /api/v1/invites/redeem" }.count, 2)
+        XCTAssertNil(state.nameRequest)
+        XCTAssertEqual(state.me?.stage, .active)
+        XCTAssertTrue(state.invite.showsWelcome)
     }
 
     // MARK: - Declined and removed (review of #140)
@@ -502,7 +520,7 @@ final class InviteRedeemStateTests: XCTestCase {
     // MARK: - A 401 is a sign-out too (review of #140)
 
     func testASessionThatDiesOnMeForgetsTheCode() async {
-        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["GET /api/v1/me"] = (200, me("needs_terms"))
         routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
         await state.start()
         await state.holdInvite(code)
@@ -516,7 +534,7 @@ final class InviteRedeemStateTests: XCTestCase {
     }
 
     func testASessionThatDiesOnAnyCallForgetsTheCode() async throws {
-        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["GET /api/v1/me"] = (200, me("needs_terms"))
         routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
         await state.start()
         await state.holdInvite(code)
@@ -530,7 +548,7 @@ final class InviteRedeemStateTests: XCTestCase {
 
     /// Whoever signs in next on this phone is not handed the last person's code.
     func testSigningOutForgetsTheCode() async {
-        routes["GET /api/v1/me"] = (200, me("needs_phone"))
+        routes["GET /api/v1/me"] = (200, me("needs_terms"))
         routes["POST /api/v1/invites/preview"] = (200, #"{"valid":true,"inviterFirstName":"Kara"}"#)
         routes["POST /api/v1/auth/signout"] = (200, #"{"ok":true}"#)
         await state.start()

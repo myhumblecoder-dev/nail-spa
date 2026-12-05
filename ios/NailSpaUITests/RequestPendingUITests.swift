@@ -1,14 +1,14 @@
 import XCTest
 
-/// Door 2 on the phone (epics S7.6, ux-design §4.2): a requester sees one
+/// Door 2 in the app (epics S7.6, ux-design §4.2): a requester sees one
 /// neutral "Request sent" whatever the server matched (ADR 0037), and keeps
 /// seeing it while the request is pending.
 ///
 /// Nina's test spends her one request ever (`JoinRequest.requesterId` is
 /// unique), so it needs the fresh seed `scripts/ios-test.sh ui` makes. It
 /// runs after OnboardingUITests (XCTest runs classes in name order), which
-/// takes Nina through her phone and terms on the real screens; run alone, it
-/// drives those screens itself.
+/// takes Nina through the terms on the real screen; run alone, it drives
+/// that screen itself.
 final class RequestPendingUITests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -27,16 +27,17 @@ final class RequestPendingUITests: XCTestCase {
         attachScreenshot("request-pending")
     }
 
-    /// Nina, past her phone and terms, asks with the phrase and two names
+    /// Nina, past the terms, asks with the phrase and two names
     /// that match nobody, and lands on the same "Request sent" as anyone.
     func testNewcomerSendsARequestAndSeesRequestSent() {
         let app = UITestApp.launch(as: "persona_newcomer")
-        UITestOnboarding.bringToTheDoor(app, name: "Nina Park", number: "5555550104")
+        UITestOnboarding.bringToTheDoor(app, name: "Nina")
         let phrase = app.textFields["join.phrase"]
         XCTAssertTrue(phrase.waitForExistence(timeout: UITestApp.timeout), "no join form")
         XCTAssertTrue(app.staticTexts["Request to join"].exists)
-        // Her name from the phone step is already filled in.
-        XCTAssertEqual(app.textFields["join.name"].value as? String, "Nina Park")
+        // The name the server holds (the seed's, as Apple's would be) is
+        // already filled in (ux-design §4.2).
+        XCTAssertEqual(app.textFields["join.name"].value as? String, "Nina")
 
         type("babycakes", into: phrase)
         type("Sam Ortiz", into: app.textFields["join.member1"])

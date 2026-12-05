@@ -23,7 +23,7 @@ final class AppState {
         return nil
     }
 
-    var screen: Screen { StageScreen.screen(for: me) }
+    var screen: Screen { StageScreen.screen(for: me, askingName: nameRequest != nil) }
 
     /// Implicitly unwrapped only because its 401 hook needs `self`, which
     /// does not exist until every stored property is set.
@@ -53,6 +53,7 @@ final class AppState {
     /// (ADR 0041, 0109).
     private func sessionEnded() {
         appleAuthorizationCode = nil
+        nameRequest = nil
         invite = InviteFlow()
         phase = .signedOut
     }
@@ -101,6 +102,7 @@ final class AppState {
     /// persona picker) and loads who it belongs to.
     func signIn(token: String) async {
         appleAuthorizationCode = nil
+        nameRequest = nil
         tokenStore.write(token)
         signedInFromLanding()
         await refresh()
@@ -118,6 +120,7 @@ final class AppState {
     func adoptSignIn(_ reply: SignInReply, appleAuthorizationCode code: String?) async {
         tokenStore.write(reply.token)
         appleAuthorizationCode = code
+        nameRequest = nil
         signedInFromLanding()
         phase = .signedIn(reply.me)
         await redeemHeldInvite()
@@ -135,21 +138,42 @@ final class AppState {
         sessionEnded()
     }
 
-    /// After an approved code. A token means the number linked this sign-in
-    /// to the member who holds it (ADR 0031): the server deleted the session
-    /// this app held, so the new one replaces it in the Keychain before `/me`
-    /// is reloaded with it. Either way the next screen is the stage's.
-    func phoneVerified(_ reply: PhoneCheckReply) async {
-        if let token = reply.token, !token.isEmpty {
-            tokenStore.write(token)
-        }
+    // MARK: - The name (ADR 0110, ux-design §4.2a)
+
+    /// The server answered `409 needs_name` past the terms: the name field
+    /// is to be shown, prefilled with `prefill`. Memory only, and only for
+    /// this session.
+    struct NameRequest: Equatable {
+        var prefill: String
+    }
+
+    private(set) var nameRequest: NameRequest?
+
+    /// Sends the person back to the name field on the terms screen
+    /// (`StageScreen`), prefilled with any name the server holds, else what
+    /// they typed where the refusal came from.
+    func askForName(prefill: String?) {
+        nameRequest = NameRequest(prefill: me?.name ?? prefill ?? "")
+    }
+
+    /// Whether the terms screen shows its required name field: the server
+    /// holds no name, or it said it needs one.
+    var termsAsksName: Bool { me?.name == nil || nameRequest != nil }
+
+    /// What the field starts with: any name the server holds.
+    var termsNamePrefill: String { me?.name ?? nameRequest?.prefill ?? "" }
+
+    /// The terms screen is done (name saved, terms accepted): the stage's
+    /// own screen comes back, from a fresh `/me`.
+    func finishedTerms() async {
+        nameRequest = nil
         await refresh()
     }
 
     // MARK: - Invite links (S6.3, ux-design §4.1, ADR 0109)
 
-    /// The code from an invite link, held in memory through sign-in, phone
-    /// and terms (architecture §2.5) and redeemed after them.
+    /// The code from an invite link, held in memory through sign-in and
+    /// terms (architecture §2.5) and redeemed after them.
     private(set) var invite = InviteFlow()
 
     var pendingInviteCode: String? { invite.code }
@@ -222,8 +246,16 @@ final class AppState {
         } catch APIError.unauthorized {
             // The session is gone and `sessionEnded` already forgot the code.
             return
+        } catch APIError.server(409, "needs_name", _) {
+            // No name on the account (a row that accepted the terms before
+            // they needed one): not "isn't working", and a retry would only
+            // fail again. To the name field on the terms screen; the code
+            // waits, and finishedTerms' /me reload redeems it (ADR 0110).
+            invite.interrupted()
+            await loadMe()
+            askForName(prefill: nil)
         } catch APIError.server(409, _, _) {
-            // needs_terms or needs_name (#147): not yet, never "isn't working". /me was out of date. Reload it (not
+            // needs_terms: not yet, never "isn't working". /me was out of date. Reload it (not
             // `refresh`, which would redeem again); the code waits for those
             // steps. If /me still says otherwise, offer a retry, not a loop.
             invite.interrupted()

@@ -111,7 +111,7 @@ final class ChangeCancelTests: XCTestCase {
 
     /// `bookingPaused` is new on `/me`; a server without it must still decode.
     func testMeDecodesBookingPausedAndToleratesItsAbsence() throws {
-        let base = #""id":"u","name":"Mia","role":"CLIENT","stage":"active","canInvite":false,"termsVersionRequired":1,"phoneMasked":null,"isDemo":false"#
+        let base = #""id":"u","name":"Mia","role":"CLIENT","stage":"active","canInvite":false,"termsVersionRequired":1,"isDemo":false"#
         let paused = try JSONDecoder.api.decode(Me.self, from: Data("{\(base),\"bookingPaused\":true}".utf8))
         XCTAssertEqual(paused.bookingPaused, true)
         let older = try JSONDecoder.api.decode(Me.self, from: Data("{\(base)}".utf8))
@@ -216,7 +216,7 @@ final class ChangeCancelTests: XCTestCase {
     // MARK: - Paused, up front
 
     func testAPausedClientIsToldOnMyAppointmentBeforeTryingToBook() async {
-        routes["GET /api/v1/me"] = (200, #"{"id":"u","name":"Mia","role":"CLIENT","stage":"active","canInvite":false,"termsVersionRequired":1,"phoneMasked":null,"isDemo":false,"bookingPaused":true}"#)
+        routes["GET /api/v1/me"] = (200, #"{"id":"u","name":"Mia","role":"CLIENT","stage":"active","canInvite":false,"termsVersionRequired":1,"isDemo":false,"bookingPaused":true}"#)
         let store = VisitStore(api: api)
         await store.refresh()
         XCTAssertEqual(store.paused, "Booking is paused on your account. Message Yoyo and she'll sort it out.")
@@ -225,7 +225,7 @@ final class ChangeCancelTests: XCTestCase {
     func testAClearedPauseGoesAwayOnRefresh() async {
         let store = VisitStore(api: api)
         store.paused = "Booking is paused on your account. Message Yoyo and she'll sort it out."
-        routes["GET /api/v1/me"] = (200, #"{"id":"u","name":"Mia","role":"CLIENT","stage":"active","canInvite":false,"termsVersionRequired":1,"phoneMasked":null,"isDemo":false,"bookingPaused":false}"#)
+        routes["GET /api/v1/me"] = (200, #"{"id":"u","name":"Mia","role":"CLIENT","stage":"active","canInvite":false,"termsVersionRequired":1,"isDemo":false,"bookingPaused":false}"#)
         await store.refresh()
         XCTAssertNil(store.paused)
     }

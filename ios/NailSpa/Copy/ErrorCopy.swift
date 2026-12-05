@@ -1,68 +1,24 @@
 import Foundation
 
-/// A refusal on the phone step: what to say, and what the screen offers next.
-struct OnboardingProblem: Equatable {
-    enum Next: Equatable {
-        /// Wrong code: type it again.
-        case retypeCode
-        /// Expired: "Send a new one" (ux-design §6.3).
-        case resend
-        /// A rate limit: nothing to do but wait (ADR 0038).
-        case wait
-        /// Something about the number or name: back to those fields.
-        case editNumber
-        /// The connection or a code this build does not know.
-        case retry
-    }
-
-    let message: String
-    let next: Next
-}
-
 /// What onboarding says when the server refuses, keyed by its `error` code
 /// (architecture §4) and worded as ux-design §6.3. The one place for this
 /// copy, so a screen cannot word a refusal its own way, and the wording does
 /// not change with a server deploy.
 ///
-/// Nothing here may depend on whose number it is (ADR 0037, 0069): the server
-/// answers the same for every number until the code is approved, and these
-/// lines say only what the person can do about it.
+/// Nothing here may depend on who the person is (ADR 0037, 0069): these lines
+/// say only what the person can do about it.
 enum ErrorCopy {
     static let generic = "Something went wrong on our side. Please try again."
 
-    static let badCode = "That code didn't work. Check the text and try again."
-    static let codeExpired = "That code has expired."
-    /// No ux line for a limit. One for sends and guesses alike (ADR 0086:
-    /// both are `429 too_many_codes`), saying neither which limit nor whose.
+    /// No ux line for a limit; it says neither which limit nor whose.
     static let tooMany = "That's a lot of tries. Please wait a while and try again."
-    /// ux-design §6.3 has "Message us at {support}"; the app has no support
-    /// address to name yet, so it reads as the server's own message does.
-    static let phoneInUse = "That number's already linked to another account. Message us if that's wrong."
-    static let phoneUnavailable = "That number can't be used. Message us if that's wrong."
-    static let badPhone = "Enter a US mobile number, like 555 555 0123."
-    /// The same words as the join form's name rule (JoinForm.Problem.badName).
+    /// The terms screen's name field (ux-design §4.2a): the person-name rule
+    /// in the join form's words (JoinForm.Problem.badName), and the line for
+    /// an empty field or the server's `409 needs_name`.
     static let badName = "Enter your name in letters, up to 60 characters."
+    static let needsName = "Enter your name to continue."
 
     static let termsChanged = "The terms were just updated. Please read them again."
-
-    /// `phone/start` and `phone/check` refusals.
-    static func phone(_ error: Error) -> OnboardingProblem {
-        guard case .server(_, let code, let message)? = error as? APIError else {
-            return OnboardingProblem(message: generic, next: .retry)
-        }
-        switch code {
-        case "bad_code": return OnboardingProblem(message: badCode, next: .retypeCode)
-        case "code_expired": return OnboardingProblem(message: codeExpired, next: .resend)
-        case "too_many_codes": return OnboardingProblem(message: tooMany, next: .wait)
-        case "phone_in_use": return OnboardingProblem(message: phoneInUse, next: .editNumber)
-        case "phone_unavailable": return OnboardingProblem(message: phoneUnavailable, next: .editNumber)
-        case "bad_phone": return OnboardingProblem(message: badPhone, next: .editNumber)
-        case "bad_name": return OnboardingProblem(message: badName, next: .editNumber)
-        // A code added after this build: the server's words are better than
-        // none (architecture §4 says to show `message`).
-        default: return OnboardingProblem(message: message ?? generic, next: .retry)
-        }
-    }
 
     /// One line for every way Sign in with Apple can fail but a limit: a bad
     /// or expired Apple token, the server not set up, the connection. Nothing

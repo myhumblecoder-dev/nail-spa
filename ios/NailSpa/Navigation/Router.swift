@@ -192,7 +192,7 @@ final class Router {
             }
             if case .client(let tab, _) = target, !tabs.contains(tab) { return .client(.visit, []) }
             return target
-        case .signIn, .verifyPhone, .terms, .join, .requestSent, .closed:
+        case .signIn, .terms, .join, .requestSent, .closed:
             return nil
         }
     }

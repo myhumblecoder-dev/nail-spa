@@ -19,7 +19,7 @@ final class AppleSignInTests: XCTestCase {
         return """
         {"token":"\(token)","expires":"2027-01-03T12:00:00.000Z",
          "me":{"id":"\(id)","name":\(nameJSON),"role":"CLIENT","stage":"\(stage)","canInvite":false,
-               "termsVersionRequired":1,"phoneMasked":null,"isDemo":false}}
+               "termsVersionRequired":1,"isDemo":false}}
         """
     }
 
@@ -74,7 +74,7 @@ final class AppleSignInTests: XCTestCase {
     // MARK: - Success
 
     func testSuccessPostsTheTokenAndNameAndAdoptsTheSession() async throws {
-        respond(200, reply(stage: "needs_phone"))
+        respond(200, reply(stage: "needs_terms"))
         var nina = PersonNameComponents()
         nina.givenName = "Nina"
         nina.familyName = "Park"
@@ -91,7 +91,7 @@ final class AppleSignInTests: XCTestCase {
         XCTAssertEqual(body["fullName"] as? String, "Nina Park")
 
         XCTAssertEqual(store.read(), "sess-nina")
-        XCTAssertEqual(state.me?.stage, .needsPhone)
+        XCTAssertEqual(state.me?.stage, .needsTerms)
         XCTAssertEqual(model.status, .idle)
     }
 
@@ -104,6 +104,19 @@ final class AppleSignInTests: XCTestCase {
         XCTAssertEqual(paths, ["/api/v1/auth/apple"])
         XCTAssertEqual(state.me?.stage, .needsTerms)
         XCTAssertEqual(state.screen, .terms)
+        // Apple's name reached the server: the terms ask for nothing more.
+        XCTAssertFalse(state.termsAsksName)
+    }
+
+    /// No phone step (ADR 0110): a sign-in with no name Apple could give
+    /// lands straight on the terms, which ask for the name.
+    func testWithoutANameTheTermsAskForOne() async {
+        respond(200, reply(stage: "needs_terms", name: ""))
+        await model.finish(.success(credential()))
+
+        XCTAssertEqual(state.screen, .terms)
+        XCTAssertTrue(state.termsAsksName)
+        XCTAssertEqual(state.termsNamePrefill, "")
     }
 
     /// A blocked identity gets `200` with stage `removed` and a token that
@@ -135,7 +148,7 @@ final class AppleSignInTests: XCTestCase {
 
     /// Kept for account deletion, in memory only: never the token store.
     func testTheAuthorizationCodeIsKeptInMemory() async {
-        respond(200, reply(stage: "needs_phone"))
+        respond(200, reply(stage: "needs_terms"))
         await model.finish(.success(credential(code: "c0de-1")))
 
         XCTAssertEqual(state.appleAuthorizationCode, "c0de-1")
@@ -143,7 +156,7 @@ final class AppleSignInTests: XCTestCase {
     }
 
     func testSignOutForgetsTheAuthorizationCode() async {
-        respond(200, reply(stage: "needs_phone"))
+        respond(200, reply(stage: "needs_terms"))
         await model.finish(.success(credential(code: "c0de-1")))
         await state.signOut()
 
@@ -153,7 +166,7 @@ final class AppleSignInTests: XCTestCase {
     /// Another sign-in (a persona in Debug) is another account: the code
     /// from the Apple one must not travel with it.
     func testAnotherSignInForgetsTheAuthorizationCode() async {
-        respond(200, reply(stage: "needs_phone"))
+        respond(200, reply(stage: "needs_terms"))
         await model.finish(.success(credential(code: "c0de-1")))
         await state.signIn(token: "persona-token")
 

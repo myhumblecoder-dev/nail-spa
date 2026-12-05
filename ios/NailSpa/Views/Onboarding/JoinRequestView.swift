@@ -13,7 +13,8 @@ struct JoinRequestView: View {
 
     private enum Field: Hashable { case phrase, name, first, second }
 
-    /// `name` is what the phone step stored, so most people only check it.
+    /// `name` is what the server holds (from Apple or the terms screen), so
+    /// most people only check it.
     init(name: String?) {
         _form = State(initialValue: JoinForm(name: name ?? ""))
     }
@@ -63,7 +64,7 @@ struct JoinRequestView: View {
                         .disabled(sending)
                         .accessibilityIdentifier("join.send")
 
-                    Text("Have an invite link? Open it from your texts.")
+                    Text("Have an invite link? Tap it again to open it.")
                         .font(.footnote)
                         .foregroundStyle(Theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -132,6 +133,10 @@ struct JoinRequestView: View {
                     // The stage is the server's: `/me` now says request_pending
                     // and RootView shows "Request sent".
                     await appState.refresh()
+                } catch where JoinForm.needsName(error) {
+                    // The account has no name yet (ADR 0110): to the name
+                    // field, with the one typed here, then back to this form.
+                    appState.askForName(prefill: body.name)
                 } catch {
                     problem = JoinForm.sendError(error)
                 }

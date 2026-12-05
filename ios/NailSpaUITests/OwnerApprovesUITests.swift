@@ -39,11 +39,16 @@ final class OwnerApprovesUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("1 of 2 confirmed · 1 warning"), row.label)
         row.tap()
 
-        // Each named person's row, the warning, and the labelled AI summary.
+        // Each named person's row, the warning, and the summary: a template
+        // over the facts, so no AI label (ADR 0111).
         assertLabel(app, "request.row.0", "Kara Lee confirmed: Yes. Note: Gym friend, lovely.")
         assertLabel(app, "request.row.1", "Mia Chen: no answer before the deadline.")
         assertLabel(app, "request.warning.0", "Warning: Someone they named didn't answer before the deadline.")
-        assertLabel(app, "request.summaryTitle", "Summary (written by AI)")
+        assertLabel(app, "request.summaryTitle", "Summary")
+        XCTAssertFalse(
+            app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'by AI'")).firstMatch.exists,
+            "an AI label is still on the card"
+        )
         attachScreenshot("request-card")
 
         // Decline asks first; Cancel changes nothing.

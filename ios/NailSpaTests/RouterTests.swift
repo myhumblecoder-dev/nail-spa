@@ -162,7 +162,7 @@ final class RouterTests: XCTestCase {
     }
 
     func testNoTargetBeforeStageActive() {
-        for screen: Screen in [.signIn, .verifyPhone, .terms, .join, .requestSent, .closed] {
+        for screen: Screen in [.signIn, .terms, .join, .requestSent, .closed] {
             XCTAssertNil(Router.target(for: .messages, on: screen), "\(screen)")
         }
     }
@@ -440,7 +440,6 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.pending, [.messages])
 
         // Onboarding steps are not active yet: still held.
-        r.update(screen: .verifyPhone)
         r.update(screen: .terms)
         XCTAssertEqual(r.pending, [.messages])
 
@@ -474,12 +473,12 @@ final class RouterTests: XCTestCase {
     }
 
     /// An invite link's code is handed to AppState, which holds it through
-    /// sign-in, phone and terms and redeems it (ADR 0024, 0109). The Router
+    /// sign-in and terms and redeems it (ADR 0024, 0109). The Router
     /// only passes it on, once, whatever the screen.
     func testAnInviteCodeIsHandedOverOnce() {
         let r = router()
         XCTAssertTrue(r.open(url: URL(string: "nailspa://i/DEVINVITE0000000000000")!))
-        r.update(screen: .verifyPhone)
+        r.update(screen: .terms)
         XCTAssertEqual(r.receivedInviteCode, "DEVINVITE0000000000000")
         XCTAssertEqual(r.takeInviteCode(), "DEVINVITE0000000000000")
         XCTAssertNil(r.receivedInviteCode)
@@ -491,7 +490,7 @@ final class RouterTests: XCTestCase {
     /// second time after it was redeemed, and the welcome would be lost.
     func testAnInviteOpenedDuringOnboardingIsNotHandedOverAgainAtActive() {
         let r = router()
-        r.update(screen: .verifyPhone)
+        r.update(screen: .terms)
         r.open(path: "/i/ABC")
         XCTAssertEqual(r.takeInviteCode(), "ABC")
         XCTAssertEqual(r.pending, [])

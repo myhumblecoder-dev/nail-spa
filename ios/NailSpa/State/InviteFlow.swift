@@ -51,14 +51,14 @@ struct InviteFlow: Equatable {
     /// "Welcome! You can book now." on Visit, until dismissed.
     private(set) var showsWelcome = false
 
-    /// Sign-in and terms come first (PRD order; the server no longer sends
-    /// `needs_phone` (S3), which waits until I2 removes the case); after them the code
+    /// Sign-in and terms come first (PRD order; there is no phone step, ADR
+    /// 0110); after them the code
     /// is redeemed whatever the door: a requester, pending or declined, may
     /// still be invited (architecture §5.3), and a member's redeem is the
     /// server's no-op (`already_member`).
     static func step(for stage: Stage) -> Step {
         switch stage {
-        case .needsPhone, .needsTerms, .unknown: .wait
+        case .needsTerms, .unknown: .wait
         case .needsDoor, .requestPending, .requestDeclined, .active: .redeem
         case .removed: .refuse
         }
@@ -85,7 +85,7 @@ struct InviteFlow: Equatable {
         if isRefused { return .notValid }
         guard code != nil else { return nil }
         switch screen {
-        case .signIn, .verifyPhone, .terms:
+        case .signIn, .terms:
             guard !landingDismissed else { return nil }
             switch preview {
             case .checking: return .checking

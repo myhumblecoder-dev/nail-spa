@@ -8,7 +8,7 @@ final class AppStateTests: XCTestCase {
 
     private let meJSON = """
     {"id":"persona_l1","name":"Kara Lee","role":"CLIENT","stage":"active","canInvite":true,
-     "termsVersionRequired":1,"phoneMasked":"•••• 0101","isDemo":false}
+     "termsVersionRequired":1,"isDemo":false}
     """
 
     override func setUp() async throws {

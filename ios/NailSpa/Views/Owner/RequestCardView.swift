@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Yoyo's request card (ux-design §4.6): who the requester named and how
 /// each answered, warnings, the summary, and Approve / Decline on a card that
-/// is with her. Facts are the server's (ADR 0053) and so is the decision's
-/// outcome; the AI label follows `summaryIsAi` (ADR 0095).
+/// is with her. Facts are the server's and so is the decision's outcome; the
+/// summary is a template over them (ADR 0111).
 struct RequestCardView: View {
     /// `.request` (to decide) or `.decidedRequest` (read-only).
     let destination: Destination
@@ -66,13 +66,6 @@ struct RequestCardView: View {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(Theme.ink)
                 .accessibilityAddTraits(.isHeader)
-            if let phone = request.phone ?? request.phoneMasked {
-                // Every requester verified this number before asking (ADR 0003).
-                Text("\(RequestCard.phone(phone)) · verified")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(Theme.secondary)
-                    .textSelection(.enabled)
-            }
             Text(statusLine(request))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.ink)
@@ -127,7 +120,7 @@ struct RequestCardView: View {
 
         if let summary = request.summary, !summary.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(RequestCard.summaryTitle(isAi: request.summaryIsAi))
+                Text("Summary")
                     .font(.headline)
                     .foregroundStyle(Theme.ink)
                     .accessibilityAddTraits(.isHeader)

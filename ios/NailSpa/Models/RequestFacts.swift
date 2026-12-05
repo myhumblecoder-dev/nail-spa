@@ -138,7 +138,6 @@ struct RequestFacts: Decodable, Equatable {
 struct OwnerRequestSummary: Decodable, Equatable, Identifiable {
     let id: String
     var name: String
-    var phoneMasked: String?
     var createdAt: String?
     var deadlineAt: String?
     var decidedAt: String?
@@ -151,7 +150,6 @@ struct OwnerRequestSummary: Decodable, Equatable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
-        phoneMasked = try c.decodeIfPresent(String.self, forKey: .phoneMasked)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
         deadlineAt = try c.decodeIfPresent(String.self, forKey: .deadlineAt)
         decidedAt = try c.decodeIfPresent(String.self, forKey: .decidedAt)
@@ -162,7 +160,7 @@ struct OwnerRequestSummary: Decodable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, phoneMasked, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount
+        case id, name, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount
     }
 }
 
@@ -170,13 +168,11 @@ struct OwnerRequestSummary: Decodable, Equatable, Identifiable {
 @dynamicMemberLookup
 struct OwnerRequest: Decodable, Equatable, Identifiable {
     var card: OwnerRequestSummary
-    /// E.164, in full: Yoyo may want to call.
-    var phone: String?
     var facts: RequestFacts
+    /// A template over the facts (ADR 0111). An older server's `phone`,
+    /// `phoneMasked` and `summaryIsAi` are not read: there are no phones
+    /// (ADR 0110) and no AI, so nothing to label.
     var summary: String?
-    /// The server's stored answer to "did the model write this" (ADR 0095);
-    /// the app never guesses from the wording.
-    var summaryIsAi: Bool
 
     var id: String { card.id }
 
@@ -185,13 +181,11 @@ struct OwnerRequest: Decodable, Equatable, Identifiable {
     init(from decoder: Decoder) throws {
         card = try OwnerRequestSummary(from: decoder)
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        phone = try c.decodeIfPresent(String.self, forKey: .phone)
         facts = (try? c.decodeIfPresent(RequestFacts.self, forKey: .facts)) ?? RequestFacts()
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
-        summaryIsAi = (try? c.decodeIfPresent(Bool.self, forKey: .summaryIsAi)) ?? false
     }
 
-    private enum CodingKeys: String, CodingKey { case phone, facts, summary, summaryIsAi }
+    private enum CodingKeys: String, CodingKey { case facts, summary }
 }
 
 struct OwnerRequestList: Decodable {

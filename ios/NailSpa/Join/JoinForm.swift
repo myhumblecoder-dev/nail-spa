@@ -27,7 +27,7 @@ struct JoinForm: Equatable {
         var message: String {
             switch self {
             case .empty: "Fill in all four fields."
-            // The phone step's wording for the same rule (S3.3).
+            // The terms screen's wording for the same rule (ErrorCopy.badName).
             case .badName: "Enter your name in letters, up to 60 characters."
             case .tooLong: "Each answer can be up to 60 characters."
             case .sameMembers: "Name two different people."
@@ -56,6 +56,14 @@ struct JoinForm: Equatable {
             return code == "same_names" ? Problem.sameMembers.message : "Check your answers and try again."
         }
         return "Couldn't send your request. Check your connection and try again."
+    }
+
+    /// `409 needs_name`: the caller's own row has no name, which only a row
+    /// that accepted the terms before they needed one can have (ADR 0110).
+    /// Not a line on the form: the app sends the person to the name field.
+    static func needsName(_ error: Error) -> Bool {
+        if case .server(409, "needs_name", _)? = error as? APIError { return true }
+        return false
     }
 }
 
