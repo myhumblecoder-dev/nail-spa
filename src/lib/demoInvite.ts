@@ -12,6 +12,9 @@
 
 import { prisma } from '@/lib/db'
 import { hashCode, newCode } from '@/lib/codes'
+import { getSettings } from '@/lib/settings'
+import { cancelForRemoval } from '@/lib/bookingService'
+import { blockEntriesFor } from '@/lib/removal'
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -23,19 +26,21 @@ const MAX_DAYS = 90
 export const DEMO_INVITE_LABEL = 'App Review'
 
 export type DemoInviteArgs =
-  | { ok: true; allowLocal: boolean; revoke: boolean; endSessions: boolean; days: number }
+  | { ok: true; allowLocal: boolean; revoke: boolean; endSessions: boolean; removeDemoAccounts: boolean; days: number }
   | { ok: false; error: string }
 
 export function parseDemoInviteArgs(argv: string[]): DemoInviteArgs {
   let allowLocal = false
   let revoke = false
   let endSessions = false
+  let removeDemoAccounts = false
   let days = DEMO_INVITE_DAYS
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--allow-local') allowLocal = true
     else if (arg === '--revoke') revoke = true
     else if (arg === '--end-sessions') endSessions = true
+    else if (arg === '--remove-demo-accounts') removeDemoAccounts = true
     else if (arg === '--days') {
       const value = argv[++i]
       if (!value || !/^\d+$/.test(value) || Number(value) < 1 || Number(value) > MAX_DAYS) {
@@ -47,7 +52,9 @@ export function parseDemoInviteArgs(argv: string[]): DemoInviteArgs {
   // Signing the demo accounts out while printing a fresh code would only let
   // them back in: ending sessions goes with closing the door.
   if (endSessions && !revoke) return { ok: false, error: '--end-sessions goes with --revoke' }
-  return { ok: true, allowLocal, revoke, endSessions, days }
+  // The same for removing them: it answers a leaked code, so the code closes too.
+  if (removeDemoAccounts && !revoke) return { ok: false, error: '--remove-demo-accounts goes with --revoke' }
+  return { ok: true, allowLocal, revoke, endSessions, removeDemoAccounts, days }
 }
 
 function isLocalHost(host: string): boolean {
@@ -87,6 +94,34 @@ export function demoInviteTarget(
     }
   }
   return { ok: true, host, local }
+}
+
+/**
+ * Whether `--remove-demo-accounts` has a key to block with. The block list is
+ * HMAC-SHA256 under IDENTITY_HMAC_KEY (ADR 0039), and the script loads
+ * `.env.local` before it runs: against production, a key not given inline
+ * would be the local one, and every block written would match nothing
+ * production ever checks. So a remote database takes only a key from the
+ * environment the owner typed (`inlineKey`, read before the files load). The
+ * key is never printed.
+ */
+export function demoBlockKey({
+  local,
+  inlineKey,
+  loadedKey,
+}: {
+  local: boolean
+  inlineKey: string | undefined
+  loadedKey: string | undefined
+}): { ok: true } | { ok: false; error: string } {
+  const key = local ? loadedKey : inlineKey
+  if (key) return { ok: true }
+  return {
+    ok: false,
+    error: local
+      ? 'Refusing: IDENTITY_HMAC_KEY is not set, so the demo accounts could not be blocked.'
+      : "Refusing: --remove-demo-accounts against a remote database needs IDENTITY_HMAC_KEY set inline to production's key (from Vercel). A key from .env.local would block nothing there.",
+  }
 }
 
 const LIVE_DEMO_INVITES = { demo: true, revokedAt: null } as const
@@ -152,4 +187,75 @@ export async function endDemoSessions(): Promise<{ sessions: number; devices: nu
     const devices = await tx.deviceToken.deleteMany({ where: demoUser })
     return { sessions: sessions.count, devices: devices.count }
   })
+}
+
+/** Demo accounts that can still be used: not removed yet and not deleted. */
+const LIVE_STATUSES = ['ACTIVE', 'PENDING'] as const
+
+/**
+ * `--revoke --remove-demo-accounts` (issue #168, ADR 0115): shuts every demo
+ * account out for good, for a code that leaked. Each one is removed the way
+ * Yoyo removes a client (removal.ts): upcoming visits CANCELLED by SYSTEM,
+ * status REMOVED, its Apple sub and email blocked; and every demo account's
+ * sessions and device tokens are deleted. One transaction, under every demo
+ * account's row lock.
+ *
+ * Only the script calls this. Yoyo's removal still refuses a demo account
+ * (her views never show one), and `isDemo` is in every filter here that
+ * selects or writes a user, so no real member and never the owner is
+ * touched. The block rows carry no name: a reviewer's name is not a removed
+ * client's, and Yoyo's request card flags similar names from that column.
+ *
+ * A removed demo account then signs in like any removed member: to the
+ * neutral removed screen, from which it can only delete itself; after that
+ * the block refuses its Apple ID. A later `pnpm demo:invite` lifts nothing.
+ */
+export async function removeDemoAccounts(
+  at: Date
+): Promise<{ accounts: number; cancelled: number; sessions: number; devices: number }> {
+  const { timezone } = await getSettings()
+  return prisma.$transaction(
+    async (tx) => {
+      // Lock first, then read: a demo booking or a self-deletion waits for us
+      // rather than committing between the read and the writes.
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "isDemo" = true ORDER BY "id" FOR NO KEY UPDATE`
+      const live = { isDemo: true, status: { in: [...LIVE_STATUSES] } }
+      const users = await tx.user.findMany({
+        where: live,
+        orderBy: { id: 'asc' },
+        select: {
+          id: true,
+          email: true,
+          accounts: { select: { provider: true, providerAccountId: true, email: true } },
+        },
+      })
+
+      let cancelled = 0
+      for (const user of users) {
+        cancelled += (await cancelForRemoval(tx, { id: user.id, isDemo: true }, at, timezone)).length
+        const entries = blockEntriesFor(user)
+        if (entries.length > 0) {
+          await tx.blockedIdentity.createMany({
+            data: entries.map((e) => ({ ...e, name: null })),
+            // A reviewer may have redeemed twice, or the Apple ID is blocked already.
+            skipDuplicates: true,
+          })
+        }
+      }
+      if (users.length > 0) {
+        await tx.user.updateMany({
+          where: { ...live, id: { in: users.map((u) => u.id) } },
+          data: { status: 'REMOVED', removedAt: at },
+        })
+      }
+
+      // Every demo account's, removed now or before: none should stay signed in.
+      const demoUser = { user: { isDemo: true } } as const
+      const sessions = await tx.session.deleteMany({ where: demoUser })
+      const devices = await tx.deviceToken.deleteMany({ where: demoUser })
+      return { accounts: users.length, cancelled, sessions: sessions.count, devices: devices.count }
+    },
+    // A handful of accounts, but the owner runs this over the internet.
+    { timeout: 30_000 }
+  )
 }

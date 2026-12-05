@@ -10,19 +10,20 @@
 // the same `{ok:false}`, which the route turns into one 404: a message id in
 // someone else's thread looks exactly like one that doesn't exist.
 //
-// What a report leads to: Yoyo is the moderator, and removal is the block
-// (POST /api/v1/owner/clients/[id]/remove). A client's report pushes her, so
-// she sees it the same day; her own report is a record and nothing more,
-// because the action open to her is removal, which needs no second step.
-// A client's report is always about Yoyo's own words, so it is also emailed
-// to the developer at the support address (ADR 0114): someone other than the
-// person reported sees it. Every new report is also logged.
+// What a report leads to: Yoyo is the moderator of what clients write, and
+// removal is the block (POST /api/v1/owner/clients/[id]/remove). Her own
+// report is a record and nothing more, because the action open to her is
+// removal, which needs no second step. A client's report is always about
+// Yoyo's own words, so it goes to the developer by email at the support
+// address (ADR 0114), and not to Yoyo (ADR 0115, owner, 2026-12-05): the
+// person reported is not the one told. The demo account's report is emailed
+// too, marked as such, so a reviewer's test of Report reaches someone. Every
+// new report is also logged.
 
 import { z } from 'zod'
 import { Prisma, type Role } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
-import { notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
 import { personName } from '@/lib/personName'
 import { getSettings } from '@/lib/settings'
@@ -69,8 +70,8 @@ function prismaCode(error: unknown): string | null {
   return error instanceof Prisma.PrismaClientKnownRequestError ? error.code : null
 }
 
-// Typed by a person and quoted in a push in the studio's voice, so checked
-// again rather than trusted (a stored name may predate the strict rule).
+// Typed by a person and quoted in the developer's email, so checked again
+// rather than trusted (a stored name may predate the strict rule).
 function safeFirstName(name: string | null): string | null {
   const safe = personName(name, { min: 1 })
   return safe ? safe.split(' ')[0] : null
@@ -89,6 +90,8 @@ export type ReportEmailFacts = {
   createdAt: Date
   /** Settings.timezone, so the time reads as the studio's. */
   timezone: string
+  /** The reporter is the App Review demo account (ADR 0115): said in the subject and the first line. */
+  demo: boolean
 }
 
 /**
@@ -99,10 +102,11 @@ export type ReportEmailFacts = {
 export function reportEmail(f: ReportEmailFacts): { subject: string; text: string } {
   const { date, minute } = studioDateAndMinute(f.createdAt, f.timezone)
   const client = f.reporterRole === 'CLIENT'
+  const demo = f.demo ? ' (App Review demo account)' : ''
   return {
-    subject: `Nail Spa: ${client ? 'a client' : 'Yoyo'} reported a message (report ${f.reportId})`,
+    subject: `Nail Spa: ${client ? 'a client' : 'Yoyo'} reported a message${demo} (report ${f.reportId})`,
     text: [
-      `${client ? "A client reported one of Yoyo's messages" : "Yoyo reported a client's message"}. Look within 24 hours.`,
+      `${client ? "A client reported one of Yoyo's messages" : "Yoyo reported a client's message"}${demo}. Look within 24 hours.`,
       '',
       `Report: ${f.reportId}`,
       `Message: ${f.messageId}`,
@@ -122,8 +126,9 @@ const reportSelect = { id: true, createdAt: true, reason: true } as const
 /**
  * Emails the developer about a client's report, once per report row
  * (`report-email:<reportId>` in the Notice ledger, so a repeat retries a
- * failed send and never repeats a sent one). Not for the demo account, like
- * every owner alert about it, and not while no support address is set.
+ * failed send and never repeats a sent one). Not while no support address is
+ * set. The demo account's report is sent too, marked (ADR 0115): if App
+ * Review tries Report, this email is the proof that it reaches someone.
  */
 async function emailDeveloper(reporter: Reporter, report: StoredReport, message: { id: string; clientId: string }) {
   if (!SUPPORT_EMAIL) {
@@ -131,7 +136,6 @@ async function emailDeveloper(reporter: Reporter, report: StoredReport, message:
     return
   }
   const user = await prisma.user.findUnique({ where: { id: reporter.id }, select: { isDemo: true } })
-  if (user?.isDemo) return
 
   const { timezone } = await getSettings()
   const content = reportEmail({
@@ -143,6 +147,7 @@ async function emailDeveloper(reporter: Reporter, report: StoredReport, message:
     reason: report.reason,
     createdAt: report.createdAt,
     timezone,
+    demo: user?.isDemo === true,
   })
   const result = await sendEmailOnce(noticeKey.reportEmail(report.id), { to: SUPPORT_EMAIL, ...content })
   if (result.status === 'failed') console.error(`[reports] report ${report.id} email failed: ${result.error}`)
@@ -173,23 +178,13 @@ export async function reportMessage(reporter: Reporter, input: ReportInput): Pro
     // Deleted since the lookup (an account deletion wipes its thread): gone, like any missing message.
     if (code === 'P2003') return { ok: false }
     if (code !== 'P2002') throw error
-    // P2002: already reported. Fall through, so a push or email that failed the first time is retried.
+    // P2002: already reported. Fall through, so an email that failed the first time is retried.
   }
 
   if (reporter.role === 'CLIENT') {
-    // After the write and never undoing it: a failed push is in the Notice
-    // ledger, and the same key on a repeat retries it rather than sending twice.
-    try {
-      await notifyOwner('owner_message_reported', {
-        key: noticeKey.messageReport(message.id, reporter.id),
-        data: { clientId: reporter.id, clientName: safeFirstName(reporter.name) ?? 'A client' },
-      })
-    } catch (error) {
-      console.error('[reports] report push failed', error instanceof Error ? error.message : String(error))
-    }
-
-    // The same rule for the developer's email, keyed by the stored report, so
-    // a repeat finds the first row and its key.
+    // After the write and never undoing it: a failed send is in the Notice
+    // ledger, and a repeat finds the first row and its key, so it retries a
+    // failed email and never repeats a sent one.
     try {
       report ??= await prisma.contentReport.findUnique({
         where: { reporterId_messageId: { reporterId: reporter.id, messageId: message.id } },

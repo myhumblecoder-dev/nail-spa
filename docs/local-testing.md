@@ -237,8 +237,28 @@ Springfield", never Yoyo's address. A second identity can redeem the same
 code. `pnpm demo:invite --allow-local --revoke` closes it; add
 `--end-sessions` to also delete every demo account's sessions and device
 tokens (the reviewer's next request answers `401`; Kara, Yoyo and every other
-member stay signed in). A re-seed deletes Yoyo's invites, the demo one with
-them.
+member stay signed in).
+
+For a leaked code, `--remove-demo-accounts` (with `--revoke`; ADR 0115)
+removes every demo account, the seeded `persona_demo` included, and blocks
+its Apple ID. The local run uses `.env.local`'s `IDENTITY_HMAC_KEY`; against
+production it refuses unless the key is given inline.
+
+```bash
+pnpm demo:invite --allow-local --revoke --remove-demo-accounts
+# Removed 2 demo account(s) and cancelled N upcoming demo visit(s); ended … session(s) …
+curl -s localhost:3000/api/v1/me -H "authorization: Bearer $T" -w ' %{http_code}\n'   # 401: signed out
+SI=$(curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
+  -d "{\"identityToken\":\"$(kit apple 001.reviewer)\"}")
+echo "$SI" | jq .me.stage                                                     # "removed", like anyone removed
+```
+
+A report from the reviewer before that is in `/dev/outbox` as one email
+marked "(App Review demo account)", and no push. Kara and Yoyo stay signed
+in. A later `pnpm demo:invite --allow-local` lifts no block: `001.reviewer`
+still lands on the removed screen, and a different identity can redeem the
+new code. `pnpm db:seed` brings `persona_demo` back. A re-seed deletes
+Yoyo's invites, the demo one with them; it does not clear the block list.
 
 **Request to join** (sign in as Nina after a reset, or use `/dev` on the web)
 
@@ -361,7 +381,7 @@ To see the file, start the server with a made-up ten-character ID:
 `{"applinks":{"details":[{"appIDs":["ABCDE12345.dev.myhumblecoder.nailspa"],"components":[{"/":"/i/*",…}]}]}}`.
 Universal links themselves only work on a real domain (architecture §14.6).
 
-**Reporting a message** (App Store guideline 1.2, architecture §8.6, ADR 0113)
+**Reporting a message** (App Store guideline 1.2, architecture §8.6, ADR 0113, ADR 0115)
 
 A client can report Yoyo's messages in her own thread; Yoyo can report any
 client's message. Your own message, a system line, a message in someone
@@ -373,24 +393,26 @@ are Yoyo's to Mia, `msg_mia_2` Mia's.
 signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
 K="authorization: Bearer $(signin persona_l1)"; Y="authorization: Bearer $(signin persona_owner)"
 report() { curl -s -w ' %{http_code}\n' -X POST localhost:3000/api/v1/reports -H "$1" -H 'content-type: application/json' -d "$2"; }
-report "$K" '{"messageId":"msg_kara_2","reason":"offensive"}'  # {"ok":true} 200; Yoyo's push and the developer's email are in the outbox
-report "$K" '{"messageId":"msg_kara_2"}'                       # {"ok":true} 200 again; no second row, push or email
+report "$K" '{"messageId":"msg_kara_2","reason":"offensive"}'  # {"ok":true} 200; the developer's email is in the outbox, and no push
+report "$K" '{"messageId":"msg_kara_2"}'                       # {"ok":true} 200 again; no second row or email
 report "$K" '{"messageId":"msg_kara_1"}'                       # {"error":"not_found"} 404 (her own)
 report "$K" '{"messageId":"msg_mia_1"}'                        # the same 404 (Mia's thread)
 report "$K" '{"messageId":"msg_nope"}'                         # the same 404 (no such message)
 report "$K" '{"messageId":"msg_kara_2","reason":"rude"}'       # 400 invalid_report: reason is offensive|harassment|spam|other
 report "$Y" '{"messageId":"msg_mia_2","reason":"harassment"}'  # {"ok":true} 200: recorded, nobody pushed
 report "$Y" '{"messageId":"msg_mia_1"}'                        # 404 (her own)
-curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq '.entries[] | select(.body | startswith("Message reported"))'
-# → "Message reported: Kara reported one of your messages. Tap to see it.", route /owner/threads/persona_l1
+curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq '.entries | length'
+# → 0: Yoyo is not pushed about a client's report (ADR 0115)
 curl -s 'localhost:3000/api/dev/outbox?to=myhumblecoder@gmail.com' | jq -r '.entries[] | select(.kind == "email") | .key, .body'
 # → one entry, key report-email:<reportId>: "Nail Spa: a client reported a message (report <id>)", then
 #   Report, Message, "Reporter: client, Kara", Reason, Time (studio time and UTC), "Thread: /owner/threads/persona_l1".
 #   Never the message text. Yoyo's own report adds no email.
 ```
 
-Kara's report is also emailed to the developer at `SUPPORT_EMAIL`
-(`src/lib/contact.ts`, ADR 0114). Locally the fake email provider sends
+Kara's report goes to the developer by email only, at `SUPPORT_EMAIL`
+(`src/lib/contact.ts`, ADR 0114, ADR 0115); Yoyo is not pushed. The demo
+account's report is emailed too, with "(App Review demo account)" in the
+subject and the first line. Locally the fake email provider sends
 nothing: the email is an outbox entry of kind `email` to that address, and
 its `Notice` is `report-email:<reportId>` (channel `email`). The key is the
 report row's, so after a re-seed a new report emails again. Never set
@@ -400,11 +422,10 @@ The rows in `ContentReport` (`pnpm exec prisma studio`) are the lasting
 record, and what the developer reads in production (architecture §8.6). The
 server log also shows one `[reports] content report <id> on message <id> by
 client|owner` line per new report (ids only, no text or names), but logs
-expire. Kara's push is the `Notice` `message-report:msg_kara_2:persona_l1`.
+expire.
 More than 20 reports in a day from one person answer `429 too_many_reports`,
-whatever the message. A re-seed deletes the personas' messages, with them
-their reports, and the `message-report:*` notices, so the same report pushes
-Yoyo again.
+whatever the message. A re-seed deletes the personas' messages, and with
+them their reports.
 Blocking an abusive client is removal (client detail › **Remove client**).
 
 ## 4. Time travel and cron jobs

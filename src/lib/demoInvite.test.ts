@@ -1,12 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { prisma } from '@/lib/db'
 import { hashCode } from '@/lib/codes'
+import { getSettings } from '@/lib/settings'
+import { cancelForRemoval } from '@/lib/bookingService'
+import { identityHmac } from '@/lib/blocklist'
 import {
   DEMO_INVITE_DAYS,
+  demoBlockKey,
   demoInviteTarget,
   endDemoSessions,
   parseDemoInviteArgs,
   provisionDemoInvite,
+  removeDemoAccounts,
   revokeDemoInvites,
 } from './demoInvite'
 
@@ -18,6 +23,8 @@ vi.mock('@/lib/db', () => ({
     deviceToken: { deleteMany: vi.fn() },
   },
 }))
+vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
+vi.mock('@/lib/bookingService', () => ({ cancelForRemoval: vi.fn() }))
 vi.mock('@/lib/codes', async (orig) => ({
   ...(await orig<typeof import('@/lib/codes')>()),
   newCode: vi.fn(() => 'DEMOCODE00000000000000'),
@@ -29,7 +36,14 @@ const DAY = 24 * 60 * 60 * 1000
 
 describe('parseDemoInviteArgs', () => {
   it('defaults to a fresh demo invite for 30 days, local databases refused', () => {
-    expect(parseDemoInviteArgs([])).toEqual({ ok: true, allowLocal: false, revoke: false, endSessions: false, days: DEMO_INVITE_DAYS })
+    expect(parseDemoInviteArgs([])).toEqual({
+      ok: true,
+      allowLocal: false,
+      revoke: false,
+      endSessions: false,
+      removeDemoAccounts: false,
+      days: DEMO_INVITE_DAYS,
+    })
     expect(DEMO_INVITE_DAYS).toBe(30)
   })
 
@@ -39,6 +53,7 @@ describe('parseDemoInviteArgs', () => {
       allowLocal: true,
       revoke: false,
       endSessions: false,
+      removeDemoAccounts: false,
       days: 14,
     })
     expect(parseDemoInviteArgs(['--revoke'])).toMatchObject({ ok: true, revoke: true, endSessions: false })
@@ -60,6 +75,29 @@ describe('parseDemoInviteArgs', () => {
   it('refuses --end-sessions without --revoke', () => {
     expect(parseDemoInviteArgs(['--end-sessions'])).toMatchObject({ ok: false, error: expect.stringContaining('--revoke') })
     expect(parseDemoInviteArgs(['--end-sessions', '--days', '7'])).toMatchObject({ ok: false })
+  })
+
+  // Issue #168: a leaked code's accounts can be shut out for good.
+  it('reads --remove-demo-accounts with --revoke, in either order', () => {
+    expect(parseDemoInviteArgs(['--revoke', '--remove-demo-accounts'])).toMatchObject({
+      ok: true,
+      revoke: true,
+      removeDemoAccounts: true,
+    })
+    expect(parseDemoInviteArgs(['--remove-demo-accounts', '--allow-local', '--revoke'])).toMatchObject({
+      ok: true,
+      revoke: true,
+      removeDemoAccounts: true,
+      allowLocal: true,
+    })
+  })
+
+  // Removing the demo accounts while printing a fresh code would hand the
+  // next reviewer a door into nothing but a new account: it is a leak
+  // response, and goes only with closing the door.
+  it('refuses --remove-demo-accounts without --revoke', () => {
+    expect(parseDemoInviteArgs(['--remove-demo-accounts'])).toMatchObject({ ok: false, error: expect.stringContaining('--revoke') })
+    expect(parseDemoInviteArgs(['--remove-demo-accounts', '--days', '7'])).toMatchObject({ ok: false })
   })
 
   it.each([['--days'], ['--days', '0'], ['--days', '91'], ['--days', '2.5'], ['--days', 'ten'], ['--force'], ['prod']])(
@@ -99,6 +137,30 @@ describe('demoInviteTarget', () => {
     for (const url of [undefined, '', 'not a url']) {
       expect(demoInviteTarget(url, true)).toMatchObject({ ok: false })
     }
+  })
+})
+
+// The block list is an HMAC under IDENTITY_HMAC_KEY (ADR 0039). The script
+// loads .env.local before it runs, so against production a forgotten inline
+// key would hash under the local one and block nothing that production checks.
+describe('demoBlockKey (issue #168)', () => {
+  it('a local database may use the key from .env.local', () => {
+    expect(demoBlockKey({ local: true, inlineKey: undefined, loadedKey: 'dev-key' })).toEqual({ ok: true })
+  })
+
+  it('a remote database needs the key given inline, not one read from a file', () => {
+    const result = demoBlockKey({ local: false, inlineKey: undefined, loadedKey: 'dev-key' })
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('IDENTITY_HMAC_KEY') })
+    expect(demoBlockKey({ local: false, inlineKey: 'prod-key', loadedKey: 'prod-key' })).toEqual({ ok: true })
+  })
+
+  it('refuses with no key at all, and never prints a key', () => {
+    for (const local of [true, false]) {
+      expect(demoBlockKey({ local, inlineKey: '', loadedKey: '' })).toMatchObject({ ok: false })
+    }
+    expect(JSON.stringify(demoBlockKey({ local: false, inlineKey: undefined, loadedKey: 'dev-key-secret' }))).not.toContain(
+      'dev-key-secret'
+    )
   })
 })
 
@@ -176,5 +238,92 @@ describe('endDemoSessions (issue #160)', () => {
     expect(tx.deviceToken.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { user: { isDemo: true } } })
     expect(db.session.deleteMany).not.toHaveBeenCalled()
     expect(db.deviceToken.deleteMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('removeDemoAccounts (issue #168)', () => {
+  const reviewer = {
+    id: 'persona_demo',
+    name: 'Avery Reviewer',
+    email: 'avery@privaterelay.appleid.com',
+    removedAt: null,
+    accounts: [{ provider: 'apple', providerAccountId: '001.reviewer', email: 'avery@privaterelay.appleid.com' }],
+  }
+  const second = { id: 'u_demo_2', name: null, email: null, removedAt: null, accounts: [{ provider: 'apple', providerAccountId: '002.leaker', email: null }] }
+
+  function runTx(users: (typeof reviewer | typeof second)[]) {
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      user: {
+        findMany: vi.fn().mockResolvedValue(users),
+        updateMany: vi.fn().mockResolvedValue({ count: users.length }),
+      },
+      session: { deleteMany: vi.fn().mockResolvedValue({ count: 3 }) },
+      deviceToken: { deleteMany: vi.fn().mockResolvedValue({ count: 2 }) },
+      blockedIdentity: { createMany: vi.fn().mockResolvedValue({ count: 3 }) },
+    }
+    db.$transaction.mockImplementation((async (fn: (t: typeof tx) => unknown) => fn(tx)) as never)
+    return tx
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.stubEnv('IDENTITY_HMAC_KEY', 'test-identity-key')
+    vi.mocked(getSettings).mockResolvedValue({ timezone: 'America/New_York' } as never)
+    vi.mocked(cancelForRemoval).mockResolvedValue([])
+  })
+
+  it('removes every live demo account, as removal does, in one transaction, and never anyone else', async () => {
+    const tx = runTx([reviewer, second])
+    vi.mocked(cancelForRemoval).mockResolvedValueOnce([{ id: 'bk_1', date: '2026-12-08' }])
+
+    expect(await removeDemoAccounts(NOW)).toEqual({ accounts: 2, cancelled: 1, sessions: 3, devices: 2 })
+
+    // Only demo users not already removed or deleted; isDemo is in every
+    // filter that selects or writes a user.
+    expect(tx.user.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { isDemo: true, status: { in: ['ACTIVE', 'PENDING'] } }, orderBy: { id: 'asc' } })
+    )
+    // Every demo account's row lock (the one their bookings take), taken
+    // before they are read, so a booking or a self-deletion can't commit in
+    // between.
+    expect(tx.$queryRaw).toHaveBeenCalledOnce()
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.user.findMany.mock.invocationCallOrder[0])
+    expect(tx.$queryRaw.mock.calls[0][0].join('?')).toMatch(/WHERE "isDemo" = true .*FOR NO KEY UPDATE/)
+    expect(cancelForRemoval).toHaveBeenCalledWith(tx, { id: 'persona_demo', isDemo: true }, NOW, 'America/New_York')
+    expect(cancelForRemoval).toHaveBeenCalledWith(tx, { id: 'u_demo_2', isDemo: true }, NOW, 'America/New_York')
+    expect(tx.user.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { id: { in: ['persona_demo', 'u_demo_2'] }, isDemo: true, status: { in: ['ACTIVE', 'PENDING'] } },
+      data: { status: 'REMOVED', removedAt: NOW },
+    })
+    expect(tx.session.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { user: { isDemo: true } } })
+    expect(tx.deviceToken.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { user: { isDemo: true } } })
+    // Nothing outside the transaction.
+    expect(db.session.deleteMany).not.toHaveBeenCalled()
+    expect(db.deviceToken.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it("blocks each one's Apple sub and email, hashed, with no name for Yoyo's similar-name flag", async () => {
+    const tx = runTx([reviewer, second])
+    await removeDemoAccounts(NOW)
+
+    const rows = tx.blockedIdentity.createMany.mock.calls.flatMap(([arg]) => arg.data)
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { kind: 'apple', valueHmac: identityHmac('apple', '001.reviewer'), name: null },
+        { kind: 'email', valueHmac: identityHmac('email', 'avery@privaterelay.appleid.com'), name: null },
+        { kind: 'apple', valueHmac: identityHmac('apple', '002.leaker'), name: null },
+      ])
+    )
+    expect(rows).toHaveLength(3)
+    expect(JSON.stringify(rows)).not.toMatch(/reviewer|leaker|avery|Avery/)
+    for (const [arg] of tx.blockedIdentity.createMany.mock.calls) expect(arg.skipDuplicates).toBe(true)
+  })
+
+  it('with no demo account left to remove, still signs out any demo session and writes no user', async () => {
+    const tx = runTx([])
+    expect(await removeDemoAccounts(NOW)).toEqual({ accounts: 0, cancelled: 0, sessions: 3, devices: 2 })
+    expect(tx.user.updateMany).not.toHaveBeenCalled()
+    expect(tx.blockedIdentity.createMany).not.toHaveBeenCalled()
   })
 })
