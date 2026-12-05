@@ -114,6 +114,7 @@ describe('noticeKey', () => {
 
   it('a message is sent once, whichever side wrote it (ADR 0093)', () => {
     expect(noticeKey.message('msg_1')).toBe('message:msg_1')
+    expect(noticeKey.messageReport('msg_1', 'u1')).toBe('message-report:msg_1:u1')
   })
 
   it('the reminder key includes the visit date (ADR 0071)', () => {

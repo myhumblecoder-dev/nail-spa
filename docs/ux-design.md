@@ -399,6 +399,7 @@ Removed clients drop out of the client list into a collapsed "Removed" section (
 | New booking / changed booking | Owner | Calendar › that day |
 | Cancellation | Owner | Calendar › that day (now open) |
 | New message | Owner | Messages › that thread |
+| Message reported | Owner | Messages › that thread |
 | End-of-day unpaid nudge | Owner | Today, scrolled to "Needs you" |
 | Evening briefing | Owner | Today (tomorrow preview expanded) |
 | Booking confirmed / changed / cancelled by you | Client | Visit tab |
@@ -479,6 +480,7 @@ Address appears **only** behind **Show address** in its window (§4.11). Never i
 | Changed (owner) | Booking moved | `Jamie moved to Fri 5 Dec, 11:00am` |
 | Cancellation (owner) | Cancelled | `Jamie cancelled Thu 4 Dec. That day's open again.` |
 | Message (owner) | Jamie Ortiz | first 100 chars of message |
+| Message reported (owner) | Message reported | `Jamie reported one of your messages. Tap to see it.` (never the message) |
 | Briefing (owner, ~7pm) | Tomorrow | `Jamie at 10:30am — Gel manicure. 1 note.` / `No one booked tomorrow.` |
 | Unpaid nudge (owner, 6pm) | Payment | `Did Jamie pay today? Tap to mark it.` |
 | Booking confirmed (client) | You're booked | `Thu 4 Dec, 10:30am · Gel manicure` |

@@ -1,0 +1,101 @@
+/**
+ * Reports against the local Docker Postgres (`pnpm test:db`, ADR 0113): one
+ * row per reporter and message, enforced by the unique pair; the scoping of
+ * who may report what; and that a report goes with its message when an
+ * account deletion wipes the thread.
+ *
+ * Shares the database with other work: it makes its own clients and
+ * messages and removes exactly what it made. The client's report pushes the
+ * seeded owner through the fake provider. Needs `pnpm db:seed`.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { config } from 'dotenv'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+config({ path: join(root, '.env.local'), quiet: true })
+config({ path: join(root, '.env'), quiet: true })
+
+const { prisma } = await import('@/lib/db')
+const { assertLocalDatabase } = await import('@/lib/localDbGuard')
+const { reportMessage } = await import('@/lib/reports')
+
+const RUN = `dbtest-rep-${process.pid}-${Date.now()}`
+const ann = `${RUN}-ann`
+const bea = `${RUN}-bea`
+const ids = [ann, bea]
+const m = (name: string) => `${RUN}-${name}`
+
+let owner: { id: string; role: 'OWNER'; name: string | null }
+const annAsReporter = { id: ann, role: 'CLIENT' as const, name: 'DB Rep Ann' }
+
+beforeAll(async () => {
+  assertLocalDatabase(process.env.DATABASE_URL)
+  const o = await prisma.user.findFirst({ where: { role: 'OWNER' }, select: { id: true, name: true } })
+  if (!o) throw new Error('needs `pnpm db:seed`: no owner')
+  owner = { id: o.id, role: 'OWNER', name: o.name }
+  await prisma.user.createMany({
+    data: [
+      { id: ann, name: 'DB Rep Ann', role: 'CLIENT', status: 'ACTIVE' },
+      { id: bea, name: 'DB Rep Bea', role: 'CLIENT', status: 'ACTIVE' },
+    ],
+  })
+  await prisma.message.createMany({
+    data: [
+      { id: m('yoyo-to-ann'), clientId: ann, fromOwner: true, body: 'from Yoyo' },
+      { id: m('ann-to-yoyo'), clientId: ann, fromOwner: false, body: 'from Ann' },
+      { id: m('yoyo-to-bea'), clientId: bea, fromOwner: true, body: 'from Yoyo to Bea' },
+      { id: m('system'), clientId: ann, fromOwner: true, system: true, noticeKey: m('notice'), body: 'record line' },
+    ],
+  })
+})
+
+afterAll(async () => {
+  await prisma.notice.deleteMany({ where: { key: { startsWith: 'message-report:', contains: RUN } } })
+  // Cascades: messages, then their reports.
+  await prisma.user.deleteMany({ where: { id: { in: ids } } })
+  await prisma.$disconnect()
+})
+
+const reportsOn = (messageId: string) => prisma.contentReport.findMany({ where: { messageId } })
+
+describe('content reports (Postgres)', () => {
+  it("a client's report is one row, however many times she sends it", async () => {
+    expect(await reportMessage(annAsReporter, { messageId: m('yoyo-to-ann'), reason: 'offensive' })).toEqual({ ok: true })
+    expect(await reportMessage(annAsReporter, { messageId: m('yoyo-to-ann') })).toEqual({ ok: true })
+
+    const rows = await reportsOn(m('yoyo-to-ann'))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ reporterId: ann, reason: 'offensive' })
+    // One push notice for the pair, sent to the seeded owner's fake device.
+    const notice = await prisma.notice.findUnique({ where: { key: `message-report:${m('yoyo-to-ann')}:${ann}` } })
+    expect(notice?.status).toBe('sent')
+  })
+
+  it('the database itself refuses a second row for the same reporter and message', async () => {
+    await expect(
+      prisma.contentReport.create({ data: { reporterId: ann, messageId: m('yoyo-to-ann') } })
+    ).rejects.toMatchObject({ code: 'P2002' })
+  })
+
+  it("refuses another client's thread, her own message and a system line, writing nothing", async () => {
+    for (const id of [m('yoyo-to-bea'), m('ann-to-yoyo'), m('system'), m('no-such-message')]) {
+      expect(await reportMessage(annAsReporter, { messageId: id })).toEqual({ ok: false })
+    }
+    expect(await prisma.contentReport.count({ where: { reporterId: ann, messageId: { not: m('yoyo-to-ann') } } })).toBe(0)
+  })
+
+  it("Yoyo reports a client's message: recorded; her own message is refused", async () => {
+    expect(await reportMessage(owner, { messageId: m('ann-to-yoyo'), reason: 'harassment' })).toEqual({ ok: true })
+    expect(await reportMessage(owner, { messageId: m('yoyo-to-bea') })).toEqual({ ok: false })
+    expect(await reportsOn(m('ann-to-yoyo'))).toEqual([
+      expect.objectContaining({ reporterId: owner.id, reason: 'harassment' }),
+    ])
+  })
+
+  it("goes with the message when the thread is wiped (an account deletion's messages.deleteMany)", async () => {
+    await prisma.message.deleteMany({ where: { clientId: ann } })
+    expect(await prisma.contentReport.count({ where: { messageId: { in: [m('yoyo-to-ann'), m('ann-to-yoyo')] } } })).toBe(0)
+  })
+})

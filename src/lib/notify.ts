@@ -23,6 +23,7 @@
 // | owner_booking_moved          | owner  | yes  | -                  | /owner/calendar/<date>    |
 // | owner_booking_cancelled      | owner  | yes  | -                  | /owner/calendar/<date>    |
 // | owner_new_message            | owner  | yes  | -                  | /owner/threads/<clientId> |
+// | owner_message_reported       | owner  | yes  | -                  | /owner/threads/<clientId> |
 // | owner_briefing               | owner  | yes  | -                  | /owner/briefing/<date>    |
 // | owner_unpaid_nudge           | owner  | yes  | -                  | /owner/today              |
 //
@@ -74,6 +75,8 @@ export type EventData = {
   owner_booking_moved: { clientId: string; clientName: string; date: string; startMinute: number }
   owner_booking_cancelled: { clientId: string; clientName: string; date: string }
   owner_new_message: { clientId: string; clientName: string; text: string }
+  /** `clientName`: the reporter's first name after personName, or "A client" (reports.ts). */
+  owner_message_reported: { clientId: string; clientName: string }
   owner_briefing: { date: string; visit: BriefingVisit | null; notes: number }
   owner_unpaid_nudge: { clientId: string; clientName: string; count: number }
 }
@@ -169,6 +172,12 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
   },
   owner_new_message: {
     push: (_s, d) => copy.ownerMessagePush(d),
+    route: (d) => appRoute.ownerThread(d.clientId),
+    aboutClient: (d) => d.clientId,
+  },
+  // A client reported one of her messages (ADR 0113): the thread is where she sees it.
+  owner_message_reported: {
+    push: (_s, d) => copy.messageReportedPush(d),
     route: (d) => appRoute.ownerThread(d.clientId),
     aboutClient: (d) => d.clientId,
   },

@@ -358,6 +358,39 @@ To see the file, start the server with a made-up ten-character ID:
 `{"applinks":{"details":[{"appIDs":["ABCDE12345.dev.myhumblecoder.nailspa"],"components":[{"/":"/i/*",…}]}]}}`.
 Universal links themselves only work on a real domain (architecture §14.6).
 
+**Reporting a message** (App Store guideline 1.2, architecture §8.6, ADR 0113)
+
+A client can report Yoyo's messages in her own thread; Yoyo can report any
+client's message. Your own message, a system line, a message in someone
+else's thread and a made-up id all get the same `404`. The seeded threads:
+`msg_kara_1`/`_3` are Kara's, `msg_kara_2`/`_4` Yoyo's to Kara; `msg_mia_1`/`_3`
+are Yoyo's to Mia, `msg_mia_2` Mia's.
+
+```bash
+signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
+K="authorization: Bearer $(signin persona_l1)"; Y="authorization: Bearer $(signin persona_owner)"
+report() { curl -s -w ' %{http_code}\n' -X POST localhost:3000/api/v1/reports -H "$1" -H 'content-type: application/json' -d "$2"; }
+report "$K" '{"messageId":"msg_kara_2","reason":"offensive"}'  # {"ok":true} 200; Yoyo's push is in the outbox
+report "$K" '{"messageId":"msg_kara_2"}'                       # {"ok":true} 200 again; no second row, no second push
+report "$K" '{"messageId":"msg_kara_1"}'                       # {"error":"not_found"} 404 (her own)
+report "$K" '{"messageId":"msg_mia_1"}'                        # the same 404 (Mia's thread)
+report "$K" '{"messageId":"msg_nope"}'                         # the same 404 (no such message)
+report "$K" '{"messageId":"msg_kara_2","reason":"rude"}'       # 400 invalid_report: reason is offensive|harassment|spam|other
+report "$Y" '{"messageId":"msg_mia_2","reason":"harassment"}'  # {"ok":true} 200: recorded, nobody pushed
+report "$Y" '{"messageId":"msg_mia_1"}'                        # 404 (her own)
+curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq '.entries[] | select(.body | startswith("Message reported"))'
+# → "Message reported: Kara reported one of your messages. Tap to see it.", route /owner/threads/persona_l1
+```
+
+The server log shows one `[reports] content report <id> on message <id> by
+client|owner` line per new report: ids only, no text or names. The rows are
+in `ContentReport` (`pnpm exec prisma studio`), and Kara's push is the
+`Notice` `message-report:msg_kara_2:persona_l1`. More than 20 reports in a day
+from one person answer `429 too_many_reports`, whatever the message. A
+re-seed deletes the personas' messages and with them their reports, but not
+the `Notice` rows: delete `message-report:%` notices to see the push again.
+Blocking an abusive client is removal (client detail › **Remove client**).
+
 ## 4. Time travel and cron jobs
 
 Scheduled work runs from one route. Call it like Vercel Cron does:

@@ -35,6 +35,7 @@ const push: Record<string, copy.PushCopy> = {
   bookingMoved: copy.bookingMovedPush({ clientName: 'Jamie Ortiz', date: '2026-12-05', startMinute: 660 }),
   ownerCancellation: copy.ownerCancellationPush({ clientName: 'Jamie Ortiz', date: '2026-12-04' }),
   ownerMessage: copy.ownerMessagePush({ clientName: 'Jamie Ortiz', text: 'Running 5 min late' }),
+  messageReported: copy.messageReportedPush({ clientName: 'Jamie' }),
   briefing: copy.briefingPush({ visit: { clientName: 'Jamie Ortiz', startMinute: 630, serviceName: 'Gel manicure' }, notes: 1 }),
   unpaidNudge: copy.unpaidNudgePush({ clientName: 'Jamie Ortiz', count: 1 }),
   reminder: copy.reminderPush(studio, { startMinute: 630, serviceName: 'Gel manicure' }),
@@ -113,6 +114,7 @@ describe('push copy (ux-design §6.2)', () => {
     expect(push.bookingMoved).toEqual({ title: 'Booking moved', body: 'Jamie moved to Sat 5 Dec, 11:00am' })
     expect(push.ownerCancellation).toEqual({ title: 'Cancelled', body: "Jamie cancelled Fri 4 Dec. That day's open again." })
     expect(push.ownerMessage).toEqual({ title: 'Jamie Ortiz', body: 'Running 5 min late' })
+    expect(push.messageReported).toEqual({ title: 'Message reported', body: 'Jamie reported one of your messages. Tap to see it.' })
     expect(push.briefing).toEqual({ title: 'Tomorrow', body: 'Jamie at 10:30am — Gel manicure. 1 note.' })
     expect(push.unpaidNudge).toEqual({ title: 'Payment', body: 'Did Jamie pay today? Tap to mark it.' })
     expect(push.reminder).toEqual({ title: 'See you tomorrow', body: '10:30am · Gel manicure. The address is in the app.' })
