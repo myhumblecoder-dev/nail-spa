@@ -73,6 +73,40 @@ final class AddressRevealTests: XCTestCase {
         XCTAssertEqual(reveal.state(for: "bk_2"), .shown(home))
     }
 
+    /// A reload that drops a booking while its fetch is in flight (the visit
+    /// was cancelled meanwhile): the late answer must not bring the address
+    /// back for a booking the server no longer offers it for (I4 review).
+    func testAFetchForADroppedBookingThatAnswersAfterKeepIsDropped() async {
+        var release: CheckedContinuation<Void, Never>?
+        let reveal = AddressReveal { _ in
+            await withCheckedContinuation { release = $0 }
+            return self.home
+        }
+        let tap = Task { await reveal.show("bk_1") }
+        while release == nil { await Task.yield() }
+
+        reveal.keep(only: ["bk_2"])
+        release?.resume()
+        await tap.value
+        XCTAssertNil(reveal.state(for: "bk_1"))
+    }
+
+    /// The same reload must not strand a booking it keeps: its fetch still lands.
+    func testAFetchForAKeptBookingStillLandsAfterKeep() async {
+        var release: CheckedContinuation<Void, Never>?
+        let reveal = AddressReveal { _ in
+            await withCheckedContinuation { release = $0 }
+            return self.home
+        }
+        let tap = Task { await reveal.show("bk_1") }
+        while release == nil { await Task.yield() }
+
+        reveal.keep(only: ["bk_1"])
+        release?.resume()
+        await tap.value
+        XCTAssertEqual(reveal.state(for: "bk_1"), .shown(home))
+    }
+
     /// ux-design §6.3: one line that says only what the person can do.
     func testUnavailableCopyRevealsNothing() {
         XCTAssertEqual(

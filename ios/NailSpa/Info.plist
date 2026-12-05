@@ -27,6 +27,12 @@
 	     cannot reach a Release build (architecture §14.2). -->
 	<key>NSApiBaseURL</key>
 	<string>$(API_BASE_URL)</string>
+	<!-- The same APS_ENVIRONMENT the aps-environment entitlement is set from
+	     (project.yml), so the app reports the APNs environment its token
+	     belongs to: development → sandbox, production → production
+	     (APNsEnvironment, ADR 0112). -->
+	<key>NailSpaAPSEnvironment</key>
+	<string>$(APS_ENVIRONMENT)</string>
 	<!-- Without this every App Store Connect upload stops to ask the
 	     export-compliance question. The app uses only HTTPS, which is exempt. -->
 	<key>ITSAppUsesNonExemptEncryption</key>

@@ -22,7 +22,7 @@ final class RescheduleCancelUITests: XCTestCase {
 
     private func launch(as persona: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestPersona", persona, "-APIBaseURL", baseURL]
+        app.launchArguments = ["-UITestPersona", persona, "-APIBaseURL", baseURL] + UITestApp.allowNotifications
         app.launch()
         return app
     }

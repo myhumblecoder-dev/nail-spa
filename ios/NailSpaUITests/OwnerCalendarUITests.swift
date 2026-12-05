@@ -143,7 +143,7 @@ final class OwnerCalendarUITests: XCTestCase {
         }
 
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestPersona", "persona_owner", "-APIBaseURL", baseURL]
+        app.launchArguments = ["-UITestPersona", "persona_owner", "-APIBaseURL", baseURL] + UITestApp.allowNotifications
         // TZ sets the app's TimeZone.current, as the phone's own zone would.
         app.launchEnvironment["TZ"] = phoneZone
         app.launch()
@@ -204,7 +204,7 @@ final class OwnerCalendarUITests: XCTestCase {
 
     private func launchAsOwner() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-UITestPersona", "persona_owner", "-APIBaseURL", baseURL]
+        app.launchArguments = ["-UITestPersona", "persona_owner", "-APIBaseURL", baseURL] + UITestApp.allowNotifications
         app.launch()
         return app
     }

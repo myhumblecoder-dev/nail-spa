@@ -13,11 +13,24 @@ enum UITestApp {
 
     static let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
+    /// The Debug stand-in for iOS's notification permission, set to allowed
+    /// (DevPushSystem). Every launch passes it unless a test is about the
+    /// permission itself: an admitted person is asked at once (ADR 0110 Q8),
+    /// and a real system prompt over the app would block every tap after it.
+    static let allowNotifications = ["-UITestNotifications", "authorized"]
+
     /// Signs in as `persona`, or, with nil, starts signed out: the session
     /// lives in the Keychain, which outlives the app between tests, so a test
     /// without a persona must clear it (`-UITestResetSession`) or it would
     /// pass or fail depending on which test ran before it.
-    static func launch(as persona: String?, extraArguments: [String] = []) -> XCUIApplication {
+    ///
+    /// `notifications` is the permission the app sees, through the Debug
+    /// stand-in (`-UITestNotifications`, DevPushSystem): allowed by default,
+    /// so no test meets a system prompt or the "Notifications are off"
+    /// banner it didn't ask for. Nil uses iOS's own (PushRouteUITests).
+    static func launch(
+        as persona: String?, extraArguments: [String] = [], notifications: String? = "authorized"
+    ) -> XCUIApplication {
         let app = XCUIApplication()
         var arguments = ["-APIBaseURL", baseURL]
         if let persona {
@@ -25,6 +38,7 @@ enum UITestApp {
         } else {
             arguments.append("-UITestResetSession")
         }
+        if let notifications { arguments += ["-UITestNotifications", notifications] }
         app.launchArguments = arguments + extraArguments
         app.launch()
         return app
@@ -35,13 +49,13 @@ enum UITestApp {
     /// (Debug-only `-DevAppleIdentityToken`, #144).
     /// Apple's first-authorisation name goes along (`-DevAppleFullName`), as
     /// the sheet would hand it over; the server keeps the first one it gets.
-    static func launch(as person: UITestNewcomer) throws -> XCUIApplication {
+    static func launch(as person: UITestNewcomer, notifications: [String] = allowNotifications) throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = [
             "-APIBaseURL", baseURL,
             "-DevAppleIdentityToken", try person.appleIdentityToken(),
             "-DevAppleFullName", person.name,
-        ]
+        ] + notifications
         app.launch()
         return app
     }

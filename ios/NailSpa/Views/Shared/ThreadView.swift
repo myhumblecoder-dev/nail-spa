@@ -95,11 +95,15 @@ struct ThreadView: View {
                         .accessibilityIdentifier("thread.loadOlder")
                     }
                     ForEach(state.messages) { message in
-                        MessageBubble(
-                            text: message.body,
-                            mine: store.isMine(message),
-                            time: MessageTime.label(message.createdAt, in: store.calendar)
-                        )
+                        let time = MessageTime.label(message.createdAt, in: store.calendar)
+                        Group {
+                            switch store.row(message) {
+                            case .notice:
+                                SystemLine(text: message.body, time: time)
+                            case .mine, .theirs:
+                                MessageBubble(text: message.body, mine: store.row(message) == .mine, time: time)
+                            }
+                        }
                         .id(message.id)
                     }
                     ForEach(state.outgoing) { pending in

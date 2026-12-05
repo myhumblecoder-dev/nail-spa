@@ -75,11 +75,14 @@ final class PushRouteUITests: XCTestCase {
 
     /// Grants notification permission so the harness's push shows a banner.
     /// Runs before the push is sent; harmless once permission is granted.
+    /// iOS's own permission, not the stand-in: Yoyo is admitted, so the app
+    /// asks at launch (ADR 0110 Q8), the shipping prompt, which this taps.
     func testAllowNotifications() {
-        let app = UITestApp.launch(as: "persona_owner", extraArguments: ["-UITestAllowNotifications"])
+        let app = UITestApp.launch(as: "persona_owner", notifications: nil)
         let allow = UITestApp.springboard.buttons["Allow"]
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        if allow.waitForExistence(timeout: 10) { allow.tap() }
         assertTabSelected(app, "Today")
+        XCTAssertFalse(app.descendants(matching: .any)["notifications.off"].exists, "allowed, yet the banner shows")
     }
 
     func testTappingAPushOpensItsRoute() throws {

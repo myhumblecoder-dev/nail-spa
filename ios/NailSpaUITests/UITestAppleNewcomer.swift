@@ -46,7 +46,7 @@ extension UITestApp {
             "-DevAppleIdentityToken", try person.appleIdentityToken(),
         ]
         if let appleFullName { arguments += ["-DevAppleFullName", appleFullName] }
-        app.launchArguments = arguments
+        app.launchArguments = arguments + allowNotifications
         app.launch()
         return app
     }

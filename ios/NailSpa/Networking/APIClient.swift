@@ -48,8 +48,17 @@ final class APIClient {
     }
 
     /// Revokes this session on the server only; other devices stay signed in.
-    func signOut() async throws {
-        let _: Ack = try await send("/api/v1/auth/signout", method: "POST")
+    /// With `deviceToken`, this phone's push token leaves the account too, so
+    /// whoever signs in next on it is not sent this person's pushes (ADR 0112).
+    func signOut(deviceToken: String? = nil) async throws {
+        // No token yet (APNs never answered): the bare call, as before.
+        var body: (any Encodable)?
+        if let deviceToken { body = SignOutBody(deviceToken: deviceToken) }
+        let _: Ack = try await send("/api/v1/auth/signout", method: "POST", body: body)
+    }
+
+    private struct SignOutBody: Encodable {
+        let deviceToken: String
     }
 
     // MARK: - Booking (architecture §4)

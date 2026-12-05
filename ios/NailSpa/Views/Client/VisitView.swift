@@ -43,6 +43,7 @@ struct VisitView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                NotificationsOffBanner()
                 // Just admitted through an invite (ux-design §4.1).
                 if appState.invite.showsWelcome {
                     WelcomeCard { appState.dismissInviteWelcome() }

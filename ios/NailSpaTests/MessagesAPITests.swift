@@ -67,6 +67,20 @@ final class MessagesAPITests: XCTestCase {
         XCTAssertFalse(page.hasMore)
     }
 
+    /// The in-app record (ADR 0110 Q7): a system line says so. A build that
+    /// predates the field, or a server that leaves it out, reads it as a
+    /// person's message.
+    func testSystemLinesDecodeAndAMissingFlagIsAPersonsMessage() async throws {
+        respond(200, """
+        {"messages":[{"id":"m1","body":"Welcome! You can book your first visit now.","fromOwner":true,"system":true,"createdAt":"2026-12-01T12:00:00.000Z"},
+                     {"id":"m2","body":"Hi Yoyo!","fromOwner":false,"system":false,"createdAt":"2026-12-01T13:00:00.000Z"},
+                     {"id":"m3","body":"See you!","fromOwner":true,"createdAt":"2026-12-01T14:00:00.000Z"}],
+         "hasMore":false}
+        """)
+        let page = try await client.myThread()
+        XCTAssertEqual(page.messages.map(\.system), [true, false, false])
+    }
+
     func testOlderPagesAskBeforeTheOldestId() async throws {
         respond(200, #"{"messages":[],"hasMore":false}"#)
         _ = try await client.myThread(before: "msg_kara_1")

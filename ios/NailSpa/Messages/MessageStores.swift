@@ -42,6 +42,23 @@ final class ThreadStore {
 
     var calendar: StudioCalendar { StudioCalendar(timeZone: studio?.timezone ?? StudioCalendar.defaultZone) }
 
+    /// How a message sits in the thread.
+    enum Row: Equatable {
+        /// A bubble on the right.
+        case mine
+        /// A bubble on the left.
+        case theirs
+        /// A system line: centred, in both roles' threads (ux-design §6.1).
+        case notice
+    }
+
+    func row(_ message: Message) -> Row {
+        // Checked first: the server marks system lines fromOwner, and Yoyo
+        // must not see them as her own bubbles, nor a client as hers.
+        if message.system { return .notice }
+        return isMine(message) ? .mine : .theirs
+    }
+
     /// Whose bubbles sit on the right: the signed-in side's.
     func isMine(_ message: Message) -> Bool {
         switch ref {

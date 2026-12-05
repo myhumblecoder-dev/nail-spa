@@ -224,7 +224,8 @@ final class InviteRedeemStateTests: XCTestCase {
         config.protocolClasses = [StubURLProtocol.self]
         store = InMemoryTokenStore(token: "tok")
         state = AppState(
-            baseURL: URL(string: "http://localhost:3000")!, tokenStore: store, session: URLSession(configuration: config)
+            baseURL: URL(string: "http://localhost:3000")!, tokenStore: store, session: URLSession(configuration: config),
+            push: FakePushSystem()
         )
         let routes = routes
         StubURLProtocol.handler = { request in
