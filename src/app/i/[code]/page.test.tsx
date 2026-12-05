@@ -70,4 +70,18 @@ describe('/i/[code] — invite link without the app (ux §4.1)', () => {
     )
     expect(metadata.referrer).toBe('no-referrer')
   })
+
+  // ADR 0110: no web joining. Whatever the preview says, the only thing to do
+  // here is get the app; there is nothing to fill in, submit or sign in to.
+  it.each([
+    ['a usable invite', { valid: true, inviterFirstName: 'Kara' }],
+    ['an unusable one', { valid: false }],
+  ] as const)('%s offers only "Get the app": no form, field, button or sign-in', async (_, result) => {
+    preview.mockResolvedValue(result)
+    const { container } = render(await InvitePage(params('DEVINVITE0000000000000')))
+    expect(container.querySelector('form, input, textarea, button')).toBeNull()
+    expect(screen.queryByRole('link', { name: /sign in|join|accept/i })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Download on the App Store' })).toBeInTheDocument()
+    expect(container.textContent).not.toMatch(/google|android|by text|\bSMS\b/i)
+  })
 })

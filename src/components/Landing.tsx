@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { AppStoreBadge } from '@/components/AppStoreBadge'
 import { StudioMark } from '@/components/StudioMark'
 
-// The website is a landing page for the iOS app (ADR 0091). Every public page
+// The website is a landing page for the iOS app (ADR 0091, ADR 0110). Every public page
 // shares this frame: the studio's name and mark, a footer with the pages
 // Apple requires, and soft accent shapes behind it (tokens only, ADR 0072).
 
@@ -138,11 +138,11 @@ export function stepsFor(studioName: string): Step[] {
   return [
     {
       title: 'A friend invites you',
-      body: 'Every client is a friend of a friend. When someone invites you, a personal link arrives by text.',
+      body: 'Every client is a friend of a friend. When someone invites you, they send you a personal link.',
     },
     {
       title: 'Get the app',
-      body: `Download ${studioName} for iPhone, sign in with Apple or Google, and confirm your number.`,
+      body: `Download ${studioName} for iPhone and sign in with Apple.`,
     },
     {
       title: 'Book your visit',

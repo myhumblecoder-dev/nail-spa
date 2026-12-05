@@ -6,31 +6,31 @@ afterEach(() => vi.unstubAllEnvs())
 describe('link', () => {
   it('joins LINK_BASE and a path for the dev scheme without a third slash', () => {
     vi.stubEnv('LINK_BASE', 'nailspa://')
-    expect(link('/m/conf_1')).toBe('nailspa://m/conf_1')
+    expect(link('/i/ABC')).toBe('nailspa://i/ABC')
   })
 
   it('joins an https base with or without a trailing slash', () => {
     vi.stubEnv('LINK_BASE', 'https://nails.example.com')
-    expect(link('/bookings/bk_1')).toBe('https://nails.example.com/bookings/bk_1')
+    expect(link('/i/ABC')).toBe('https://nails.example.com/i/ABC')
     vi.stubEnv('LINK_BASE', 'https://nails.example.com/')
-    expect(link('/bookings/bk_1')).toBe('https://nails.example.com/bookings/bk_1')
+    expect(link('/i/ABC')).toBe('https://nails.example.com/i/ABC')
   })
 
   it('falls back to APP_URL when LINK_BASE is unset', () => {
     vi.stubEnv('LINK_BASE', '')
     vi.stubEnv('APP_URL', 'https://nails.example.com')
-    expect(link('/book')).toBe('https://nails.example.com/book')
+    expect(link('/i/ABC')).toBe('https://nails.example.com/i/ABC')
   })
 
   it('refuses a path that is not absolute, so a typo cannot build a broken link', () => {
     vi.stubEnv('LINK_BASE', 'nailspa://')
-    expect(() => link('book')).toThrow()
+    expect(() => link('i/ABC')).toThrow()
   })
 
-  it('throws when neither LINK_BASE nor APP_URL is set rather than texting a bare path', () => {
+  it('throws when neither LINK_BASE nor APP_URL is set rather than sharing a bare path', () => {
     vi.stubEnv('LINK_BASE', '')
     vi.stubEnv('APP_URL', '')
-    expect(() => link('/book')).toThrow()
+    expect(() => link('/i/ABC')).toThrow()
   })
 })
 
@@ -64,11 +64,12 @@ describe('appRoute', () => {
 })
 
 describe('webPath', () => {
-  it('has the website paths texts link to', () => {
+  it('is the invite link only: the one website path that opens the app (ADR 0110)', () => {
+    expect(Object.keys(webPath)).toEqual(['invite'])
     expect(webPath.invite('ABC')).toBe('/i/ABC')
-    expect(webPath.memberConfirmation('conf_1')).toBe('/m/conf_1')
-    expect(webPath.book).toBe('/book')
-    expect(webPath.booking('bk_1')).toBe('/bookings/bk_1')
-    expect(webPath.messages).toBe('/messages')
+  })
+
+  it('encodes the code so it stays one path segment', () => {
+    expect(webPath.invite('a/b')).toBe('/i/a%2Fb')
   })
 })

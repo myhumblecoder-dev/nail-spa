@@ -99,9 +99,13 @@ but no page reads a session. Public pages, and nothing else:
   It sets `no-referrer`.
 - `/privacy`, `/terms`, `/support`: placeholder text pages (`LegalPage`)
   until the owner's final wording; `/terms` shows the live studio terms.
-- `/.well-known/apple-app-site-association`: the AASA file, `/i/*` only.
+- `/.well-known/apple-app-site-association`: the AASA file, `/i/*` only,
+  for the app ID `<APNS_TEAM_ID>.dev.myhumblecoder.nailspa` (`src/lib/aasa.ts`).
+  While `APNS_TEAM_ID` is unset or not a ten-character team ID it answers a
+  bare `404`: no file beats a file naming the wrong app, which iOS would cache.
 
-`/m/[id]` is deleted: no text links to a confirmation any more (§9).
+`/m/[id]` is deleted: no text links to a confirmation any more (§9), and
+`links.webPath` holds only `invite`.
 - Components: `SiteFrame` / `Landing` / `HowItWorks` (`src/components/Landing.tsx`),
   `StudioMark`, `AppStoreBadge`, `LegalPage`. Names come from Settings through
   `src/lib/studioNames.ts`, which falls back to the schema defaults if
@@ -1027,7 +1031,7 @@ Revisit if an iOS-only costly endpoint ever appears.
 | `AUTH_SECRET` | Rotatable. Reserved for signing web OAuth state cookies; no code uses it while there is no web sign-in (per ADR 0110). |
 | `IDENTITY_HMAC_KEY` | Block list. **Never rotate.** |
 | `CRON_SECRET` | Vercel sends it as the cron bearer. |
-| `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). |
+| `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). `APNS_TEAM_ID` also names the app in the AASA file (§10.4). |
 | `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`; client = `AUTH_APPLE_BUNDLE_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5, `src/lib/providers/appleRevoke.ts`). Missing in production: each deletion still succeeds and records the revoke as `failed` / `not_configured`. |
 
 Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
@@ -1204,7 +1208,9 @@ whichever comes first) and shows a "Notifications are off" banner while they are
 
 - Universal links on `https://<domain>/i/*` (invite) only, via
   `/.well-known/apple-app-site-association` served by a Next route with
-  `Content-Type: application/json`. There is no `/m/*`.
+  `Content-Type: application/json`. The app ID is
+  `<APNS_TEAM_ID>.dev.myhumblecoder.nailspa`; without a valid `APNS_TEAM_ID`
+  the route answers `404`. There is no `/m/*`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
   signed-out holds the code through sign-in and terms, then redeems.
   The Router hands the code to `AppState` (`InviteFlow`), which holds it in
@@ -1403,7 +1409,7 @@ nail-spa/
 │       ├── db.ts  apiAuth.ts  identity.ts  signIn.ts  nativeSignIn.ts
 │       ├── membership.ts  invites.ts  joinRequests.ts  nameMatch.ts  blocklist.ts
 │       ├── booking.ts  availability.ts  studioTime.ts  settings.ts  addressWindow.ts
-│       ├── notify.ts  notices.ts  copy.ts  links.ts  push.ts  devices.ts
+│       ├── notify.ts  notices.ts  copy.ts  links.ts  aasa.ts  push.ts  devices.ts
 │       ├── ai.ts  rateLimit.ts  dto.ts  clock.ts  devTools.ts
 │       ├── providers/              push, llm, appleRevoke: real + fake (§14.5)
 │       └── *.test.ts               beside the code they test

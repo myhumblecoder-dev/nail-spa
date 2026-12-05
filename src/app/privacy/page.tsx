@@ -16,7 +16,11 @@ export default async function PrivacyPage() {
       <section className="flex flex-col gap-2">
         <h2>What we keep</h2>
         <ul>
-          <li>Your name, mobile number and the Apple or Google account you sign in with.</li>
+          <li>
+            Your name, the Apple account you sign in with, and the email Apple shares with us (which may be a private
+            relay address).
+          </li>
+          <li>A notification token for your iPhone, so the app can send you notifications.</li>
           <li>Your visits, payments marked by {ownerName}, and messages with {ownerName}.</li>
           <li>If you ask to join: the names you give and the answers of the people you name.</li>
         </ul>
@@ -24,8 +28,9 @@ export default async function PrivacyPage() {
       <section className="flex flex-col gap-2">
         <h2>What we never share</h2>
         <p>
-          {studioName} is invite-only and private. Clients never see other clients, who invited whom, or the
-          studio&apos;s address in the app; the address is sent by text the day before a visit.
+          {studioName} is invite-only and private. Clients never see other clients or who invited whom. The
+          studio&apos;s address is shown only in the app, to a client with a confirmed visit, from 5pm the day before
+          the visit until the end of that day. It is never put in a notification.
         </p>
       </section>
       <section className="flex flex-col gap-2">

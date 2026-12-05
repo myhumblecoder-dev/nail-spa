@@ -1,11 +1,12 @@
-// Links in texts and routes in pushes (architecture §9, ADR 0051).
+// Shared links and push routes (architecture §9, §10.4, ADR 0051, ADR 0110).
 //
 // A push carries an app *route* (a path, never a URL) that the iOS Router
-// opens. A text carries a *link*: the website path of the same shape under
-// LINK_BASE, which is a universal link on iPhone in production and the
-// `nailspa://` scheme in dev so a link copied from the outbox opens the
-// Simulator app (architecture §14.6). Route strings are an API contract with
-// shipped builds: add new ones, never rename.
+// opens. The one *link* is an invite: the website path `/i/<code>` under
+// LINK_BASE, which the inviter shares from the app. It is a universal link on
+// iPhone in production (the AASA lists `/i/*` only) and the `nailspa://`
+// scheme in dev so a link shared from the Simulator opens the app
+// (architecture §14.6). Route strings are an API contract with shipped
+// builds: add new ones, never rename.
 
 const id = (value: string) => encodeURIComponent(value)
 
@@ -39,24 +40,20 @@ export function isAppRoute(route: string): boolean {
   return ROUTE_PATTERNS.some((re) => re.test(route))
 }
 
-/** Website paths that texts link to (ux-design §3.2). */
+/** Website paths a link can point at: the invite only (ux-design §3.2, ADR 0110). */
 export const webPath = {
   invite: (code: string) => `/i/${id(code)}`,
-  memberConfirmation: (confirmationId: string) => `/m/${id(confirmationId)}`,
-  book: '/book',
-  booking: (bookingId: string) => `/bookings/${id(bookingId)}`,
-  messages: '/messages',
 } as const
 
 /**
  * `${LINK_BASE}${path}`, falling back to APP_URL. A base ending in "/" (such as
  * `nailspa://`) takes the path without its leading slash, so the dev scheme
- * reads `nailspa://m/<id>` like architecture §14.6 shows.
+ * reads `nailspa://i/<code>` like architecture §14.6 shows.
  */
 export function link(path: string): string {
   if (!path.startsWith('/')) throw new Error(`link path must start with "/": ${path}`)
   const base = process.env.LINK_BASE?.trim() || process.env.APP_URL?.trim()
-  // A text with a bare path in it is useless to the person who gets it.
-  if (!base) throw new Error('LINK_BASE (or APP_URL) must be set to build links in texts')
+  // A shared bare path is useless to the person who gets it.
+  if (!base) throw new Error('LINK_BASE (or APP_URL) must be set to build links')
   return base.endsWith('/') ? `${base}${path.slice(1)}` : `${base}${path}`
 }
