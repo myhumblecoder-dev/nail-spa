@@ -107,6 +107,29 @@ final class NotificationsUITests: XCTestCase {
         XCTAssertEqual(try pushes(to: token).count, before, "a push reached a phone that signed out")
     }
 
+    /// #161: registered in one launch, signed out in the next before APNs has
+    /// answered (no `-DevDeviceToken`, so it never does). The token kept from
+    /// the first launch goes with the sign-out, so the phone still leaves.
+    func testSigningOutBeforeAPNsAnswersStillTakesThePhoneOff() throws {
+        let token = Self.randomToken()
+        let first = UITestApp.launch(as: "persona_owner", extraArguments: ["-DevDeviceToken", token])
+        assertTabSelected(first, "Today")
+        try waitUntilRegistered(token)
+        first.terminate()
+
+        let app = UITestApp.launch(as: "persona_owner")
+        assertTabSelected(app, "Today")
+        app.tabBars.buttons["Settings"].tap()
+        let signOut = app.buttons["developer.signOut"]
+        XCTAssertTrue(signOut.waitForExistence(timeout: UITestApp.timeout))
+        signOut.tap()
+        XCTAssertTrue(app.staticTexts["Developer: sign in as…"].waitForExistence(timeout: UITestApp.timeout))
+
+        let before = try pushes(to: token).count
+        try nudgeYoyo()
+        XCTAssertEqual(try pushes(to: token).count, before, "a push reached a phone that signed out")
+    }
+
     /// Turned off in Settings: at the next launch the app tells the server,
     /// which stops sending to this phone, and the banner shows.
     func testTurningNotificationsOffTakesThePhoneOff() throws {

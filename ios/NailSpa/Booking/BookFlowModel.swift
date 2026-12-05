@@ -131,8 +131,11 @@ final class BookFlowModel {
     /// (ADR 0046), not its id. Nil if it has been renamed or retired.
     @ObservationIgnored private var currentServiceId: String?
 
-    init(store: VisitStore, changing: Booking? = nil) {
+    @ObservationIgnored private let onNewBooking: @MainActor () -> Void
+
+    init(store: VisitStore, changing: Booking? = nil, onNewBooking: @escaping @MainActor () -> Void = {}) {
         self.store = store
+        self.onNewBooking = onNewBooking
         self.api = store.api
         self.studio = store.studio
         self.changing = changing
@@ -305,6 +308,10 @@ final class BookFlowModel {
                 booking = try await api.book(request)
             }
             screen = .booked(booking)
+            // The first-booking fallback ask (ADR 0110 Q8) follows a booking
+            // the server accepted, so the reminder has somewhere to go. A
+            // move is not a booking: the person was asked when they booked.
+            if changing == nil { onNewBooking() }
             store.visitChanged()
             await store.refresh()
         } catch APIError.server(_, let code, let text) {

@@ -23,10 +23,12 @@
 #      pass against it would prove nothing. It never stops a process it did
 #      not start.
 #   4. Runs NailSpaUITests; the tests launch the app with
-#      `-APIBaseURL <that server>` (TEST_RUNNER_NAILSPA_API_BASE_URL). Two
-#      passes over one build: everything but the push tap, then
-#      scripts/sim-push.sh delivers a push to the same simulator and the
-#      push-tap test runs (TEST_RUNNER_NAILSPA_PUSHED_ROUTE).
+#      `-APIBaseURL <that server>` (TEST_RUNNER_NAILSPA_API_BASE_URL). Three
+#      passes over one build: the notification prompt on a freshly
+#      uninstalled app (TEST_RUNNER_NAILSPA_FRESH_PERMISSION), everything but
+#      the prompt and the push tap, then scripts/sim-push.sh delivers a push
+#      to the same simulator and the push-tap test runs
+#      (TEST_RUNNER_NAILSPA_PUSHED_ROUTE).
 set -euo pipefail
 
 MODE="${1:-unit}"
@@ -63,7 +65,7 @@ stop_server() {
   fi
 }
 
-# The loop that re-sends the push during the push-tap test (step 4b).
+# The loop that re-sends the push during the push-tap test (step 4c).
 PUSHER_PID=""
 stop_pusher() {
   if [ -n "$PUSHER_PID" ]; then
@@ -171,17 +173,29 @@ case "$MODE" in
     XCB=(xcodebuild -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDID"
       CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=)
     PUSH_TEST=NailSpaUITests/PushRouteUITests/testTappingAPushOpensItsRoute
+    ALLOW_TEST=NailSpaUITests/PushRouteUITests/testAllowNotifications
     PUSH_ROUTE=/owner/requests/req_priya
     "${XCB[@]}" build-for-testing
 
-    # 4a. Everything but the push tap. PushRouteUITests/testAllowNotifications
-    # grants notification permission, so the push below shows a banner.
-    # A failure here still lets 4b run, so one run reports both passes.
+    # 4a. The permission prompt, from scratch. Uninstalling the app puts iOS's
+    # notification permission back to "not asked" (the app's data and its
+    # Keychain session go too; the persona signs in again), so the test can
+    # require the prompt: a run where the app stopped asking fails here
+    # instead of passing on a permission an earlier run left behind (#161).
+    # Allowing it is also what lets the push in 4c show a banner.
+    # A failure here still lets the later passes run, so one run reports all.
     STATUS=0
-    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" \
-      "${XCB[@]}" test-without-building -only-testing:NailSpaUITests -skip-testing:"$PUSH_TEST" || STATUS=$?
+    xcrun simctl bootstatus "$UDID" -b >/dev/null || true
+    xcrun simctl uninstall "$UDID" dev.myhumblecoder.nailspa || true
+    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" TEST_RUNNER_NAILSPA_FRESH_PERMISSION=1 \
+      "${XCB[@]}" test-without-building -only-testing:"$ALLOW_TEST" || STATUS=$?
 
-    # 4b. A push only simctl on this Mac can send (ADR 0082). The test opens
+    # 4b. Everything but the prompt and the push tap.
+    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" \
+      "${XCB[@]}" test-without-building -only-testing:NailSpaUITests \
+      -skip-testing:"$ALLOW_TEST" -skip-testing:"$PUSH_TEST" || STATUS=$?
+
+    # 4c. A push only simctl on this Mac can send (ADR 0082). The test opens
     # the app and taps the banner of a push that arrives while it is open,
     # so sim-push.sh repeats every 4 s for as long as the test runs (bounded;
     # the EXIT trap stops it too). A push that cannot be sent fails the run:

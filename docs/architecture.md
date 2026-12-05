@@ -1180,7 +1180,10 @@ and text fallback.
   apnsEnv}` once it has a token (and on every launch: iOS may reissue it),
   `DELETE /api/v1/devices {token}` when the person turns notifications off,
   and `{deviceToken}` with sign-out so the phone stops getting the old
-  account's pushes (§4).
+  account's pushes (§4). That token is this launch's, else the last one the
+  server accepted, kept in `UserDefaults` (a push token is not a secret,
+  ADR 0112) so a sign-out before APNs answers still sends it; it is
+  forgotten once a sign-out carrying it, or its `DELETE`, is confirmed.
 - **Roughly has no tap routing** — no
   `UNUserNotificationCenterDelegate` at all, so every tap just opens the app.
   Here the iOS app sets a delegate at launch, and
@@ -1353,7 +1356,8 @@ whichever comes first) and shows a "Notifications are off" banner while they are
 - `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
   name, email, user content (messages), customer support. No phone number
   (per ADR 0110). Declare
-  `UserDefaults` (`CA92.1`) only if it is used. Must match App Store Connect's
+  `UserDefaults` (`CA92.1`): it holds the push token last registered, for
+  sign-out to send before APNs answers (#161). Must match App Store Connect's
   privacy answers and `/privacy` (Roughly).
 
 ### 10.6 Distribution and App Review
@@ -1802,7 +1806,10 @@ permission in those tests is the Debug-only stand-in
 `-UITestNotifications <authorized|denied|notDetermined>`, with
 `-DevDeviceToken <hex>` for the token a Simulator may never get; every other
 UI test passes `authorized`, so no system prompt sits over it. Only
-`PushRouteUITests/testAllowNotifications` meets iOS's own prompt.
+`PushRouteUITests/testAllowNotifications` meets iOS's own prompt, and it
+fails if the prompt does not show: the script uninstalls the app first, so
+the permission is "not asked" whatever an earlier run left (#161). Run any
+other way, it skips.
 
 The invite tests (S6.3) need people who have not been admitted yet, and
 Nina, the one newcomer persona, belongs to OnboardingUITests and
@@ -1827,8 +1834,11 @@ deleted when the test ends ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstat
    `next dev` with `DEV_AUTH=1` and fakes on `NAILSPA_UI_PORT` (default 3000),
    refusing up front if that port is taken; waits for
    `GET /api/health`; builds once and runs `-only-testing:NailSpaUITests`
-   with that URL (the tests pass it as `-APIBaseURL`) in two passes:
-   everything but the push tap, then `scripts/sim-push.sh` sends a push to
+   with that URL (the tests pass it as `-APIBaseURL`) in three passes:
+   `PushRouteUITests/testAllowNotifications` alone, after `simctl
+   uninstall` has reset the notification permission (it must meet the
+   prompt, and taps Allow); everything but that and the push tap; then
+   `scripts/sim-push.sh` sends a push to
    the same simulator every 4 s while
    `PushRouteUITests/testTappingAPushOpensItsRoute` opens the app as the
    owner and taps the banner of one that arrives while the app is open (a

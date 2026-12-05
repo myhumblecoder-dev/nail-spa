@@ -6,7 +6,8 @@ struct NailSpaApp: App {
     /// finishes, so a tap that launches the app is not lost.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var appState = AppState(
-        baseURL: AppConfig.apiBaseURL, tokenStore: KeychainTokenStore(), push: Self.pushSystem()
+        baseURL: AppConfig.apiBaseURL, tokenStore: KeychainTokenStore(), push: Self.pushSystem(),
+        deviceTokens: UserDefaultsDeviceTokenStore()
     )
     @Environment(\.scenePhase) private var scenePhase
 
