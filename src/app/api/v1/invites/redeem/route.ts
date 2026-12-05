@@ -17,7 +17,8 @@ const NOT_VALID = {
 /**
  * `{code}` → `200 {stage, me}`. Admits the first PENDING redeemer at the
  * inviter's depth + 1, whoever they are (ADR 0110), and pushes Yoyo who
- * joined via whom. An already-admitted member gets the same 200 and nothing
+ * joined via whom; the App Review demo code admits anyone as the demo account,
+ * silently (ADR 0110, Q10). An already-admitted member gets the same 200 and nothing
  * changes. Every failure is one `403 invite_not_valid` (ADR 0037, 0047, 0090).
  */
 export async function POST(request: Request) {

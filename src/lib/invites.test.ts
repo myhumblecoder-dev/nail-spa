@@ -205,6 +205,13 @@ describe('previewInvite', () => {
     }
   })
 
+  // No enumeration (ADR 0037): the demo code answers like any usable link.
+  it('never reads the demo flag, so a demo code previews exactly like any invite', async () => {
+    db.invite.findUnique.mockResolvedValue(withInviter({ demo: true }, { name: 'Yoyo' }) as never)
+    expect(JSON.stringify(await previewInvite(CODE, NOW))).toBe('{"valid":true,"inviterFirstName":"Yoyo"}')
+    expect(db.invite.findUnique.mock.calls[0][0].select).not.toHaveProperty('demo')
+  })
+
   it('leaves out the first name when the inviter has none (or an unsafe one)', async () => {
     db.invite.findUnique.mockResolvedValue(withInviter({}, { name: null }) as never)
     expect(await previewInvite(CODE, NOW)).toEqual({ valid: true })
@@ -241,7 +248,7 @@ describe('redeemInvite', () => {
     db.$transaction.mockImplementation((async (fn: (t: typeof mockTx) => unknown) => fn(mockTx)) as never)
     return mockTx
   }
-  const devInvite = { id: 'inv_dev', inviterId: kara.id }
+  const devInvite = { id: 'inv_dev', inviterId: kara.id, demo: false, expiresAt: new Date(NOW.getTime() + 7 * DAY), revokedAt: null }
   const karaActive = [{ id: kara.id, depth: 1, name: 'Kara Lee' }]
 
   it('admits a PENDING, verified, terms-accepted redeemer at inviter depth + 1 in one transaction', async () => {
@@ -250,7 +257,7 @@ describe('redeemInvite', () => {
     expect(await redeemInvite(nina, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'admitted' })
     expect(tx.invite.findUnique).toHaveBeenCalledWith({
       where: { codeHash: hashCode(CODE) },
-      select: { id: true, inviterId: true },
+      select: { id: true, inviterId: true, demo: true, expiresAt: true, revokedAt: true },
     })
     expect(tx.invite.updateMany).toHaveBeenCalledWith({
       where: { id: 'inv_dev', usedAt: null, revokedAt: null, expiresAt: { gt: NOW } },
@@ -360,6 +367,52 @@ describe('redeemInvite', () => {
   it('lets any other database error through', async () => {
     db.$transaction.mockRejectedValue(new Error('connection lost'))
     await expect(redeemInvite(nina, CODE, NOW, CURRENT_TERMS)).rejects.toThrow('connection lost')
+  })
+
+  // ADR 0110, Q10: the App Review demo invite is the one reusable code. It is
+  // never claimed, and whoever redeems it becomes the demo account.
+  describe('the App Review demo invite (ADR 0110, Q10)', () => {
+    const demoInvite = { ...devInvite, id: 'inv_demo', inviterId: yoyo.id, demo: true }
+    const yoyoActive = [{ id: yoyo.id, depth: 0, name: 'Yoyo' }]
+
+    it('admits the redeemer as the demo account, isDemo set in the same transaction, at depth 2 so it can never invite', async () => {
+      const tx = runTx({ invite: demoInvite, inviterRows: yoyoActive })
+
+      expect(await redeemInvite(nina, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'admitted' })
+      expect(tx.user.updateMany).toHaveBeenCalledWith({
+        where: { id: nina.id, status: 'PENDING' },
+        data: { status: 'ACTIVE', depth: 2, invitedById: yoyo.id, joinedVia: 'INVITE', admittedAt: NOW, isDemo: true },
+      })
+      expect(tx.joinRequest.deleteMany).toHaveBeenCalledWith({ where: { requesterId: nina.id } })
+    })
+
+    it('is never claimed, so the next reviewer can redeem it too', async () => {
+      const tx = runTx({ invite: demoInvite, inviterRows: yoyoActive })
+      expect(await redeemInvite(nina, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'admitted' })
+      expect(await redeemInvite({ ...nina, id: 'u_reviewer2' }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'admitted' })
+      expect(tx.invite.updateMany).not.toHaveBeenCalled()
+    })
+
+    it('is invite_not_valid once revoked or expired, writing nothing', async () => {
+      for (const over of [{ revokedAt: NOW }, { expiresAt: NOW }]) {
+        const tx = runTx({ invite: { ...demoInvite, ...over }, inviterRows: yoyoActive })
+        expect(await redeemInvite(nina, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'not_valid' })
+        expect(tx.user.updateMany).not.toHaveBeenCalled()
+      }
+      expect(mockNotifyOwner).not.toHaveBeenCalled()
+    })
+
+    it('never pings Yoyo: App Review joining is not a new member', async () => {
+      runTx({ invite: demoInvite, inviterRows: yoyoActive })
+      await redeemInvite(nina, CODE, NOW, CURRENT_TERMS)
+      expect(mockNotifyOwner).not.toHaveBeenCalled()
+    })
+
+    it('leaves an ACTIVE real member as they are: never turned into the demo account', async () => {
+      const tx = runTx({ invite: demoInvite, inviterRows: yoyoActive })
+      expect(await redeemInvite({ ...nina, id: mia.id, status: 'ACTIVE' }, CODE, NOW, CURRENT_TERMS)).toEqual({ kind: 'already_member' })
+      expect(tx.user.updateMany).not.toHaveBeenCalled()
+    })
   })
 
   describe('the owner hears who joined, and via whom (ADR 0110, Q5)', () => {
