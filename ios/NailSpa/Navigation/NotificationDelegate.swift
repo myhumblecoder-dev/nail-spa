@@ -1,3 +1,4 @@
+import OSLog
 import UIKit
 import UserNotifications
 
@@ -71,4 +72,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = notifications
         return true
     }
+
+    /// APNs answered `registerForRemoteNotifications` (SystemPush): the token
+    /// goes to `PushRegistration`, which tells the server (ADR 0112).
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        MainActor.assumeIsolated { SystemPush.shared.deliver(deviceToken) }
+    }
+
+    /// No token this time (no network, a Simulator without APNs). Nothing to
+    /// undo: the next launch or foreground asks again.
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Self.log.notice("APNs registration failed: \(error.localizedDescription, privacy: .public)")
+    }
+
+    private static let log = Logger(subsystem: "dev.myhumblecoder.nailspa", category: "push")
 }

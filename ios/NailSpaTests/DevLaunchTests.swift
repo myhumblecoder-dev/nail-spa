@@ -23,7 +23,8 @@ final class DevSignInTests: XCTestCase {
         config.protocolClasses = [StubURLProtocol.self]
         let store = InMemoryTokenStore(token: "tok")
         let state = AppState(
-            baseURL: URL(string: "http://localhost:3000")!, tokenStore: store, session: URLSession(configuration: config)
+            baseURL: URL(string: "http://localhost:3000")!, tokenStore: store, session: URLSession(configuration: config),
+            push: FakePushSystem()
         )
         let me = Data(meJSON.utf8)
         StubURLProtocol.handler = { request in

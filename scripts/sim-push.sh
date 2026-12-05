@@ -8,8 +8,8 @@
 #
 # The payload has the same shape the server's apnsPayload() builds
 # (src/lib/providers/apnsPayload.ts): {aps: {alert: {title, body}, sound},
-# route}. The app must have notification permission (Debug:
-# launch with -UITestAllowNotifications and tap Allow; PushRouteUITests does).
+# route}. The app must have notification permission: sign in as Yoyo or an
+# active client, and tap Allow when the app asks (PushRouteUITests does).
 #
 # SIM_UDID picks the simulator (default: "booted", which is ambiguous when
 # more than one is booted). APNS_BUNDLE_ID overrides the bundle, as for the

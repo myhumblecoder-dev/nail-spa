@@ -31,7 +31,8 @@ final class AppleSignInTests: XCTestCase {
         state = AppState(
             baseURL: URL(string: "http://localhost:3000")!,
             tokenStore: store,
-            session: URLSession(configuration: config)
+            session: URLSession(configuration: config),
+            push: FakePushSystem()
         )
         model = AppleSignInModel(appState: state)
     }

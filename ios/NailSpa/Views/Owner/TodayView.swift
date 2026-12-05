@@ -19,6 +19,7 @@ struct TodayView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                NotificationsOffBanner()
                 switch load {
                 case .loading:
                     skeleton

@@ -13,6 +13,7 @@ struct BookView: View {
     @State private var addingToCalendar: CalendarExport?
     let onMessageYoyo: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppState.self) private var appState
 
     init(store: VisitStore, changing: Booking? = nil, onMessageYoyo: @escaping () -> Void) {
         _model = State(initialValue: BookFlowModel(store: store, changing: changing))
@@ -287,6 +288,10 @@ struct BookView: View {
                     .accessibilityIdentifier("book.done")
             }
         }
+        // The first booking asks for notification permission if admission
+        // somehow didn't (ADR 0110 Q8), so the reminder has somewhere to go.
+        // A no-op once answered.
+        .task { appState.push.askIfNeeded() }
     }
 
     /// Changing: open on the month of the visit being moved, not today's.

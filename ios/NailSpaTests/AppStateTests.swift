@@ -5,6 +5,7 @@ import XCTest
 final class AppStateTests: XCTestCase {
     private var store: InMemoryTokenStore!
     private var state: AppState!
+    private var pushSystem: FakePushSystem!
 
     private let meJSON = """
     {"id":"persona_l1","name":"Kara Lee","role":"CLIENT","stage":"active","canInvite":true,
@@ -16,10 +17,12 @@ final class AppStateTests: XCTestCase {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [StubURLProtocol.self]
         store = InMemoryTokenStore()
+        pushSystem = FakePushSystem()
         state = AppState(
             baseURL: URL(string: "http://localhost:3000")!,
             tokenStore: store,
-            session: URLSession(configuration: config)
+            session: URLSession(configuration: config),
+            push: pushSystem
         )
     }
 
@@ -200,5 +203,134 @@ final class AppStateTests: XCTestCase {
 
         XCTAssertNil(store.read())
         XCTAssertEqual(state.phase, .signedOut)
+    }
+
+    // MARK: - A new session forgets the last one's address (I4 review)
+
+    func testSigningInWithANewTokenForgetsAShownAddress() async {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/bookings/bk_1/address": (200, addressJSON)])
+        await state.start()
+        await state.addresses.show("bk_1")
+        XCTAssertNotNil(state.addresses.state(for: "bk_1"))
+
+        await state.signIn(token: "someone-else")
+        XCTAssertNil(state.addresses.state(for: "bk_1"))
+    }
+
+    func testAdoptingASignInForgetsAShownAddress() async throws {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/bookings/bk_1/address": (200, addressJSON)])
+        await state.start()
+        await state.addresses.show("bk_1")
+
+        let reply = try JSONDecoder.api.decode(SignInReply.self, from: Data(#"{"token":"other","me":\#(meJSON)}"#.utf8))
+        await state.adoptSignIn(reply, appleAuthorizationCode: nil)
+        XCTAssertNil(state.addresses.state(for: "bk_1"))
+    }
+
+    // MARK: - This phone's pushes (ADR 0112, #48)
+
+    private let tokenBytes = Data(repeating: 0xab, count: 32)
+    private var tokenHex: String { String(repeating: "ab", count: 32) }
+
+    /// URLProtocol hands the body over as a stream, not `httpBody`.
+    private func sentJSON(_ request: URLRequest?) -> [String: String]? {
+        guard let request else { return nil }
+        var data = request.httpBody ?? Data()
+        if data.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n <= 0 { break }
+                data.append(buffer, count: n)
+            }
+        }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: String]
+    }
+
+    private func lastDeviceCall() -> URLRequest? {
+        StubURLProtocol.recorded.last { $0.url?.path == "/api/v1/devices" }
+    }
+
+    func testASignedInPhoneThatAllowsNotificationsRegistersItsToken() async {
+        pushSystem.status = .authorized
+        pushSystem.token = tokenBytes
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/devices": (200, #"{"ok":true}"#)])
+        await state.start()
+        await state.push.settled()
+
+        let device = lastDeviceCall()
+        XCTAssertEqual(device?.httpMethod, "POST")
+        XCTAssertEqual(device?.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+        XCTAssertEqual(sentJSON(device), ["token": tokenHex, "apnsEnv": "sandbox"])
+    }
+
+    /// Admitted with the permission not yet asked: the app asks (ADR 0110 Q8).
+    func testAnActiveMemberIsAskedForPermission() async {
+        pushSystem.status = .notDetermined
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON)])
+        await state.start()
+        await state.push.settled()
+        XCTAssertEqual(pushSystem.asked, 1)
+    }
+
+    /// Notifications turned off: the server is told to stop.
+    func testADeniedPhoneUnregistersItsToken() async {
+        pushSystem.status = .denied
+        pushSystem.token = tokenBytes
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/devices": (200, #"{"ok":true}"#)])
+        await state.start()
+        await state.push.settled()
+
+        let device = lastDeviceCall()
+        XCTAssertEqual(device?.httpMethod, "DELETE")
+        XCTAssertEqual(sentJSON(device), ["token": tokenHex])
+    }
+
+    /// Sign-out takes this phone off the account, so the next person on it
+    /// is not sent the last one's pushes.
+    func testSignOutSendsThisPhonesDeviceToken() async {
+        pushSystem.status = .authorized
+        pushSystem.token = tokenBytes
+        store.write("tok")
+        respond([
+            "/api/v1/me": (200, meJSON),
+            "/api/v1/devices": (200, #"{"ok":true}"#),
+            "/api/v1/auth/signout": (200, #"{"ok":true}"#),
+        ])
+        await state.start()
+        await state.push.settled()
+        await state.signOut()
+
+        let signout = StubURLProtocol.recorded.last
+        XCTAssertEqual(signout?.url?.path, "/api/v1/auth/signout")
+        XCTAssertEqual(sentJSON(signout), ["deviceToken": tokenHex])
+    }
+
+    /// The next account signed in on this phone gets the token (#48).
+    func testSigningInAgainRegistersTheTokenForTheNewSession() async {
+        pushSystem.status = .authorized
+        pushSystem.token = tokenBytes
+        store.write("tok")
+        respond([
+            "/api/v1/me": (200, meJSON),
+            "/api/v1/devices": (200, #"{"ok":true}"#),
+            "/api/v1/auth/signout": (200, #"{"ok":true}"#),
+        ])
+        await state.start()
+        await state.push.settled()
+        await state.signOut()
+        await state.signIn(token: "next")
+        await state.push.settled()
+
+        let registrations = StubURLProtocol.recorded.filter { $0.url?.path == "/api/v1/devices" }
+        XCTAssertEqual(registrations.count, 2)
+        XCTAssertEqual(registrations.last?.value(forHTTPHeaderField: "Authorization"), "Bearer next")
     }
 }

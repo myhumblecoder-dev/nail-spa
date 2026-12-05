@@ -506,9 +506,28 @@ To see pushes **in the Simulator**, including what a tap opens:
 - Or send one by hand: `scripts/sim-push.sh /owner/requests/<id> "New request" "Priya Shah wants to join"`
   writes a payload with the `route` key and pushes it (`SIM_UDID=<udid>`
   when more than one simulator is booted).
-- The app does not ask for notification permission yet (a later story
-  does). Until then, launch a Debug build with `-UITestAllowNotifications`
-  and tap Allow once; `scripts/ios-test.sh ui` does this for you.
+- The app asks for notification permission once the person has sent a join
+  request or been admitted (ADR 0110 Q8); never on the sign-in or terms
+  screens. Sign in as Yoyo or an active client and tap Allow once;
+  `scripts/ios-test.sh ui` does this for you (PushRouteUITests). To ask
+  again, reset the permission: `xcrun simctl privacy booted reset all
+  dev.myhumblecoder.nailspa`, or delete the app.
+- Turn them off in Settings › Notifications › Nail Spa and come back: Visit
+  (client) and Today (Yoyo) show "Notifications are off", and the app sends
+  `DELETE /api/v1/devices` for this phone's token. While allowed, each launch
+  sends `POST /api/v1/devices {token, apnsEnv}` (Debug: `sandbox`); sign-out
+  sends the token with it. A Simulator may get no APNs token at all; the
+  Debug-only `-DevDeviceToken <hex>` stands in for one.
+- Debug-only launch arguments for the permission, so a UI test (or you)
+  needn't answer a system prompt: `-UITestNotifications
+  authorized|denied|notDetermined` replaces iOS's permission, and
+  `-UITestNotificationsAnswer authorized|denied` is what it "answers" when
+  the app asks. The UI tests pass `-UITestNotifications authorized` unless
+  they are about the permission.
+- Every client notification also leaves a system line in their thread
+  with Yoyo: centred grey text with its time, not a bubble, and the same
+  in Yoyo's view of the thread (ux-design §6.1). `POST /api/dev/notify`
+  with `request_approved` for `persona_l2` makes one.
 - `xcrun simctl openurl booted nailspa://<route>` (any push route, `i/<code>`
   or `m/<id>`) asks "Open in “Nail Spa”?" first; tap Open. A link or push
   while signed out is held and opens after sign-in.

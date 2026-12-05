@@ -1795,7 +1795,14 @@ the address); level-1 creates an invite link;
 member answers a vouch; requester sees pending; owner approves a card; owner
 marks completed/paid/no-show; client ↔ owner message; removed user sees the
 neutral screen; tapping a push routes to the right screen (the test sends the
-push with `simctl` from the script before launching).
+push with `simctl` from the script before launching); notifications (the ask
+after admission, the "Notifications are off" banner and Turn on, this
+phone's token registered and removed, system lines as centred notices). The
+permission in those tests is the Debug-only stand-in
+`-UITestNotifications <authorized|denied|notDetermined>`, with
+`-DevDeviceToken <hex>` for the token a Simulator may never get; every other
+UI test passes `authorized`, so no system prompt sits over it. Only
+`PushRouteUITests/testAllowNotifications` meets iOS's own prompt.
 
 The invite tests (S6.3) need people who have not been admitted yet, and
 Nina, the one newcomer persona, belongs to OnboardingUITests and

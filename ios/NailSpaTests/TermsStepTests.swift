@@ -244,7 +244,8 @@ final class NameRequestTests: XCTestCase {
         state = AppState(
             baseURL: URL(string: "http://localhost:3000")!,
             tokenStore: InMemoryTokenStore(token: "session-old"),
-            session: URLSession(configuration: config)
+            session: URLSession(configuration: config),
+            push: FakePushSystem()
         )
         await state.start()
     }

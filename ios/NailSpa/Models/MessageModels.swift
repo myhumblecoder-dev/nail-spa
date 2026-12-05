@@ -15,6 +15,32 @@ struct Message: Decodable, Equatable, Identifiable, Hashable {
     let createdAt: String
     /// When the other side opened it. Only Yoyo's routes send it (ADR 0093).
     var readAt: String? = nil
+    /// The studio's record of a notification (ADR 0110 Q7, ux-design §6.1),
+    /// not something Yoyo typed: shown as a centred notice, not a bubble. The
+    /// server marks these `fromOwner` too.
+    var system: Bool = false
+
+    init(id: String, body: String, fromOwner: Bool, createdAt: String, readAt: String? = nil, system: Bool = false) {
+        self.id = id
+        self.body = body
+        self.fromOwner = fromOwner
+        self.createdAt = createdAt
+        self.readAt = readAt
+        self.system = system
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, body, fromOwner, createdAt, readAt, system }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        body = try c.decode(String.self, forKey: .body)
+        fromOwner = try c.decode(Bool.self, forKey: .fromOwner)
+        createdAt = try c.decode(String.self, forKey: .createdAt)
+        readAt = try c.decodeIfPresent(String.self, forKey: .readAt)
+        // Missing (a server from before S5a): a person's message.
+        system = try c.decodeIfPresent(Bool.self, forKey: .system) ?? false
+    }
 }
 
 /// `{messages, hasMore}`: newest last, 50 a page, `?before=<id>` for older.

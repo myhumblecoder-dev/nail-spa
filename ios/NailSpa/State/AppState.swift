@@ -44,7 +44,18 @@ final class AppState {
     @ObservationIgnored private let tokenStore: TokenStoring
     @ObservationIgnored private static let log = Logger(subsystem: "dev.myhumblecoder.nailspa", category: "app")
 
-    init(baseURL: URL, tokenStore: TokenStoring, session: URLSession = APIClient.defaultSession) {
+    /// This phone's notifications for whoever is signed in (ADR 0110 Q8, ADR
+    /// 0112). Told every stage this state learns, so it asks for permission
+    /// and registers at the right moments. Unwrapped for the same reason as
+    /// `api`; observed, for the "Notifications are off" banner.
+    private(set) var push: PushRegistration!
+
+    /// `push` is required, not defaulted: the real one shows a system prompt,
+    /// which a unit test would wait on forever.
+    init(
+        baseURL: URL, tokenStore: TokenStoring, session: URLSession = APIClient.defaultSession,
+        push system: PushSystem, apnsEnvironment: APNsEnvironment = .current
+    ) {
         self.tokenStore = tokenStore
         api = APIClient(baseURL: baseURL, session: session, tokenStore: tokenStore) { [weak self] in
             // The client has already cleared the token.
@@ -52,6 +63,11 @@ final class AppState {
         }
         let client: APIClient = api
         addresses = AddressReveal { id in try await client.address(for: id) }
+        push = PushRegistration(
+            system: system, environment: apnsEnvironment,
+            register: { token, environment in try await client.registerDevice(token: token, environment: environment) },
+            unregister: { token in try await client.unregisterDevice(token: token) }
+        )
     }
 
     /// The session is gone (sign-out, or a 401 for it): forget everything
@@ -61,6 +77,7 @@ final class AppState {
     private func sessionEnded() {
         appleAuthorizationCode = nil
         addresses.clear()
+        push.sessionEnded()
         nameRequest = nil
         invite = InviteFlow()
         phase = .signedOut
@@ -84,7 +101,11 @@ final class AppState {
 
     private func loadMe() async {
         do {
-            phase = .signedIn(try await api.me())
+            let me = try await api.me()
+            phase = .signedIn(me)
+            // Not awaited: a permission prompt waits on the person, and the
+            // stage's own screen must not.
+            push.update(stage: me.stage)
         } catch APIError.unauthorized {
             // APIClient clears the token only if the 401 was for the session
             // still stored. A token left behind is a newer sign-in that landed
@@ -111,6 +132,10 @@ final class AppState {
     func signIn(token: String) async {
         appleAuthorizationCode = nil
         nameRequest = nil
+        // Whoever was signed in before may not be who signs in now: their
+        // address goes, and this phone's token is registered afresh.
+        addresses.clear()
+        push.sessionStarted()
         tokenStore.write(token)
         signedInFromLanding()
         await refresh()
@@ -129,8 +154,11 @@ final class AppState {
         tokenStore.write(reply.token)
         appleAuthorizationCode = code
         nameRequest = nil
+        addresses.clear()
+        push.sessionStarted()
         signedInFromLanding()
         phase = .signedIn(reply.me)
+        push.update(stage: reply.me.stage)
         await redeemHeldInvite()
     }
 
@@ -138,7 +166,7 @@ final class AppState {
     /// so signing out always works offline.
     func signOut() async {
         do {
-            try await api.signOut()
+            try await api.signOut(deviceToken: push.deviceToken)
         } catch {
             Self.log.notice("Sign-out not confirmed by the server: \(String(describing: error), privacy: .public)")
         }
