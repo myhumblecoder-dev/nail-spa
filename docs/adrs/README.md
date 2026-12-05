@@ -121,3 +121,4 @@ link to it.
 | [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | iPhone only, Sign in with Apple only, no phone numbers, no SMS, and an address window | Accepted | Product |
 | [0111](0111-deterministic-only-no-ai.md) | Deterministic only: no AI or model anywhere; the request card and briefing are templates | Accepted | Product |
 | [0112](0112-apns-host-per-token-payload-contract-and-build-check.md) | APNs: the host per token, one payload contract, a provider that never throws, and a production build that refuses without its key | Accepted | Integrations |
+| [0113](0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md) | Reporting covers messages only; Yoyo moderates within 24 hours, and removal is the block | Accepted | Product |

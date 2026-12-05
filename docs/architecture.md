@@ -497,6 +497,7 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, system, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `system` (additive) marks an in-app record line (§9); `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden`; an account deleted while the post was in flight → `401 signed_out` |
+| `POST /api/v1/reports` | C, O | Report a message (§8.6, [ADR 0113](adrs/0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md)): `{messageId, reason?}`, `reason` one of `offensive`, `harassment`, `spam`, `other` → `200 {ok: true}`, also for a repeat (one row per reporter and message). A client may report Yoyo's messages in her own thread; Yoyo any client's message. Missing, in another thread, your own, or a system line → one identical `404 {error: "not_found"}`. `400 invalid_report`; over 20 a day → `429 too_many_reports`, counted before any lookup. A client's report pushes Yoyo (`owner_message_reported`, `message-report:<messageId>:<reporterId>`); hers is a record. `private, no-store` |
 | `POST /api/v1/devices` | S | `{token, apnsEnv: "sandbox" \| "production"}` → `200 {ok: true}`. `token` is 32–200 hex characters, stored lower-cased. The token is bound to the caller, never to a user in the body, and moves off whoever had it ("phone wins"); `apnsEnv` picks the APNs host for every send to it ([ADR 0112](adrs/0112-apns-host-per-token-payload-contract-and-build-check.md)). `400 invalid_device`; an account deleted mid-request → `401 signed_out`. Not for removed members |
 | `DELETE /api/v1/devices` | S | `{token}` → `200 {ok: true}` whether or not a row went: deletes only the caller's own token. `400 invalid_device` |
 
@@ -835,6 +836,9 @@ key as `noticeKey`, so a retried notice can never write a second line. System
 lines are never counted unread on either side, carry no address, and are
 shown to both the client and Yoyo.
 
+`ContentReport` (a reported message, ids and a fixed reason only, §8.6,
+[ADR 0113](adrs/0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md)).
+
 `Notice` (send ledger, §6.2), `Briefing` (cached evening briefing),
 `RateLimit` (§8.1), `AiUsage` (unused since [ADR 0111](adrs/0111-deterministic-only-no-ai.md); kept because schema changes are additive). `Settings` is one row, `id = 1`, created by
 the seed/first read.
@@ -1014,6 +1018,7 @@ step; the rest are unchanged (Q4).
 | `invite-preview:ip:<ip>` | 30 / hour (`INVITE_PREVIEW_LIMIT`, one constant for the API and the page) | 429 (the `/i/[code]` page counts in the same bucket and shows its one neutral message instead, ADR 0091) |
 | `signin:ip:<ip>` | 30 / hour | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
+| `reports:user:<id>` | 20 / day (`REPORT_LIMIT`) | 429, before the message is looked up |
 
 IP from `x-forwarded-for`'s first hop (Vercel sets it). Nothing the server
 sends costs per message any more, so invite creation and join requests are the
@@ -1025,7 +1030,8 @@ limits to test.
 
 `invites/preview` says only valid/invalid. `join-request` always says pending
 (§5.4). The address route answers the same `404 not_found` in every refused
-case (§3). Owner-only 404s and "not yours" 404s are indistinguishable (§3).
+case (§3). The report route answers the same `404 not_found` for a missing
+message, one in another thread, your own and a system line (§8.6). Owner-only 404s and "not yours" 404s are indistinguishable (§3).
 
 ### 8.3 App Attest: not in v1
 
@@ -1094,6 +1100,40 @@ the script with stubbed `prisma` and `next`.
 3. Leftover `TWILIO_*` and `SMS_PROVIDER` values in Vercel are not read and
    can be deleted; closing the Twilio account is the owner's call (§6.3).
 
+### 8.6 Moderation: reporting messages (App Store guideline 1.2)
+
+*Per [ADR 0113](adrs/0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md).*
+
+Guideline 1.2 asks an app with user-generated content for a way to report
+it, a way to block abusive users, and timely action on reports. Here:
+
+- **What can be reported: messages only.** A message is the only text one
+  person writes for another to read. The request card and the evening
+  briefing are fixed templates (ADR 0111), so there is no generated text to
+  report. A client can report Yoyo's messages in her own thread; Yoyo can
+  report any client's message. Nobody reports their own message or a system
+  line (the studio's record of a notice).
+- **The record.** `ContentReport {reporterId, messageId, reason?, createdAt}`,
+  unique on `(reporterId, messageId)`, so a repeat answers `200` and adds
+  nothing. `reason` is a fixed list (`offensive`, `harassment`, `spam`,
+  `other`), never free text: nothing a reporter types is kept or shown. The
+  row holds ids only and goes with its message (an account deletion wipes
+  the thread). Each new report is logged (`[reports] content report <id> on
+  message <id> by client|owner`, no text or names), so the LLC sees it in the
+  Vercel logs without querying the table.
+- **Who moderates, and how fast.** Yoyo. A client's report pushes her at once
+  ("Message reported", "Kara reported one of your messages. Tap to see it.",
+  route `/owner/threads/<clientId>`); it never carries the message text and
+  the name passes `personName` (else "A client"). Her own report is a record
+  and nothing more: the action open to her is removal. Reports are acted on
+  within 24 hours.
+- **Blocking is removal.** `POST owner/clients/[id]/remove` (§5.5) ends the
+  person's sessions, cancels their visits and blocks their Apple `sub` and
+  email. A client who wants no more of the studio deletes their account.
+- **The App Review demo account** can report like anyone; like every owner
+  alert about it, its report does not push Yoyo (it is still recorded and
+  logged).
+
 ---
 
 ## 9. Notifications
@@ -1143,6 +1183,7 @@ the script with stubbed `prisma` and `next`.
 | `owner_booking_moved` | owner | yes | — | `/owner/calendar/<date>` |
 | `owner_booking_cancelled` | owner | yes | — | `/owner/calendar/<date>` |
 | `owner_new_message` | owner | yes | — | `/owner/threads/<clientId>` |
+| `owner_message_reported` | owner | yes ("Kara reported one of your messages. Tap to see it."; never the text) | — | `/owner/threads/<clientId>` |
 | `owner_briefing` | owner | yes | — | `/owner/briefing/<date>` |
 | `owner_unpaid_nudge` | owner | yes | — | `/owner/today` |
 
@@ -1386,6 +1427,9 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   the review notes with a screen recording; it is restricted to one person by
   design. Reviewer notes live in `ios/REVIEW-NOTES.md`, with the Roughly rule
   that only the fenced block is sent to Apple.
+- **User-generated content (guideline 1.2):** Report on a message, Yoyo as
+  the moderator, removal as the block (§8.6). Age rating: Messaging and
+  Chat = Yes.
 - **Recommend Unlisted App distribution** (request after the first approval):
   the app is reachable only by direct link, never in search — the natural fit
   for a private studio, and it sidesteps "app for a single business" questions.

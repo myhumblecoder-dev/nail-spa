@@ -101,6 +101,15 @@ export function ownerMessagePush(v: { clientName: string; text: string }): PushC
   return { title: v.clientName, body: preview(v.text) }
 }
 
+/**
+ * A client reported one of Yoyo's messages (ADR 0113). Fixed words: never the
+ * message, only the reporter's first name, which reports.ts has already
+ * passed through personName.
+ */
+export function messageReportedPush(v: { clientName: string }): PushCopy {
+  return { title: 'Message reported', body: `${v.clientName} reported one of your messages. Tap to see it.` }
+}
+
 export type BriefingVisit = { clientName: string; startMinute: number; serviceName: string }
 
 const noteCount = (n: number) => `${n} ${n === 1 ? 'note' : 'notes'}`

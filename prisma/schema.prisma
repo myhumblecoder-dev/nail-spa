@@ -119,6 +119,7 @@ model User {
   inviteUsed         Invite?            @relation("InviteUsed")
   joinRequest        JoinRequest?
   confirmationsAsked JoinConfirmation[]
+  contentReports     ContentReport[]
 
   @@index([status, role])
 }
@@ -415,7 +416,31 @@ model Message {
   /// line. Null on every message a person wrote.
   noticeKey String?   @unique
 
+  reports ContentReport[]
+
   @@index([clientId, createdAt])
+}
+
+/// A person reporting a message someone else wrote in a thread they can see
+/// (App Store guideline 1.2; src/lib/reports.ts, ADR 0113). Only messages can
+/// be reported: there is no generated text (ADR 0111). A client's report
+/// pushes Yoyo, the moderator; hers is a record. Either way it is logged.
+/// Removal is the block. Holds ids only, never the text or a name, so it
+/// goes with the message (an account deletion wipes the messages).
+model ContentReport {
+  id         String   @id @default(cuid())
+  reporterId String
+  reporter   User     @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  messageId  String
+  message    Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  /// One of REPORT_REASONS ("offensive" | "harassment" | "spam" | "other"),
+  /// or null. A fixed list, not free text: nothing a reporter types is kept.
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  /// One report per person per message: a repeat answers 200 and adds nothing.
+  @@unique([reporterId, messageId])
+  @@index([createdAt])
 }
 
 /// The owner's private notes. Never returned by any client-facing route.

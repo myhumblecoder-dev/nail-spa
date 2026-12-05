@@ -483,6 +483,21 @@ describe('notify: owner alerts are push only', () => {
     expect(sendPush).not.toHaveBeenCalled()
   })
 
+  it("skips a report by the demo account too: App Review trying Report doesn't push Yoyo (ADR 0113)", async () => {
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_demo'
+        ? { ...kara, id: 'persona_demo', isDemo: true }
+        : { ...owner, deviceTokens: [{ token: 'tok-owner', apnsEnv: 'sandbox' }] }) as never)
+
+    const result = await notify('persona_owner', 'owner_message_reported', {
+      key: 'message-report:m1:persona_demo',
+      data: { clientId: 'persona_demo', clientName: 'App' },
+    })
+
+    expect(result).toEqual({ status: 'skipped', reason: 'demo' })
+    expect(sendPush).not.toHaveBeenCalled()
+  })
+
   it.each(['owner_request_card', 'owner_briefing', 'owner_unpaid_nudge', 'owner_new_booking'] as const)(
     '%s to Yoyo with no device is skipped: no text fallback any more',
     async (event) => {
@@ -561,6 +576,7 @@ const samples: { [E in NotifyEvent]: EventData[E] } = {
   owner_booking_moved: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-05', startMinute: 660 },
   owner_booking_cancelled: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-04' },
   owner_new_message: { clientId: 'persona_l1', clientName: 'Kara Lee', text: 'Running late' },
+  owner_message_reported: { clientId: 'persona_l1', clientName: 'Kara' },
   owner_briefing: { date: '2026-12-04', visit: null, notes: 0 },
   owner_unpaid_nudge: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
 }
@@ -584,6 +600,7 @@ describe('notify: the channel table (architecture §9)', () => {
     owner_booking_moved: '/owner/calendar/2026-12-05',
     owner_booking_cancelled: '/owner/calendar/2026-12-04',
     owner_new_message: '/owner/threads/persona_l1',
+    owner_message_reported: '/owner/threads/persona_l1',
     owner_briefing: '/owner/briefing/2026-12-04',
     owner_unpaid_nudge: '/owner/today',
   }

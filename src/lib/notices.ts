@@ -42,6 +42,8 @@ export const noticeKey = {
   requestDeclined: (requestId: string) => `request-declined:${requestId}`,
   /** One per message, whichever side wrote it: ids are unique across the table (ADR 0093). */
   message: (messageId: string) => `message:${messageId}`,
+  /** A person reports a message at most once (ContentReport is unique on the pair, ADR 0113). */
+  messageReport: (messageId: string, reporterId: string) => `message-report:${messageId}:${reporterId}`,
   /** "X says she knows you": one ask per confirmation, inline or from the cron (ADR 0098). */
   vouchAsk: (confirmationId: string) => `vouch-ask:${confirmationId}`,
   /**
