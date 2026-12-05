@@ -78,8 +78,10 @@ final class PushRouteUITests: XCTestCase {
     /// so the harness's push shows a banner.
     ///
     /// The prompt must show, or the test fails: `scripts/ios-test.sh ui`
-    /// uninstalls the app first, which puts iOS's permission back to "not
-    /// asked", and says so with `NAILSPA_FRESH_PERMISSION`. Run any other
+    /// runs it after the other UI tests (a brand-new simulator shows no
+    /// prompt on the app's first launch) and uninstalls the app just before
+    /// it, which puts iOS's permission back to "not asked", and says so with
+    /// `NAILSPA_FRESH_PERMISSION`. Run any other
     /// way, permission may already be answered and no prompt would prove
     /// nothing, so the test skips (#161).
     func testAllowNotifications() throws {

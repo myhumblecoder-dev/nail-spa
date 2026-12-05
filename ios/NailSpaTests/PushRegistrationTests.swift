@@ -285,6 +285,17 @@ final class PushRegistrationTests: XCTestCase {
 
     // MARK: - The token kept on the phone (#161)
 
+    /// Review of #165: a token reissued and registered while sign-out was out
+    /// is not the one the server removed, so it stays kept.
+    func testAConfirmedSignOutKeepsATokenItDidNotSend() {
+        let tokens = InMemoryDeviceTokenStore(token: tokenHex)
+        let push = registration(FakePushSystem(status: .authorized), tokens: tokens)
+        push.signOutConfirmed(sent: "00ff00ff")
+        XCTAssertEqual(tokens.token, tokenHex)
+        push.signOutConfirmed(sent: nil)
+        XCTAssertEqual(tokens.token, tokenHex, "a bare sign-out removed nothing")
+    }
+
     /// What sign-out needs to take the phone off the account outlives the
     /// launch: a registered token is kept.
     func testARegisteredTokenIsKeptOnThePhone() async {
@@ -354,7 +365,7 @@ final class PushRegistrationTests: XCTestCase {
         push.sessionStarted()
         push.update(stage: .active)
         await push.settled()
-        push.signOutConfirmed()
+        push.signOutConfirmed(sent: tokenHex)
         push.sessionEnded()
         XCTAssertNil(tokens.token)
     }

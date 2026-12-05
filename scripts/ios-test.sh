@@ -24,10 +24,11 @@
 #      not start.
 #   4. Runs NailSpaUITests; the tests launch the app with
 #      `-APIBaseURL <that server>` (TEST_RUNNER_NAILSPA_API_BASE_URL). Three
-#      passes over one build: the notification prompt on a freshly
-#      uninstalled app (TEST_RUNNER_NAILSPA_FRESH_PERMISSION), everything but
-#      the prompt and the push tap, then scripts/sim-push.sh delivers a push
-#      to the same simulator and the push-tap test runs
+#      passes over one build: everything but the notification prompt and
+#      the push tap (which also warms a brand-new simulator), then the
+#      prompt on a freshly uninstalled app
+#      (TEST_RUNNER_NAILSPA_FRESH_PERMISSION), then scripts/sim-push.sh
+#      delivers a push to the same simulator and the push-tap test runs
 #      (TEST_RUNNER_NAILSPA_PUSHED_ROUTE).
 set -euo pipefail
 
@@ -177,23 +178,27 @@ case "$MODE" in
     PUSH_ROUTE=/owner/requests/req_priya
     "${XCB[@]}" build-for-testing
 
-    # 4a. The permission prompt, from scratch. Uninstalling the app puts iOS's
-    # notification permission back to "not asked" (the app's data and its
-    # Keychain session go too; the persona signs in again), so the test can
-    # require the prompt: a run where the app stopped asking fails here
-    # instead of passing on a permission an earlier run left behind (#161).
-    # Allowing it is also what lets the push in 4c show a banner.
+    # 4a. Everything but the prompt and the push tap. First, because it also
+    # warms the simulator: on one created just before the run, iOS shows no
+    # notification prompt on the app's first launch, so the prompt test
+    # cannot be the first thing it runs (review of #165).
     # A failure here still lets the later passes run, so one run reports all.
     STATUS=0
+    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" \
+      "${XCB[@]}" test-without-building -only-testing:NailSpaUITests \
+      -skip-testing:"$ALLOW_TEST" -skip-testing:"$PUSH_TEST" || STATUS=$?
+
+    # 4b. The permission prompt, from scratch. Uninstalling the app puts iOS's
+    # notification permission back to "not asked" (the app's data goes too;
+    # its Keychain items survive, and the persona signs in afresh anyway), so
+    # the test can require the prompt: a run where the app stopped asking
+    # fails here instead of passing on a permission an earlier run left
+    # behind (#161). Allowing it is also what lets the push in 4c show a
+    # banner.
     xcrun simctl bootstatus "$UDID" -b >/dev/null || true
     xcrun simctl uninstall "$UDID" dev.myhumblecoder.nailspa || true
     TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" TEST_RUNNER_NAILSPA_FRESH_PERMISSION=1 \
       "${XCB[@]}" test-without-building -only-testing:"$ALLOW_TEST" || STATUS=$?
-
-    # 4b. Everything but the prompt and the push tap.
-    TEST_RUNNER_NAILSPA_API_BASE_URL="$BASE_URL" \
-      "${XCB[@]}" test-without-building -only-testing:NailSpaUITests \
-      -skip-testing:"$ALLOW_TEST" -skip-testing:"$PUSH_TEST" || STATUS=$?
 
     # 4c. A push only simctl on this Mac can send (ADR 0082). The test opens
     # the app and taps the banner of a push that arrives while it is open,

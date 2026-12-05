@@ -1807,9 +1807,9 @@ permission in those tests is the Debug-only stand-in
 `-DevDeviceToken <hex>` for the token a Simulator may never get; every other
 UI test passes `authorized`, so no system prompt sits over it. Only
 `PushRouteUITests/testAllowNotifications` meets iOS's own prompt, and it
-fails if the prompt does not show: the script uninstalls the app first, so
-the permission is "not asked" whatever an earlier run left (#161). Run any
-other way, it skips.
+fails if the prompt does not show: the script runs it after the other UI
+tests and uninstalls the app just before it, so the permission is "not
+asked" whatever an earlier run left (#161). Run any other way, it skips.
 
 The invite tests (S6.3) need people who have not been admitted yet, and
 Nina, the one newcomer persona, belongs to OnboardingUITests and
@@ -1835,9 +1835,11 @@ deleted when the test ends ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstat
    refusing up front if that port is taken; waits for
    `GET /api/health`; builds once and runs `-only-testing:NailSpaUITests`
    with that URL (the tests pass it as `-APIBaseURL`) in three passes:
-   `PushRouteUITests/testAllowNotifications` alone, after `simctl
-   uninstall` has reset the notification permission (it must meet the
-   prompt, and taps Allow); everything but that and the push tap; then
+   everything but the prompt and the push tap, first, because it also warms
+   the simulator (on one created just before the run, iOS shows no prompt
+   on the app's first launch); then `PushRouteUITests/testAllowNotifications`
+   alone, after `simctl uninstall` has reset the notification permission
+   (it must meet the prompt, and taps Allow); then
    `scripts/sim-push.sh` sends a push to
    the same simulator every 4 s while
    `PushRouteUITests/testTappingAPushOpensItsRoute` opens the app as the

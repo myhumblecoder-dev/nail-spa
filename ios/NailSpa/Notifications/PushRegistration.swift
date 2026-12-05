@@ -150,10 +150,13 @@ final class PushRegistration {
         told = nil
     }
 
-    /// The server accepted a sign-out that carried `deviceToken`: the token
-    /// is on no account now, so the phone stops keeping it. An unconfirmed
-    /// sign-out keeps it, for the next one to send.
-    func signOutConfirmed() {
+    /// The server accepted a sign-out that carried `sent`: that token is on
+    /// no account now, so the phone stops keeping it. Only that one: a token
+    /// iOS reissued and the server accepted while the sign-out was out is
+    /// still registered. An unconfirmed sign-out keeps it, for the next one
+    /// to send.
+    func signOutConfirmed(sent: String?) {
+        guard let sent, tokens.token == sent else { return }
         tokens.token = nil
     }
 

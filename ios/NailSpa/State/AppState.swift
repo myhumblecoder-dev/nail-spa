@@ -166,8 +166,11 @@ final class AppState {
     /// so signing out always works offline.
     func signOut() async {
         do {
-            try await api.signOut(deviceToken: push.deviceToken)
-            push.signOutConfirmed()
+            // Read once: a token registered while the call is out must not
+            // be taken for the one the server just removed.
+            let sent = push.deviceToken
+            try await api.signOut(deviceToken: sent)
+            push.signOutConfirmed(sent: sent)
         } catch {
             Self.log.notice("Sign-out not confirmed by the server: \(String(describing: error), privacy: .public)")
         }
