@@ -212,6 +212,17 @@ final class InviteAPITests: XCTestCase {
         XCTAssertEqual(invites.first?.name, "Lee Wong")
     }
 
+    /// Server PR #150's response, as it ships: the list, and the setting
+    /// beside it at the top level.
+    func testTheListDecodesTheShippedShape() async throws {
+        respond(200, #"{"invites":[{"id":"cm1","name":"Lee Wong","state":"sent","expiresAt":"2026-12-08T15:00:00.000Z"}],"inviteTtlDays":7}"#)
+        let list = try await client.invites()
+        XCTAssertEqual(list.invites.map(\.name), ["Lee Wong"])
+        XCTAssertEqual(list.invites.first?.state, .sent)
+        XCTAssertEqual(list.inviteTtlDays, 7)
+        XCTAssertEqual(InviteCopy.footnote(days: list.inviteTtlDays), "The link works once and expires in 7 days. Only share it with the friend you mean.")
+    }
+
     /// The setting rides on the list (additive, review of #140): read when
     /// sent, nil from a server that doesn't send it yet.
     func testTheListCarriesTheSettingsDaysWhenTheServerSendsThem() async throws {
