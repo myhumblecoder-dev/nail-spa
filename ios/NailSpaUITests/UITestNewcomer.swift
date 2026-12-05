@@ -17,8 +17,9 @@ import XCTest
 ///
 /// There is no phone step (S3, ADR 0110): a new sign-in starts at the terms.
 /// The terms can be accepted only once there is a name (`409 needs_name`),
-/// and until I2 adds the terms-screen name field the only way to have one is
-/// Apple's first-authorisation name, so each person signs up with one.
+/// so each person signs up with Apple's first-authorisation name and the
+/// terms screen asks for nothing. `UITestAppleNewcomer` covers the person
+/// Apple gave no name.
 struct UITestNewcomer {
     let sub: String
     /// Apple's `fullName`, given at the first sign-in: the person's name.

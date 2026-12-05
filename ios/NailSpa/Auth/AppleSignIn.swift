@@ -101,7 +101,7 @@ final class AppleSignInModel {
                 status = .signingIn
                 let reply = try await appState.api.signInWithApple(body)
                 let code = credential.authorizationCode.flatMap { String(data: $0, encoding: .utf8) }
-                appState.adoptSignIn(reply, appleAuthorizationCode: code)
+                await appState.adoptSignIn(reply, appleAuthorizationCode: code)
                 status = .idle
             } catch {
                 Self.log.error("POST \(SignInRequestBuilder.applePath, privacy: .public) failed: \(String(describing: error), privacy: .public)")
