@@ -1,18 +1,32 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Prisma } from '@prisma/client'
-import { REPORT_LIMIT, ReportBody, canReport, reportMessage } from './reports'
+import { REPORT_LIMIT, ReportBody, canReport, reportEmail, reportMessage } from './reports'
 import { prisma } from '@/lib/db'
 import { notifyOwner } from '@/lib/notify'
 import { now } from '@/lib/clock'
+import { getSettings } from '@/lib/settings'
+import { sendEmailOnce } from '@/lib/email'
+
+// The support address is a constant (src/lib/contact.ts); a getter lets one
+// test see it unset.
+const contact = vi.hoisted(() => ({ email: 'myhumblecoder@gmail.com' as string | null }))
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     message: { findUnique: vi.fn() },
-    contentReport: { create: vi.fn() },
+    contentReport: { create: vi.fn(), findUnique: vi.fn() },
+    user: { findUnique: vi.fn() },
   },
 }))
 vi.mock('@/lib/notify', () => ({ notifyOwner: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
+vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
+vi.mock('@/lib/email', () => ({ sendEmailOnce: vi.fn() }))
+vi.mock('@/lib/contact', () => ({
+  get SUPPORT_EMAIL() {
+    return contact.email
+  },
+}))
 
 const db = vi.mocked(prisma, true)
 const AT = new Date('2026-12-05T15:00:00Z')
@@ -86,8 +100,12 @@ describe('reportMessage', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     vi.mocked(now).mockReturnValue(AT)
-    db.contentReport.create.mockResolvedValue({ id: 'rep_1' } as never)
+    contact.email = 'myhumblecoder@gmail.com'
+    db.contentReport.create.mockResolvedValue({ id: 'rep_1', createdAt: AT, reason: 'offensive' } as never)
+    db.user.findUnique.mockResolvedValue({ isDemo: false } as never)
+    vi.mocked(getSettings).mockResolvedValue({ timezone: 'America/New_York', address: '12 Example Lane' } as never)
     vi.mocked(notifyOwner).mockResolvedValue({ status: 'sent', channels: ['push'] })
+    vi.mocked(sendEmailOnce).mockResolvedValue({ status: 'sent' })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
@@ -102,7 +120,7 @@ describe('reportMessage', () => {
     })
     expect(db.contentReport.create).toHaveBeenCalledWith({
       data: { reporterId: 'persona_l1', messageId: 'msg_kara_2', reason: 'offensive', createdAt: AT },
-      select: { id: true },
+      select: { id: true, createdAt: true, reason: true },
     })
     expect(notifyOwner).toHaveBeenCalledWith('owner_message_reported', {
       key: 'message-report:msg_kara_2:persona_l1',
@@ -154,9 +172,10 @@ describe('reportMessage', () => {
     expect(await reportMessage(yoyo, { messageId: 'msg_kara_1', reason: 'harassment' })).toEqual({ ok: true })
     expect(db.contentReport.create).toHaveBeenCalledWith({
       data: { reporterId: 'persona_owner', messageId: 'msg_kara_1', reason: 'harassment', createdAt: AT },
-      select: { id: true },
+      select: { id: true, createdAt: true, reason: true },
     })
     expect(notifyOwner).not.toHaveBeenCalled()
+    expect(sendEmailOnce).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -172,6 +191,7 @@ describe('reportMessage', () => {
     expect(await reportMessage(reporter, { messageId: 'msg_x' })).toEqual({ ok: false })
     expect(db.contentReport.create).not.toHaveBeenCalled()
     expect(notifyOwner).not.toHaveBeenCalled()
+    expect(sendEmailOnce).not.toHaveBeenCalled()
   })
 
   it('a message deleted between the lookup and the insert is the same not-found', async () => {
@@ -181,6 +201,7 @@ describe('reportMessage', () => {
     )
     expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: false })
     expect(notifyOwner).not.toHaveBeenCalled()
+    expect(sendEmailOnce).not.toHaveBeenCalled()
   })
 
   it('a failed push never turns a stored report into an error', async () => {
@@ -197,5 +218,144 @@ describe('reportMessage', () => {
     expect(line).toContain('rep_1')
     expect(line).toContain('msg_kara_2')
     expect(line).not.toContain('Kara')
+  })
+
+  describe("emailing the developer about a client's report (ADR 0114)", () => {
+    it("a new client report is emailed once to the support address, keyed by the report, besides Yoyo's push", async () => {
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+
+      expect(await reportMessage(kara, { messageId: 'msg_kara_2', reason: 'offensive' })).toEqual({ ok: true })
+
+      expect(notifyOwner).toHaveBeenCalledTimes(1)
+      expect(sendEmailOnce).toHaveBeenCalledTimes(1)
+      const [key, email] = vi.mocked(sendEmailOnce).mock.calls[0]
+      expect(key).toBe('report-email:rep_1')
+      expect(email).toEqual({
+        to: 'myhumblecoder@gmail.com',
+        ...reportEmail({
+          reportId: 'rep_1',
+          messageId: 'msg_kara_2',
+          clientId: 'persona_l1',
+          reporterRole: 'CLIENT',
+          reporterName: 'Kara Lee',
+          reason: 'offensive',
+          createdAt: AT,
+          timezone: 'America/New_York',
+        }),
+      })
+    })
+
+    it("a repeat re-asks under the stored report's key, so a failed email is retried and a sent one is not repeated", async () => {
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+      db.contentReport.create.mockRejectedValue(uniqueViolation())
+      db.contentReport.findUnique.mockResolvedValue({ id: 'rep_first', createdAt: AT, reason: 'spam' } as never)
+
+      expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
+
+      expect(db.contentReport.findUnique).toHaveBeenCalledWith({
+        where: { reporterId_messageId: { reporterId: 'persona_l1', messageId: 'msg_kara_2' } },
+        select: { id: true, createdAt: true, reason: true },
+      })
+      expect(sendEmailOnce).toHaveBeenCalledWith(
+        'report-email:rep_first',
+        expect.objectContaining({ to: 'myhumblecoder@gmail.com' })
+      )
+      expect(vi.mocked(sendEmailOnce).mock.calls[0][1].text).toContain('Reason: spam')
+    })
+
+    it('never carries the message text or the address', async () => {
+      db.message.findUnique.mockResolvedValue({ ...yoyoToKara, body: 'Side door, 12 Example Lane' } as never)
+      await reportMessage(kara, { messageId: 'msg_kara_2' })
+      const sent = JSON.stringify(vi.mocked(sendEmailOnce).mock.calls)
+      expect(sent).not.toContain('Example Lane')
+      expect(sent).not.toContain('Side door')
+    })
+
+    it("the demo account's report sends no email, like every owner alert about it", async () => {
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+      db.user.findUnique.mockResolvedValue({ isDemo: true } as never)
+
+      expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
+      expect(db.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_l1' }, select: { isDemo: true } })
+      expect(sendEmailOnce).not.toHaveBeenCalled()
+    })
+
+    it('with no support address set, nothing is emailed or claimed and the report still stands', async () => {
+      contact.email = null
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+
+      expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
+      expect(sendEmailOnce).not.toHaveBeenCalled()
+      expect(notifyOwner).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['fails', () => vi.mocked(sendEmailOnce).mockResolvedValue({ status: 'failed', error: 'validation_error' })],
+      ['throws', () => vi.mocked(sendEmailOnce).mockRejectedValue(new Error('db down'))],
+    ])('a send that %s never turns a stored report into an error, and Yoyo is still pushed', async (_label, arrange) => {
+      arrange()
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+
+      expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
+      expect(notifyOwner).toHaveBeenCalledTimes(1)
+    })
+
+    it('a failed push does not stop the email', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.mocked(notifyOwner).mockRejectedValue(new Error('apns down'))
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+
+      await reportMessage(kara, { messageId: 'msg_kara_2' })
+      expect(sendEmailOnce).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
+describe('reportEmail: a fixed template of ids and facts (ADR 0111, ADR 0114)', () => {
+  const facts = {
+    reportId: 'rep_1',
+    messageId: 'msg_kara_2',
+    clientId: 'persona_l1',
+    reporterRole: 'CLIENT' as const,
+    reporterName: 'Kara Lee',
+    reason: 'offensive',
+    // 10:00 in New York on a December day (UTC-5).
+    createdAt: AT,
+    timezone: 'America/New_York',
+  }
+
+  it('names the report, the message, who reported, why, when in studio time, and where to look', () => {
+    expect(reportEmail(facts)).toEqual({
+      subject: 'Nail Spa: a client reported a message (report rep_1)',
+      text: [
+        "A client reported one of Yoyo's messages. Look within 24 hours.",
+        '',
+        'Report: rep_1',
+        'Message: msg_kara_2',
+        'Reporter: client, Kara',
+        'Reason: offensive',
+        'Time: 2026-12-05 10:00am studio time (America/New_York), 2026-12-05T15:00:00.000Z',
+        'Thread: /owner/threads/persona_l1',
+        '',
+        'The message itself is not in this email. Read it in the ContentReport and Message tables.',
+      ].join('\n'),
+    })
+  })
+
+  it('says "none given" for no reason', () => {
+    expect(reportEmail({ ...facts, reason: null }).text).toContain('Reason: none given')
+  })
+
+  it.each([
+    ['a link', 'Kara visit evil.example'],
+    ['digits', 'Kara 555 0100'],
+    ['a newline', 'Kara\nSubject: urgent'],
+    ['nothing', null],
+  ])('a reporter name with %s is withheld', (_label, reporterName) => {
+    const { subject, text } = reportEmail({ ...facts, reporterName })
+    expect(text).toContain('Reporter: client, name withheld')
+    expect(subject).not.toMatch(/Kara|evil|555/)
+    expect(text).not.toMatch(/evil|555|urgent/)
   })
 })

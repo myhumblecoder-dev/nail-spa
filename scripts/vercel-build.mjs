@@ -32,15 +32,22 @@ const run = (command) => execSync(command, { stdio: 'inherit' })
 // - Every notice is a push (ADR 0110, ADR 0112): the four variables
 //   src/lib/push.ts reads (APNS_ENV_VARS). Scripts may not import from
 //   src/lib, so the list is repeated here; push.test.ts fails if it drifts.
+// - A client's report of a message reaches the developer by email (ADR
+//   0114, App Store guideline 1.2): the two variables
+//   src/lib/providers/resend.ts reads (RESEND_ENV_VARS; resend.test.ts fails
+//   if this copy drifts). Without them every report email fails quietly into
+//   the Notice ledger, and the one independent look at a report about Yoyo's
+//   own words is gone, so it is a stop, like the push key.
 // - Someone has to be able to become the owner: the bootstrap matches
 //   OWNER_EMAIL or OWNER_APPLE_SUB at sign-in, and with both blank it matches
 //   nobody (src/lib/ownerBootstrap.ts).
 const APNS_ENV = ['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_PRIVATE_KEY', 'APNS_BUNDLE_ID']
+const EMAIL_ENV = ['RESEND_API_KEY', 'EMAIL_FROM']
 
 const blank = (name) => !process.env[name]?.trim()
 
 function missingProductionEnv() {
-  const missing = APNS_ENV.filter(blank)
+  const missing = [...APNS_ENV, ...EMAIL_ENV].filter(blank)
   if (blank('OWNER_EMAIL') && blank('OWNER_APPLE_SUB')) missing.push('OWNER_EMAIL or OWNER_APPLE_SUB')
   return missing
 }

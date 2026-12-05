@@ -14,9 +14,10 @@ const ERROR_CHARS = 500
 /**
  * What a notice owes (ADR 0110): the client's in-app record line and/or a
  * push. A row from before may say `sms`: re-claimed, notify() owes the record
- * line in its place (notify.ts, owedChannels).
+ * line in its place (notify.ts, owedChannels). `email` is a send to the
+ * developer, never to a user, and never goes through notify() (email.ts, ADR 0114).
  */
-export type NoticeChannel = 'record' | 'push' | 'record+push'
+export type NoticeChannel = 'record' | 'push' | 'record+push' | 'email'
 
 /** Keys name the event, never the attempt. */
 export const noticeKey = {
@@ -44,6 +45,8 @@ export const noticeKey = {
   message: (messageId: string) => `message:${messageId}`,
   /** A person reports a message at most once (ContentReport is unique on the pair, ADR 0113). */
   messageReport: (messageId: string, reporterId: string) => `message-report:${messageId}:${reporterId}`,
+  /** The developer's email about a client's report (ADR 0114): one per report row. */
+  reportEmail: (reportId: string) => `report-email:${reportId}`,
   /** "X says she knows you": one ask per confirmation, inline or from the cron (ADR 0098). */
   vouchAsk: (confirmationId: string) => `vouch-ask:${confirmationId}`,
   /**

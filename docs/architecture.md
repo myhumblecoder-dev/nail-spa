@@ -1062,11 +1062,12 @@ Revisit if an iOS-only costly endpoint ever appears.
 | `IDENTITY_HMAC_KEY` | Block list. **Never rotate.** |
 | `CRON_SECRET` | Vercel sends it as the cron bearer. |
 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). `APNS_TEAM_ID` also names the app in the AASA file (§10.4). |
+| `RESEND_API_KEY` | Resend API key for the developer's report email ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md), `src/lib/providers/resend.ts`). With `EMAIL_FROM` (not a secret: an address on a domain verified in Resend), required by the production build (§8.5). |
 | `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`; client = `AUTH_APPLE_BUNDLE_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5, `src/lib/providers/appleRevoke.ts`). Missing in production: each deletion still succeeds and records the revoke as `failed` / `not_configured`. |
 
 Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
 (`APP_URL`, `OWNER_EMAIL`, `OWNER_APPLE_SUB`, bundle IDs,
-`APNS_BUNDLE_ID`). There are no `TWILIO_*` or `AUTH_GOOGLE_*` variables (per
+`APNS_BUNDLE_ID`, `EMAIL_FROM`). There are no `TWILIO_*` or `AUTH_GOOGLE_*` variables (per
 ADR 0110), and no `ANTHROPIC_API_KEY`, `LLM_MODEL` or `AI_MONTHLY_CEILING_USD`
 (per ADR 0111).
 Nothing secret is ever in the iOS binary: the app holds only its session token.
@@ -1087,6 +1088,12 @@ is untouched) when either of these is missing:
   the variables `src/lib/push.ts` reads (`APNS_ENV_VARS`; `push.test.ts`
   fails if the script's copy drifts): every notice is a push (§9,
   [ADR 0112](adrs/0112-apns-host-per-token-payload-contract-and-build-check.md));
+- either of `RESEND_API_KEY`, `EMAIL_FROM`, the variables
+  `src/lib/providers/resend.ts` reads (`RESEND_ENV_VARS`; `resend.test.ts`
+  fails if the script's copy drifts): a client's report reaches the developer
+  by email, the one look at a report about Yoyo's words by someone other than
+  Yoyo, which is what App Review checks for guideline 1.2 (§8.6,
+  [ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md));
 - **both** `OWNER_EMAIL` and `OWNER_APPLE_SUB`: with both blank, the owner
   bootstrap (§2.4) matches nobody and the studio has no owner.
 
@@ -1111,6 +1118,22 @@ the script with stubbed `prisma` and `next`.
    `contact.test.ts` pins it, so changing it is a deliberate change made in
    both places. The pages name the developer, Thomas Gooch
    (`DEVELOPER`), who must match the App Store seller name.
+5. **Report email** ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)).
+   The owner creates a Resend account (resend.com), then either verifies a
+   sending domain in Resend (Domains › Add domain, then the DNS records it
+   lists at the domain's DNS host, until it shows Verified) and uses an
+   address on it, e.g. `Nail Spa <reports@<that domain>>`, or, until a domain
+   is verified, uses Resend's test sender `Nail Spa <onboarding@resend.dev>`,
+   which delivers only to the address the Resend account was created with,
+   so that account must be `SUPPORT_EMAIL`'s address. Create an API key with
+   "Sending access", then in Vercel, **Production** scope, set
+   `RESEND_API_KEY` (Sensitive) and `EMAIL_FROM`. Leave `EMAIL_PROVIDER`
+   unset (production defaults to Resend; `fake` there refuses to start).
+   Without both variables the release build fails before the schema push. To
+   check after a deploy: a client's report shows `report-email:<reportId>`
+   as `sent` in `Notice`; `failed` with `lastError` `email: not_configured`,
+   `validation_error` or `http_<status>` says what to fix. Emails go to
+   `SUPPORT_EMAIL` (step 4).
 
 ### 8.6 Moderation: reporting messages (App Store guideline 1.2)
 
@@ -1140,6 +1163,18 @@ it, a way to block abusive users, and timely action on reports. Here:
   away with the message: hers about Yoyo's messages and Yoyo's about hers.
   Nothing about that thread is left to look up afterwards. Removal (below)
   keeps the thread, and so its reports.
+- **The developer hears of a client's report by email**
+  ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)). A
+  client can only report Yoyo's own words, so the report is also emailed to
+  `SUPPORT_EMAIL` (`src/lib/contact.ts`), once per report: the Notice key
+  `report-email:<reportId>` (channel `email`), so a repeat retries a failed
+  send and never repeats a sent one, and a failure never fails the report.
+  The email is a fixed template of ids and facts: report id, message id,
+  reporter role and first name (after `personName`, else "name withheld"),
+  reason, time in studio time and UTC, and the thread route; never the
+  message text, the address, a phone or an email address. Yoyo's own report
+  sends none; nor does the demo account's. Sent with
+  `getProviders().email` (§14.5).
 - **Who moderates, and how fast.** Yoyo. A client's report pushes her at once
   ("Message reported", "Kara reported one of your messages. Tap to see it.",
   route `/owner/threads/<clientId>`); it never carries the message text and
@@ -1150,8 +1185,8 @@ it, a way to block abusive users, and timely action on reports. Here:
   person's sessions, cancels their visits and blocks their Apple `sub` and
   email. A client who wants no more of the studio deletes their account.
 - **The App Review demo account** can report like anyone; like every owner
-  alert about it, its report does not push Yoyo (it is still recorded and
-  logged).
+  alert about it, its report does not push Yoyo or email the developer (it
+  is still recorded and logged).
 
 ---
 
@@ -1205,6 +1240,13 @@ it, a way to block abusive users, and timely action on reports. Here:
 | `owner_message_reported` | owner | yes ("Kara reported one of your messages. Tap to see it."; never the text) | — | `/owner/threads/<clientId>` |
 | `owner_briefing` | owner | yes | — | `/owner/briefing/<date>` |
 | `owner_unpaid_nudge` | owner | yes | — | `/owner/today` |
+
+One send is not a `notify()` event because its recipient isn't a user: a
+client's report is emailed to the developer at `SUPPORT_EMAIL`, under the
+Notice key `report-email:<reportId>` with channel `email`
+(`sendEmailOnce` in `src/lib/email.ts`; §8.6,
+[ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)). No user
+is ever emailed.
 
 Gone with ADR 0110: `invite` (the inviter shares the link), `removed` (the
 removed person's devices are deleted; the stage screen is the record),
@@ -1749,7 +1791,8 @@ with the same localhost guard.
 *Per ADR 0110.*
 
 Each external service sits behind one small interface in `src/lib/providers/`,
-chosen once per process by env. Business code never imports APNs directly.
+chosen once per process by env. Business code never imports APNs or Resend
+directly.
 There is no Twilio seam (no phone codes and no texts) and no AI seam (no
 model, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)).
 
@@ -1757,9 +1800,10 @@ model, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)).
 |---|---|---|---|
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` → `{ok, unregistered, error?}`, never throws | APNs (`providers/apns.ts` over `push.ts`, host per token) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing. The token `FAKE_PUSH_UNREGISTERED_TOKEN` (`dead` × 16) answers `410 Unregistered`, so the dead-token path runs locally |
 | Apple revoke | `revoke(authorizationCode, now)` → `{ok, error?}`, never throws | Apple's `/auth/token` + `/auth/revoke` (`providers/appleRevoke.ts`, `fetch`, client secret minted per call) | Dev outbox entry of kind `revoke`; the code `fail` answers `token_invalid_grant`, so the failure path runs locally |
+| Email ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)) | `send({to, subject, text, idempotencyKey?})` → `{ok, error?}`, never throws | Resend's `POST /emails` (`providers/resend.ts`, `fetch`, `RESEND_API_KEY`, from `EMAIL_FROM`, the key as `Idempotency-Key`); `not_configured` without its variables | Dev outbox entry of kind `email`, `to` the address, body the subject and text; nothing is sent |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
-Selection (`PUSH_PROVIDER`, `APPLE_REVOKE_PROVIDER` = `fake` | real):
+Selection (`PUSH_PROVIDER`, `APPLE_REVOKE_PROVIDER`, `EMAIL_PROVIDER` = `fake` | real):
 default is **fake when `NODE_ENV !== 'production'`**, real otherwise. In
 production a `fake` value **throws at startup** — a misconfigured production
 must fail loudly, not notify nobody. A leftover `LLM_PROVIDER` is not read.
@@ -1767,8 +1811,8 @@ Locally each real provider can be switched on singly to check that
 integration.
 
 In code: `getProviders()` from `src/lib/providers/index.ts` returns
-`{push, appleRevoke}`, chosen once when the module loads. The real
-values are `apns` and `apple`, and any other value throws rather
+`{push, appleRevoke, email}`, chosen once when the module loads. The real
+values are `apns`, `apple` and `resend`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
 value refuses to start, while a leftover `SMS_PROVIDER` is ignored. The
@@ -1783,7 +1827,9 @@ records it in the Notice ledger as a failed push while the client's in-app
 record still goes out. The Apple revoke answers `not_configured` the same way
 (§8.4). A lint rule (`no-restricted-imports` in `eslint.config.mjs`) keeps
 `node:http2` out of everything but `src/lib/providers/**` and
-`src/lib/push.ts`, and `src/lib/noModel.test.ts` fails if any module imports
+`src/lib/push.ts`; the same rules keep `providers/resend`, any `resend`
+package and Resend's host (`no-restricted-syntax` on string literals) inside
+`src/lib/providers/**`; and `src/lib/noModel.test.ts` fails if any module imports
 a model SDK or writes `AiUsage`.
 
 **The clock is the only source of "now".** Rules in `src/lib` take `now` as a
@@ -1808,7 +1854,7 @@ time would be read in the dev machine's zone. The route answers `200 {now}`,
 `400 {error: "invalid_now"}`, or `404` outside local dev.
 
 **Dev outbox:** an in-memory ring buffer (last 500 entries, on `globalThis` so
-it survives hot reload) of every fake push and Apple revoke. Read it at
+it survives hot reload) of every fake push, Apple revoke and email. Read it at
 `http://localhost:3000/dev/outbox` (auto-refreshing table) or
 `GET /api/dev/outbox` (JSON, for scripts and tests);
 `DELETE /api/dev/outbox` clears it. Guarded by `devToolsEnabled()`. The

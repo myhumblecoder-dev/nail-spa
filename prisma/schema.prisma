@@ -464,8 +464,9 @@ model ClientNote {
 model Notice {
   id        String    @id @default(cuid())
   key       String    @unique
-  /// "record" | "push" | "record+push". A row from before ADR 0110 may say
-  /// "sms"; notify() owes the record line in its place.
+  /// "record" | "push" | "record+push", or "email" for the developer's
+  /// report email (ADR 0114). A row from before ADR 0110 may say "sms";
+  /// notify() owes the record line in its place.
   channel   String
   /// "claimed" | "sent" | "failed"
   status    String    @default("claimed")

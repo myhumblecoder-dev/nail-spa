@@ -4,6 +4,8 @@ import { fakePush } from './fake/push'
 import { appleRevoke } from './appleRevoke'
 import { fakeAppleRevoke } from './fake/appleRevoke'
 import { apnsPush } from './apns'
+import { fakeEmail } from './fake/email'
+import { resendEmail } from './resend'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -18,6 +20,7 @@ describe('selectProviders', () => {
     const p = selectProviders(dev)
     expect(p.push).toBe(fakePush)
     expect(p.appleRevoke).toBe(fakeAppleRevoke)
+    expect(p.email).toBe(fakeEmail)
   })
 
   it('treats an empty value as unset', () => {
@@ -70,6 +73,16 @@ describe('selectProviders', () => {
     expect(() => selectProviders({ ...dev, APPLE_REVOKE_PROVIDER: 'appel' })).toThrow(/APPLE_REVOKE_PROVIDER/)
   })
 
+  it('email is fake by default outside production and Resend in it; production refuses the fake (ADR 0114)', () => {
+    expect(selectProviders(dev).email).toBe(fakeEmail)
+    expect(selectProviders(prod).email).toBe(resendEmail)
+    expect(selectProviders({ ...dev, EMAIL_PROVIDER: 'resend' }).email).toBe(resendEmail)
+    expect(() => selectProviders({ ...prod, EMAIL_PROVIDER: 'fake' })).toThrow(
+      'fake email provider is not allowed in production'
+    )
+    expect(() => selectProviders({ ...dev, EMAIL_PROVIDER: 'sendgrid' })).toThrow(/EMAIL_PROVIDER/)
+  })
+
   it('there is no LLM provider, and a leftover LLM_PROVIDER is ignored, even "fake" in production (ADR 0111)', () => {
     for (const env of [prod, { ...prod, LLM_PROVIDER: 'fake' }, { ...dev, LLM_PROVIDER: 'anthropic' }]) {
       expect(selectProviders(env)).not.toHaveProperty('llm')
@@ -88,7 +101,7 @@ describe('selectProviders', () => {
       const p = selectProviders(env)
       expect(p).not.toHaveProperty('sms')
       expect(p).not.toHaveProperty('verify')
-      expect(Object.keys(p).sort()).toEqual(['appleRevoke', 'push'])
+      expect(Object.keys(p).sort()).toEqual(['appleRevoke', 'email', 'push'])
     }
   })
 })
@@ -107,9 +120,20 @@ describe('providers module', () => {
     vi.stubEnv('SMS_PROVIDER', 'fake')
     vi.stubEnv('PUSH_PROVIDER', '')
     vi.stubEnv('APPLE_REVOKE_PROVIDER', '')
+    vi.stubEnv('EMAIL_PROVIDER', '')
     vi.resetModules()
 
     await expect(import('./index')).resolves.toHaveProperty('getProviders')
+  })
+
+  it('throws when it loads in production with EMAIL_PROVIDER=fake', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('PUSH_PROVIDER', '')
+    vi.stubEnv('APPLE_REVOKE_PROVIDER', '')
+    vi.stubEnv('EMAIL_PROVIDER', 'fake')
+    vi.resetModules()
+
+    await expect(import('./index')).rejects.toThrow('fake email provider is not allowed in production')
   })
 
   it('getProviders() hands out the fakes in development', async () => {

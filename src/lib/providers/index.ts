@@ -2,6 +2,8 @@ import { fakePush } from './fake/push'
 import { fakeAppleRevoke } from './fake/appleRevoke'
 import { appleRevoke } from './appleRevoke'
 import { apnsPush } from './apns'
+import { fakeEmail } from './fake/email'
+import { resendEmail } from './resend'
 import type { Providers } from './types'
 
 export type * from './types'
@@ -27,7 +29,8 @@ function isFake(env: Env, name: string, real: string, label: string): boolean {
 }
 
 /**
- * Chooses each provider from `PUSH_PROVIDER` / `APPLE_REVOKE_PROVIDER`.
+ * Chooses each provider from `PUSH_PROVIDER` / `APPLE_REVOKE_PROVIDER` /
+ * `EMAIL_PROVIDER` (ADR 0114).
  * There are no texts or codes (ADR 0110) and no model (ADR 0111), so a
  * leftover `SMS_PROVIDER` or `LLM_PROVIDER` is not read: an old value in an
  * environment must not stop the server starting.
@@ -35,10 +38,12 @@ function isFake(env: Env, name: string, real: string, label: string): boolean {
 export function selectProviders(env: Env): Providers {
   const fakeApns = isFake(env, 'PUSH_PROVIDER', 'apns', 'push')
   const fakeApple = isFake(env, 'APPLE_REVOKE_PROVIDER', 'apple', 'Apple revoke')
+  const fakeMail = isFake(env, 'EMAIL_PROVIDER', 'resend', 'email')
 
   return {
     push: fakeApns ? fakePush : apnsPush,
     appleRevoke: fakeApple ? fakeAppleRevoke : appleRevoke,
+    email: fakeMail ? fakeEmail : resendEmail,
   }
 }
 
