@@ -69,8 +69,10 @@ enum RequestCard {
         return "Approve \(request.name)? They'll join via request and can book right away."
     }
 
+    /// ux §4.6. No texts (ADR 0110): the declined person sees the stage
+    /// screen, so the prompt promises a message in the app.
     static func declinePrompt(_ request: OwnerRequest) -> String {
-        "Decline \(request.name)? They'll get a polite text. They won't be told why."
+        "Decline \(request.name)? They'll see a polite message in the app. They won't be told why."
     }
 
     /// Approve and Decline exist only on a card that is with her (ADR 0003).

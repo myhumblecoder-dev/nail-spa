@@ -2,9 +2,13 @@ import SwiftUI
 
 /// Past visits on My appointment: date, service, price and a Paid/Unpaid
 /// word (ux-design §3.3). The server sends the most recent ones, newest first.
+/// A visit Yoyo marked completed on its own day keeps Show address until the
+/// day ends, here as on the upcoming card (ux-design §4.11).
 struct PastVisitsView: View {
     let visits: [Booking]
     let calendar: StudioCalendar
+    let ownerName: String
+    let onMessageOwner: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -21,6 +25,10 @@ struct PastVisitsView: View {
                 VStack(spacing: 0) {
                     ForEach(visits) { visit in
                         row(visit)
+                        if visit.canShowAddress {
+                            ShowAddressView(booking: visit, ownerName: ownerName, onMessageOwner: onMessageOwner)
+                                .padding(.bottom, 12)
+                        }
                         if visit.id != visits.last?.id {
                             Theme.border.frame(height: 1)
                         }

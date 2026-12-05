@@ -101,6 +101,47 @@ final class BookingAPITests: XCTestCase {
         }
     }
 
+    // MARK: - Show address (ADR 0110, ux-design §4.11)
+
+    /// The server's yes/no for the button. A server that doesn't send it
+    /// reads as no, so the button never shows by default.
+    func testBookingCarriesCanShowAddressAndDefaultsToNo() async throws {
+        respond(200, """
+        {"upcoming":[{"id":"bk_1","date":"2026-12-04","startMinute":630,"serviceName":"Gel manicure","durationMinutes":60,
+          "priceCents":4500,"status":"BOOKED","paid":false,"canPay":false,"canChange":true,"canShowAddress":true}],
+         "past":[{"id":"bk_0","date":"2026-11-01","startMinute":600,"serviceName":"Classic manicure","durationMinutes":45,
+          "priceCents":3000,"status":"COMPLETED","paid":true,"canPay":false,"canChange":false}]}
+        """)
+        let list = try await client.bookings()
+        XCTAssertEqual(list.upcoming.first?.canShowAddress, true)
+        XCTAssertEqual(list.past.first?.canShowAddress, false)
+    }
+
+    func testAddressIsFetchedForThatBooking() async throws {
+        respond(200, #"{"address":"123 Example Lane, Springfield","addressNote":"Side door, ring the bell."}"#)
+        let shown = try await client.address(for: "bk_1")
+        XCTAssertEqual(shown, StudioAddress(address: "123 Example Lane, Springfield", addressNote: "Side door, ring the bell."))
+        XCTAssertEqual(lastRequest?.httpMethod, "GET")
+        XCTAssertEqual(lastRequest?.url?.absoluteString, "http://localhost:3000/api/v1/bookings/bk_1/address")
+    }
+
+    func testAddressWithoutANoteAndAnEncodedId() async throws {
+        respond(200, #"{"address":"1 Sample Street, Springfield","addressNote":null}"#)
+        let shown = try await client.address(for: "a/b")
+        XCTAssertNil(shown.addressNote)
+        XCTAssertEqual(lastRequest?.url?.absoluteString, "http://localhost:3000/api/v1/bookings/a%2Fb/address")
+    }
+
+    func testAnAddressRefusalIsANotFound() async {
+        respond(404, #"{"error":"not_found"}"#)
+        do {
+            _ = try await client.address(for: "bk_1")
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual((error as? APIError)?.isNotFound, true)
+        }
+    }
+
     /// URLProtocol sees the body as a stream, not httpBody.
     private static func body(of request: URLRequest) -> Data? {
         if let data = request.httpBody { return data }

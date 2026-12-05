@@ -110,6 +110,14 @@ final class APIClient {
         return reply.booking
     }
 
+    /// The studio's address for this visit, inside its window (ADR 0110).
+    /// Every refusal is the same `404 not_found`. The client's session is
+    /// ephemeral with no disk cache, and the server sends `no-store`, so the
+    /// answer exists only in the caller's memory.
+    func address(for bookingId: String) async throws -> StudioAddress {
+        try await send("/api/v1/bookings/\(Self.encoded(bookingId))/address")
+    }
+
     /// Ids are the server's, but they still go into a path or query: encode
     /// anything outside the unreserved set (ADR 0082).
     static func encoded(_ id: String) -> String {

@@ -268,7 +268,7 @@ final class ChangeCancelTests: XCTestCase {
         XCTAssertTrue(booking.followsSteps, "a new booking scrolls step by step as before")
     }
 
-    // MARK: - Add to Calendar (ADR 0068: no address)
+    // MARK: - Add to Calendar (ADR 0110: no address)
 
     func testTheCalendarEventIsTheVisitInStudioTimeWithNoAddress() throws {
         let export = CalendarExport(booking: current, studioName: "Yoyo's", calendar: calendar)

@@ -162,7 +162,7 @@ final class RequestCardRowTests: XCTestCase {
     func testDeclinePrompt() throws {
         XCTAssertEqual(
             RequestCard.declinePrompt(try decode(jamieJSON)),
-            "Decline Jamie Ortiz? They'll get a polite text. They won't be told why."
+            "Decline Jamie Ortiz? They'll see a polite message in the app. They won't be told why."
         )
     }
 

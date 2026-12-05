@@ -27,11 +27,16 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(Router.parse(path: "/confirmations/conf_priya_kara"), .confirmation(id: "conf_priya_kara"))
     }
 
-    /// The website paths texts link to (`webPath` in links.ts).
+    /// The one website path a link points at (`webPath` in links.ts).
     func testWebsiteLinkPaths() {
         XCTAssertEqual(Router.parse(path: "/i/DEVINVITE0000000000000"), .invite(code: "DEVINVITE0000000000000"))
-        // `/m/<id>` is the text link for the same screen as the push route.
-        XCTAssertEqual(Router.parse(path: "/m/conf_priya_kara"), .confirmation(id: "conf_priya_kara"))
+    }
+
+    /// `/m/<id>` was the vouch text's link. There are no texts (ADR 0110)
+    /// and nothing builds it any more, so it is an unknown route like any other.
+    func testTheOldTextLinkIsUnknown() {
+        XCTAssertEqual(Router.parse(path: "/m/conf_priya_kara"), .unknown)
+        XCTAssertEqual(router().parse(url: URL(string: "nailspa://m/conf_priya_kara")!), .unknown)
     }
 
     /// links.ts builds ids with encodeURIComponent, so a harmless encoded
@@ -54,7 +59,7 @@ final class RouterTests: XCTestCase {
             "/owner/threads/a%09b",          // tab
             "/confirmations/a%0Ab",          // newline
             "/confirmations/a%00b",          // NUL
-            "/m/caf%C3%A9",                  // non-ASCII
+            "/confirmations/caf%C3%A9",      // non-ASCII
             "/i/abc.def",
             "/i/a%3Fb",                      // "?"
             "/bookings/\(long)",             // too long
@@ -109,7 +114,7 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.parse(url: URL(string: "nailspa://messages")!), .messages)
         XCTAssertEqual(r.parse(url: URL(string: "nailspa://owner/requests/req_priya")!), .ownerRequest(id: "req_priya"))
         XCTAssertEqual(r.parse(url: URL(string: "nailspa:///owner/today")!), .ownerToday)
-        XCTAssertEqual(r.parse(url: URL(string: "nailspa://m/conf_priya_kara")!), .confirmation(id: "conf_priya_kara"))
+        XCTAssertEqual(r.parse(url: URL(string: "nailspa://confirmations/conf_priya_kara")!), .confirmation(id: "conf_priya_kara"))
         XCTAssertEqual(r.parse(url: URL(string: "https://nailspa.example/bookings/bk_1")!), .booking(id: "bk_1"))
         XCTAssertEqual(r.parse(url: URL(string: "nailspa://nope")!), .unknown)
     }
@@ -224,7 +229,7 @@ final class RouterTests: XCTestCase {
     func testTappingAVouchAskOpensItAndReloadsTheCards() {
         let r = router()
         r.update(screen: kara)
-        r.open(path: "/m/conf_priya_kara")
+        r.open(path: "/confirmations/conf_priya_kara")
         XCTAssertEqual(r.clientTab, .visit)
         XCTAssertEqual(r.clientPaths[.visit], [.confirmation(id: "conf_priya_kara")])
         XCTAssertEqual(r.vouchPings, 1)

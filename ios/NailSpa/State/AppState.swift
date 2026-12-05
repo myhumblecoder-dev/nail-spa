@@ -29,6 +29,11 @@ final class AppState {
     /// does not exist until every stored property is set.
     @ObservationIgnored private(set) var api: APIClient!
 
+    /// What "Show address" fetched (ADR 0110). Memory only, and here rather
+    /// than on the Visit screen so the session's end and the background can
+    /// forget it wherever it is shown. Unwrapped for the same reason as `api`.
+    @ObservationIgnored private(set) var addresses: AddressReveal!
+
     /// The `authorizationCode` from this launch's Sign in with Apple, for
     /// account deletion to send so the server can revoke Apple's tokens
     /// (ADR 0041). Memory only, never the Keychain: it is a credential, it is
@@ -45,14 +50,17 @@ final class AppState {
             // The client has already cleared the token.
             self?.sessionEnded()
         }
+        let client: APIClient = api
+        addresses = AddressReveal { id in try await client.address(for: id) }
     }
 
     /// The session is gone (sign-out, or a 401 for it): forget everything
-    /// that was this person's, the Apple code and the held invite code
-    /// included, so whoever signs in next on this phone is not handed them
-    /// (ADR 0041, 0109).
+    /// that was this person's, the Apple code, the held invite code and any
+    /// address shown included, so whoever signs in next on this phone is not
+    /// handed them (ADR 0041, 0109, 0110).
     private func sessionEnded() {
         appleAuthorizationCode = nil
+        addresses.clear()
         nameRequest = nil
         invite = InviteFlow()
         phase = .signedOut
@@ -136,6 +144,13 @@ final class AppState {
         }
         tokenStore.clear()
         sessionEnded()
+    }
+
+    /// The app left the screen: the address goes (ADR 0110, ux-design
+    /// §4.11). Coming back shows Show address again, which asks the server
+    /// afresh. The session stays.
+    func wentToBackground() {
+        addresses.clear()
     }
 
     // MARK: - The name (ADR 0110, ux-design §4.2a)

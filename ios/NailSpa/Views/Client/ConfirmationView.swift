@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// "Does Priya know you?" (ux-design §4.3), from a Visit card, the push
-/// (`/confirmations/<id>`) or the text's link (`/m/<id>`). Yes or No and an
+/// "Does Priya know you?" (ux-design §4.3), from a Visit card or the push
+/// (`/confirmations/<id>`). Yes or No and an
 /// optional note only Yoyo reads; the server's state decides what shows, and
 /// an answer is final (ADR 0094).
 struct ConfirmationView: View {

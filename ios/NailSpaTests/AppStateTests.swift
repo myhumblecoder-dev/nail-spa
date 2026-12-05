@@ -143,6 +143,53 @@ final class AppStateTests: XCTestCase {
         XCTAssertEqual(state.phase, .signedOut)
     }
 
+    // MARK: - The address, memory only (ADR 0110, ux-design §4.11)
+
+    private let addressJSON = #"{"address":"123 Example Lane, Springfield","addressNote":"Side door, ring the bell."}"#
+
+    func testSigningOutForgetsAShownAddress() async {
+        store.write("tok")
+        respond([
+            "/api/v1/me": (200, meJSON),
+            "/api/v1/bookings/bk_1/address": (200, addressJSON),
+            "/api/v1/auth/signout": (200, #"{"ok":true}"#),
+        ])
+        await state.start()
+        await state.addresses.show("bk_1")
+        XCTAssertNotNil(state.addresses.state(for: "bk_1"))
+
+        await state.signOut()
+        XCTAssertNil(state.addresses.state(for: "bk_1"))
+    }
+
+    /// A 401 ends the session the same way as signing out.
+    func testASessionEndingForgetsAShownAddress() async {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/bookings/bk_1/address": (200, addressJSON)])
+        await state.start()
+        await state.addresses.show("bk_1")
+
+        respond(["/api/v1/me": (401, #"{"error":"unauthorized"}"#)])
+        await state.refresh()
+        XCTAssertEqual(state.phase, .signedOut)
+        XCTAssertNil(state.addresses.state(for: "bk_1"))
+    }
+
+    func testGoingToTheBackgroundForgetsAShownAddress() async {
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/bookings/bk_1/address": (200, addressJSON)])
+        await state.start()
+        await state.addresses.show("bk_1")
+        XCTAssertEqual(
+            state.addresses.state(for: "bk_1"),
+            .shown(StudioAddress(address: "123 Example Lane, Springfield", addressNote: "Side door, ring the bell."))
+        )
+
+        state.wentToBackground()
+        XCTAssertNil(state.addresses.state(for: "bk_1"))
+        XCTAssertNotNil(state.me, "the background forgets the address, not the session")
+    }
+
     /// Signing out must work offline: the phone forgets the session even if
     /// the server never hears about it.
     func testSignOutClearsTheSessionEvenIfTheServerFails() async {

@@ -4,7 +4,9 @@ import SwiftUI
 
 /// "Add to Calendar" for a booked visit (ux-design §4.4). The event has the
 /// service, the studio name and the time, and never a location: the address
-/// reaches a client only in the day-before text (ADR 0068).
+/// reaches a client only behind Show address, in its window, and never goes
+/// into a calendar entry (ADR 0110). It is built from a Booking, which has no
+/// address to give.
 struct CalendarExport {
     let title: String
     let start: Date

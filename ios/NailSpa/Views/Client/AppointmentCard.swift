@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// "Your next visit" (ux-design §3.3, §7): read by VoiceOver as one element.
-/// Change and Cancel sit under it (VisitView). No address, ever (ADR 0068).
+/// Change, Cancel and Show address sit under it (VisitView). The card itself
+/// never carries the address: it is fetched only behind Show address (ADR 0110).
 struct AppointmentCard: View {
     let booking: Booking
     let calendar: StudioCalendar
