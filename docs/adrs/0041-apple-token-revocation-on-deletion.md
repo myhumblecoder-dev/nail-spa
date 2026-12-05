@@ -1,6 +1,6 @@
 # 0041. Revoke Sign in with Apple tokens on account deletion
 
-- Status: Accepted
+- Status: Accepted; "the user sees no extra step" amended by [0116](0116-account-deletion-reauthorizes-with-apple-and-is-offered-on-every-screen.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §10.5](../architecture.md#105-account-deletion-privacy), [0026](0026-own-thin-auth-layer-not-authjs.md), [0040](0040-account-deletion-tombstone.md)

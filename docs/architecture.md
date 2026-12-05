@@ -1453,7 +1453,8 @@ whichever comes first) and shows a "Notifications are off" banner while they are
 
 - Account → Delete account, confirm twice, `DELETE /api/v1/me` with
   `{confirm: "DELETE"}`. Token cleared only after the server confirms (Roughly).
-  Built (S12.3, #52): the question (ux-design §4.8) is a sheet, reachable from
+  Built (S12.3, #52; [ADR 0116](adrs/0116-account-deletion-reauthorizes-with-apple-and-is-offered-on-every-screen.md),
+  which amends ADR 0041's "no extra step"): the question (ux-design §4.8) is a sheet, reachable from
   Account and from every stage screen without tabs (terms, join, request
   sent, the closed screen), so a removed person can delete too. Its
   **Delete account** runs Apple's sheet again for a fresh

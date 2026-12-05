@@ -57,7 +57,7 @@ link to it.
 | [0038](0038-rate-limits-in-postgres.md) | Rate limits as fixed windows in Postgres | Accepted | Auth & security |
 | [0039](0039-block-list-hmac-identity-key.md) | Block list stores HMACs under `IDENTITY_HMAC_KEY`, which is never rotated | Accepted; block rows cover the Apple `sub` and email only, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | Auth & security |
 | [0040](0040-account-deletion-tombstone.md) | Account deletion leaves a nameless tombstone row | Accepted | Auth & security |
-| [0041](0041-apple-token-revocation-on-deletion.md) | Revoke Sign in with Apple tokens on account deletion | Accepted | Auth & security |
+| [0041](0041-apple-token-revocation-on-deletion.md) | Revoke Sign in with Apple tokens on account deletion | Accepted; "no extra step" amended by [0116](0116-account-deletion-reauthorizes-with-apple-and-is-offered-on-every-screen.md) | Auth & security |
 | [0042](0042-no-app-attest-in-v1.md) | No App Attest in v1 | Accepted; the gates (no phone code, first-redeemer invite links) amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | Auth & security |
 | [0043](0043-studio-local-dates-and-minutes.md) | Studio-local date strings and minutes after midnight | Accepted | Data & time |
 | [0044](0044-clock-is-only-source-of-now.md) | The clock module is the only source of "now" | Accepted | Data & time |
@@ -126,3 +126,4 @@ link to it.
 | [0113](0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md) | Reporting covers messages only; Yoyo moderates within 24 hours, and removal is the block | Accepted; a client's report is also emailed to the developer, extended by [0114](0114-client-reports-emailed-to-the-developer.md); no push to Yoyo for a client's report, amended by [0115](0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md) | Product |
 | [0114](0114-client-reports-emailed-to-the-developer.md) | A client's report is also emailed to the developer, through an email provider seam over Resend | Accepted; email only, and the demo account's too, amended by [0115](0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md) | Integrations |
 | [0115](0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md) | A client's report goes to the developer by email only, the demo account's too, and a leaked demo code's accounts can be removed by the owner's script | Accepted | Product |
+| [0116](0116-account-deletion-reauthorizes-with-apple-and-is-offered-on-every-screen.md) | Deleting an account re-runs Apple's sheet as the second confirmation, goes ahead without a code if Apple fails, and is offered on every screen | Accepted | Auth & security |

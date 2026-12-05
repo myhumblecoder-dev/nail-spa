@@ -12,7 +12,7 @@ struct RequestSentView: View {
         MessageScreen(
             symbol: "checkmark.circle",
             title: StageScreen.thanks(name: name),
-            message: "Your request is in. If it can go ahead, you'll get a text from Yoyo within a few days."
+            message: StageScreen.requestSentMessage
         ) {
             SignOutButton()
             DeleteAccountLink()
