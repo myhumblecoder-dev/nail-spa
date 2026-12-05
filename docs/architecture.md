@@ -1207,6 +1207,13 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   `Content-Type: application/json`. There is no `/m/*`.
 - One `Router` handles `onOpenURL` and push routes. An invite link opened
   signed-out holds the code through sign-in and terms, then redeems.
+  The Router hands the code to `AppState` (`InviteFlow`), which holds it in
+  memory, shows the landing (inviter's first name, or the one "isn't
+  working" line) in front of sign-in and terms, and redeems at the first
+  stage after terms (`needs_door`, `request_pending`, `request_declined`,
+  or `active` as a no-op), then reloads `/me`. A `removed` person sends
+  nothing and sees what a declined one's refused redeem shows. Signing
+  out, or a 401, forgets the code ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
 - `ios/NailSpa/Navigation/` ([ADR 0082](adrs/0082-router-held-routes-and-push-tap-ui-test.md)):
   `Router.parse(path:)`/`parse(url:)` → `AppRoute`; `Router.target(for:on:)`
   picks the tab and stack per role. A route that arrives before stage
@@ -1692,6 +1699,17 @@ member answers a vouch; requester sees pending; owner approves a card; owner
 marks completed/paid/no-show; client ↔ owner message; removed user sees the
 neutral screen; tapping a push routes to the right screen (the test sends the
 push with `simctl` from the script before launching).
+
+The invite tests (S6.3) need people who have not been admitted yet, and
+Nina, the one newcomer persona, belongs to OnboardingUITests and
+RequestPendingUITests. So each invite test makes brand-new people: an Apple
+ID token for a random `sub`, signed in the UI-test target with the testkit
+key (`.env.local` needs `AUTH_JWKS_OVERRIDE` from `.env.example`), handed to
+the app through the Debug-only `-DevAppleIdentityToken`, so the shipping
+Sign in with Apple code runs. Each brings Apple's first-authorisation name
+(`fullName`, and `-DevAppleFullName` for the app), because the terms can't
+be accepted without a name (`409 needs_name`). Each person's account is
+deleted when the test ends ([ADR 0109](adrs/0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md)).
 
 `scripts/ios-test.sh [unit|ui [--reset]]`:
 

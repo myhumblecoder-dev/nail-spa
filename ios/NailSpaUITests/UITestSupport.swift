@@ -30,6 +30,22 @@ enum UITestApp {
         return app
     }
 
+    /// Starts the app as a `UITestNewcomer`, signing in through the shipping
+    /// Sign in with Apple code with a testkit token in place of Apple's sheet
+    /// (Debug-only `-DevAppleIdentityToken`, #144).
+    /// Apple's first-authorisation name goes along (`-DevAppleFullName`), as
+    /// the sheet would hand it over; the server keeps the first one it gets.
+    static func launch(as person: UITestNewcomer) throws -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-APIBaseURL", baseURL,
+            "-DevAppleIdentityToken", try person.appleIdentityToken(),
+            "-DevAppleFullName", person.name,
+        ]
+        app.launch()
+        return app
+    }
+
     /// Opens a link the way `xcrun simctl openurl` does. iOS asks "Open in
     /// “Nail Spa”?" for a custom scheme opened from outside the app; the
     /// test answers it as a person would.

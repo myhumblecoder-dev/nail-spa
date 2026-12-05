@@ -9,6 +9,7 @@ struct VisitView: View {
     @State private var sheet: BookSheet?
     @State private var confirmingCancel: Booking?
     @Environment(Router.self) private var router
+    @Environment(AppState.self) private var appState
     @Environment(\.dynamicTypeSize) private var typeSize
     let onMessageYoyo: () -> Void
 
@@ -41,6 +42,10 @@ struct VisitView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                // Just admitted through an invite (ux-design §4.1).
+                if appState.invite.showsWelcome {
+                    WelcomeCard { appState.dismissInviteWelcome() }
+                }
                 // Someone named her on a join request (ux §4.3): first, since
                 // the request waits on her answer.
                 ForEach(vouches.asks) { ask in

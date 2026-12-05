@@ -473,13 +473,42 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.pending, [])
     }
 
-    /// The invite code survives sign-in, phone and terms (ADR 0024); the
-    /// redeem step reads it from the queue.
-    func testAHeldInviteIsVisibleThroughOnboarding() {
+    /// An invite link's code is handed to AppState, which holds it through
+    /// sign-in, phone and terms and redeems it (ADR 0024, 0109). The Router
+    /// only passes it on, once, whatever the screen.
+    func testAnInviteCodeIsHandedOverOnce() {
         let r = router()
         XCTAssertTrue(r.open(url: URL(string: "nailspa://i/DEVINVITE0000000000000")!))
         r.update(screen: .verifyPhone)
-        XCTAssertEqual(r.pendingInviteCode, "DEVINVITE0000000000000")
+        XCTAssertEqual(r.receivedInviteCode, "DEVINVITE0000000000000")
+        XCTAssertEqual(r.takeInviteCode(), "DEVINVITE0000000000000")
+        XCTAssertNil(r.receivedInviteCode)
+        XCTAssertNil(r.takeInviteCode())
+    }
+
+    /// The code is AppState's to hold, so the Router does not queue the route
+    /// as well: replayed at stage active, it would hand the code over a
+    /// second time after it was redeemed, and the welcome would be lost.
+    func testAnInviteOpenedDuringOnboardingIsNotHandedOverAgainAtActive() {
+        let r = router()
+        r.update(screen: .verifyPhone)
+        r.open(path: "/i/ABC")
+        XCTAssertEqual(r.takeInviteCode(), "ABC")
+        XCTAssertEqual(r.pending, [])
+        r.update(screen: kara)
+        XCTAssertNil(r.receivedInviteCode)
+        XCTAssertEqual(r.clientTab, .visit)
+    }
+
+    /// A member who taps a link: the code is still handed over (the redeem is
+    /// a no-op for them), and they land on Visit like any client route.
+    func testAnInviteWhileActiveIsHandedOverAndLandsOnVisit() {
+        let r = router()
+        r.update(screen: .client(tabs: [.visit, .messages, .invite, .account]))
+        r.clientTab = .invite
+        r.open(path: "/i/ABC")
+        XCTAssertEqual(r.takeInviteCode(), "ABC")
+        XCTAssertEqual(r.clientTab, .visit)
     }
 
     /// Signing out forgets where the last person was: the next one starts

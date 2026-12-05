@@ -183,7 +183,7 @@ The preview says only whether the link is usable, plus the inviter's first name 
 
 ### 4.1a Invite a friend
 
-*Per ADR 0110.* The Invite tab: "Invite a friend to book with Yoyo." + one field **Who's this for?** (a label for your own list, which Yoyo also sees; it never becomes the friend's name) + **Create link**. The app then opens the iOS share sheet with the link; the inviter picks how to send it. Below the form, the list of their invites with each one's state (Sent · Joined · Expired · Revoked) and **Revoke** on unused ones. Under the button: "The link works once and expires in {inviteTtlDays} days. Only share it with the friend you mean." (`{inviteTtlDays}` is the Settings value, default 7; never hard-coded.) No phone field, and the studio sends nothing.
+*Per ADR 0110.* The Invite tab: "Invite a friend to book with Yoyo." + one field **Who's this for?** (a label for your own list, which Yoyo also sees; it never becomes the friend's name) + **Create link**. The app then opens the iOS share sheet with the link; the inviter picks how to send it. Below the form, the list of their invites with each one's state (Sent · Joined · Expired · Revoked) and **Revoke** on unused ones. Under the button: "The link works once and expires in {inviteTtlDays} days. Only share it with the friend you mean." (`{inviteTtlDays}` is the Settings value, default 7, sent with the invite list; never hard-coded and never worked out on the phone. It shows from the first load, before anything is shared. If the server sends no `inviteTtlDays`, the line drops only the day count: "The link works once. Only share it with the friend you mean.") No phone field, and the studio sends nothing.
 
 ### 4.2 Request to join (secret phrase)
 
