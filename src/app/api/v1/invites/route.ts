@@ -4,6 +4,7 @@ import { hit } from '@/lib/rateLimit'
 import { canInvite } from '@/lib/membership'
 import { inviteDto } from '@/lib/dto'
 import { INVITE_CREATE_LIMIT, createInvite, listInvites, parseInviteBody } from '@/lib/invites'
+import { getSettings } from '@/lib/settings'
 
 const NO_STORE = { 'cache-control': 'private, no-store' }
 
@@ -11,14 +12,23 @@ const BODY_MESSAGES = {
   bad_name: "Enter your friend's name in letters, up to 60 characters.",
 } as const
 
-/** My invites, newest first: `{invites: [{id, name, state, expiresAt}]}`. */
+/**
+ * My invites, newest first, and the studio's link lifetime:
+ * `{invites: [{id, name, state, expiresAt}], inviteTtlDays}`. The Invite tab
+ * shows "expires in {inviteTtlDays} days" before the first link exists, and
+ * the phone's clock can't be trusted to work it out (ux-design §4.1a). Only
+ * that one setting is picked: the row holds owner-only fields.
+ */
 export async function GET(request: Request) {
   const user = await requireMember(request)
   if (user instanceof Response) return user
 
   const at = now()
-  const invites = await listInvites(user.id)
-  return Response.json({ invites: invites.map((i) => inviteDto(i, at)) }, { headers: NO_STORE })
+  const [invites, settings] = await Promise.all([listInvites(user.id), getSettings()])
+  return Response.json(
+    { invites: invites.map((i) => inviteDto(i, at)), inviteTtlDays: settings.inviteTtlDays },
+    { headers: NO_STORE }
+  )
 }
 
 /**
