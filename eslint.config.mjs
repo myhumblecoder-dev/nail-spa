@@ -18,9 +18,9 @@ const PUSH_SOURCE = String.raw`/^(@[^\w]lib[^\w]push|([.][.]?[^\w])+(lib[^\w])?p
 // Resend is reached with fetch, so there is no SDK import to ban: what stays
 // in the seam is the real sender module, a Resend SDK should one be added,
 // and Resend's host in any string.
-const EMAIL_SOURCE = String.raw`/(^resend([^\w].*)?$|providers[^\w]resend$)/`;
+const EMAIL_SOURCE = String.raw`/(^resend([^\w].*)?$|providers[^\w]resend([.][cm]?[jt]s)?$)/`;
 const EMAIL_HOST = String.raw`/api[.]resend[.]com/`;
-const EMAIL_IMPORT_REGEX = String.raw`(^resend(/.*)?$|providers/resend$)`;
+const EMAIL_IMPORT_REGEX = String.raw`(^resend(/.*)?$|providers/resend(\.[cm]?[jt]s)?$)`;
 
 function boundaryRules({ includePush }) {
   const dynamic = (source, message) => [

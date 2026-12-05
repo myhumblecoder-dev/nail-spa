@@ -3,7 +3,8 @@
 - Status: Accepted
 - Date: 2026-12-05
 - Deciders: Owner (Thomas Gooch; chose "email a support address" on 2026-12-05, issue #163), orchestrator
-- Related: extends [0113](0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md); [architecture §8.5](../architecture.md#85-schema-changes-and-deploys), [§8.6](../architecture.md#86-moderation-reporting-messages-app-store-guideline-12), [§9](../architecture.md#9-notifications), [§14.5](../architecture.md#145-provider-seams-and-fakes), [0037](0037-no-enumeration.md), [0055](0055-idempotent-sends-via-notice.md), [0056](0056-provider-seams-with-fakes.md), [0075](0075-notify-channels-retries-and-partial-delivery.md), [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md), [0111](0111-deterministic-only-no-ai.md), [0112](0112-apns-host-per-token-payload-contract-and-build-check.md)
+- Related: extends [0113](0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md); [0001](0001-keep-it-simple-v1-non-goals.md), [architecture §8.5](../architecture.md#85-schema-changes-and-deploys), [§8.6](../architecture.md#86-moderation-reporting-messages-app-store-guideline-12), [§9](../architecture.md#9-notifications), [§14.5](../architecture.md#145-provider-seams-and-fakes), [0037](0037-no-enumeration.md), [0055](0055-idempotent-sends-via-notice.md), [0056](0056-provider-seams-with-fakes.md), [0075](0075-notify-channels-retries-and-partial-delivery.md), [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md), [0111](0111-deterministic-only-no-ai.md), [0112](0112-apns-host-per-token-payload-contract-and-build-check.md)
+- Amends: [0001](0001-keep-it-simple-v1-non-goals.md) (its "email, no provider in v1" non-goal: there is now an email provider, used only for the developer's report email; no user is ever emailed). The rest stands.
 
 ## Context
 

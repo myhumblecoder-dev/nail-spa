@@ -17,7 +17,7 @@ link to it.
 | # | Title | Status | Area |
 |---|---|---|---|
 | [0000](0000-record-architecture-decisions.md) | Record architecture decisions | Accepted | Process |
-| [0001](0001-keep-it-simple-v1-non-goals.md) | Keep it simple: one chair, and an explicit list of v1 non-goals | Accepted; the Android and email non-goals amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | Product |
+| [0001](0001-keep-it-simple-v1-non-goals.md) | Keep it simple: one chair, and an explicit list of v1 non-goals | Accepted; the Android and email non-goals amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md); an email provider for the developer's report email, amended by [0114](0114-client-reports-emailed-to-the-developer.md) | Product |
 | [0002](0002-invite-only-trust-tree-depth-2.md) | Invite-only membership as a trust tree capped at depth 2 | Accepted | Product |
 | [0003](0003-secret-phrase-request-door.md) | Second door: secret phrase, two member confirmations, owner approval | Accepted; requesters need no verified phone, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | Product |
 | [0004](0004-ai-informs-never-decides.md) | AI informs, never decides | Superseded by [0111](0111-deterministic-only-no-ai.md) | Product |
