@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import { connection } from 'next/server'
 import { LegalPage } from '@/components/LegalPage'
 import { getSettingsCached } from '@/lib/settings'
+import { DEVELOPER } from '@/lib/contact'
 import { studioNames } from '@/lib/studioNames'
 
 export const metadata: Metadata = { title: 'Terms' }
@@ -28,6 +29,10 @@ export default async function TermsPage() {
       <section className="flex flex-col gap-2">
         <h2>Using {studioName}</h2>
         <ul>
+          <li>
+            The {studioName} app is developed and operated by {DEVELOPER}. {ownerName} runs the studio and sets the
+            studio terms below.
+          </li>
           <li>{studioName} is invite-only. Membership is {ownerName}&apos;s decision.</li>
           <li>You can change or cancel a visit in the app up to the day before.</li>
           <li>You pay {ownerName} directly; the app never takes card details.</li>

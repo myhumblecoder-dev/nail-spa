@@ -1,6 +1,6 @@
 # Nail Spa
 
-Invite-only booking for a one-chair home nail studio. Clients join only through people the owner trusts, book one appointment per day, and pay in person. Built and owned by BotGuild AI LLC.
+Invite-only booking for a one-chair home nail studio. Clients join only through people the owner trusts, book one appointment per day, and pay in person. Developed by Thomas Gooch.
 
 - Product: [docs/PRD.md](docs/PRD.md)
 - Architecture: [docs/architecture.md](docs/architecture.md)

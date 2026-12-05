@@ -2,7 +2,7 @@
 
 - Status: Proposed | Accepted | Superseded by [NNNN](NNNN-title.md) | Deprecated
 - Date: YYYY-MM-DD
-- Deciders: <who decided: Owner (BotGuild AI LLC), orchestrator, ...>
+- Deciders: <who decided: Owner (Thomas Gooch), orchestrator, ...>
 - Related: <links to other ADRs and to the doc section that elaborates, e.g. [architecture §5.2](../architecture.md#52-booking)>
 
 ## Context

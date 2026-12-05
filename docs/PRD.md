@@ -1,6 +1,6 @@
 # Nail Spa — Product Requirements
 
-**Owner:** BotGuild AI LLC · **First customer:** Yoyo (home nail studio) · **Status:** v1 planning, 2026-11-30; iPhone only, Apple sign-in only, no phone numbers or SMS per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04; deterministic, no AI, per [ADR 0111](adrs/0111-deterministic-only-no-ai.md), 2026-12-04
+**Developer:** Thomas Gooch · **First customer:** Yoyo (home nail studio) · **Status:** v1 planning, 2026-11-30; iPhone only, Apple sign-in only, no phone numbers or SMS per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04; deterministic, no AI, per [ADR 0111](adrs/0111-deterministic-only-no-ai.md), 2026-12-04
 
 > This file describes the target state after ADR 0110. The code catches up PR by PR; until a PR lands, its part still works the old way.
 
@@ -100,7 +100,7 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 
 *Per ADR 0110.*
 - **Sign in with Apple** only, in the iOS app. No Google, no web sign-in, no phone number.
-- On first sign-in: accept the **terms** (Yoyo's studio terms + BotGuild AI LLC platform terms and privacy policy). The name comes from Apple at first sign-in; if Apple doesn't give one, the terms screen asks for it (required, prefilled with any name we already hold). The "Who's this for?" label on an invite is only the inviter's label and never becomes the member's name. Acceptance time and version are stored; a new terms version re-asks at next sign-in.
+- On first sign-in: accept the **terms** (Yoyo's studio terms + the app's platform terms and privacy policy, which name Thomas Gooch as the developer and operator). The name comes from Apple at first sign-in; if Apple doesn't give one, the terms screen asks for it (required, prefilled with any name we already hold). The "Who's this for?" label on an invite is only the inviter's label and never becomes the member's name. Acceptance time and version are stored; a new terms version re-asks at next sign-in.
 - Yoyo becomes the owner by signing in with the Apple ID whose email the studio was set up with.
 - Clients can update their name and **delete their account** in-app (App Store requirement). Deletion cancels upcoming bookings and removes personal data, except block-list entries.
 
@@ -138,7 +138,7 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 - **iOS app (SwiftUI):** owner mode for Yoyo; client mode for every client. One app, role decided by the server. iPhone only.
 - **Website (Next.js):** the App Store landing page (`/`), the legal pages (`/privacy`, `/terms`, `/support`), the page an invite link opens without the app (`/i/<code>`, "Get the app"), and the universal-link file. No sign-in, booking, joining or account.
 - **Backend:** Next.js API routes on Vercel, Postgres via Prisma.
-- Built on the patterns of BotGuild's existing app Roughly (`../nutrition-coach`).
+- Built on the patterns of the developer's existing app Roughly (`../nutrition-coach`).
 
 ## 12. Success measures (first 3 months)
 - Yoyo approves or declines every request from one card, without texting anyone to check.

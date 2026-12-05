@@ -14,7 +14,7 @@
 // (POST /api/v1/owner/clients/[id]/remove). A client's report pushes her, so
 // she sees it the same day; her own report is a record and nothing more,
 // because the action open to her is removal, which needs no second step.
-// Every new report is also logged, so the LLC sees it without querying the
+// Every new report is also logged, so the developer sees it without querying the
 // table, including a report about Yoyo's own words.
 
 import { z } from 'zod'

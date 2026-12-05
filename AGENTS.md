@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # Nail Spa: how work moves through this repo
 
-Nail Spa is an invite-only booking app for a one-chair home nail studio, owned by BotGuild AI LLC. One SwiftUI app (`ios/`) serves the owner (Yoyo) and every client, all on iPhone; the Next.js project (`src/`) is the landing and legal website **and** the API the app uses. What to build is in [docs/PRD.md](docs/PRD.md). How and why is in [docs/architecture.md](docs/architecture.md): read the section for whatever you are about to touch.
+Nail Spa is an invite-only booking app for a one-chair home nail studio, developed by Thomas Gooch. One SwiftUI app (`ios/`) serves the owner (Yoyo) and every client, all on iPhone; the Next.js project (`src/`) is the landing and legal website **and** the API the app uses. What to build is in [docs/PRD.md](docs/PRD.md). How and why is in [docs/architecture.md](docs/architecture.md): read the section for whatever you are about to touch.
 
 Everything above the `END:nextjs-agent-rules` marker is rewritten by `next dev`. Add project rules below this line only.
 

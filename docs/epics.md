@@ -228,7 +228,7 @@ Feature: Repo guardrails
 Feature: A2P 10DLC
   Scenario: Registration pack is ready for the owner
     Given docs/twilio-a2p.md lists the brand details, campaign description, sample messages and opt-in story
-    When the owner submits the Brand for BotGuild AI LLC and a low-volume Standard campaign
+    When the owner submits the Brand and a low-volume Standard campaign
     Then the submission date and campaign SID are recorded in docs/twilio-a2p.md
 
   Scenario: Sample messages match the product
@@ -2601,7 +2601,7 @@ Feature: iOS account
 
 > **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the privacy manifest declares no phone number; the review pack uses a reusable demo invite code (redeemed with any Apple ID, which becomes `isDemo`) and the demo account is exempt from the address window: a fixed placeholder on any upcoming booked visit, at any time (S4, S8).
 
-**As** BotGuild AI LLC **I want** privacy, terms and support pages, an accurate privacy manifest and a demo account with review notes **so that** App Review can reach every feature and our disclosures match what we do.
+**As** the developer, Thomas Gooch, **I want** privacy, terms and support pages, an accurate privacy manifest and a demo account with review notes **so that** App Review can reach every feature and our disclosures match what we do.
 
 **Scenarios**
 ```gherkin
@@ -2636,6 +2636,8 @@ Feature: Review readiness
 <!-- issue: milestone="M5 Launch" labels="story,server,ios" depends="S6.3,S7.6" -->
 
 > **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the AASA lists `/i/*` only; nothing texts a link (W1).
+>
+> **Changed by [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md):** the scenario's hard-coded values are out of date. The paths are `/i/*` only (there is no `/m/*`), and the team in the appID comes from `APNS_TEAM_ID` (team `S84D3BXRYL`), not a constant: `src/lib/aasa.ts`.
 
 **As a** friend tapping an invite text on an iPhone with the app **I want** the app to open instead of Safari **so that** joining is one tap.
 

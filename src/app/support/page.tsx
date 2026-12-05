@@ -1,11 +1,13 @@
 import type { Metadata } from 'next'
 import { connection } from 'next/server'
 import { LegalPage } from '@/components/LegalPage'
+import { DEVELOPER, SUPPORT_EMAIL } from '@/lib/contact'
 import { studioNames } from '@/lib/studioNames'
 
 export const metadata: Metadata = { title: 'Support' }
 
-// Placeholder until the owner picks a support contact (ADR 0091).
+// The contact reads SUPPORT_EMAIL, which stays null until the owner picks a
+// support address (ADR 0091; launch runbook, architecture §8.5).
 export default async function SupportPage() {
   await connection()
   const { studioName, ownerName } = await studioNames()
@@ -29,7 +31,14 @@ export default async function SupportPage() {
       </section>
       <section className="flex flex-col gap-2">
         <h2>Contact</h2>
-        <p>A support email address will be listed here before launch.</p>
+        <p>The {studioName} app is developed and operated by {DEVELOPER}.</p>
+        {SUPPORT_EMAIL ? (
+          <p>
+            For anything about the app, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
+          </p>
+        ) : (
+          <p>[Placeholder] A support email address will be listed here before launch.</p>
+        )}
       </section>
     </LegalPage>
   )
