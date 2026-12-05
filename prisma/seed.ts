@@ -134,6 +134,15 @@ async function main() {
             },
           },
         })
+        // A client's report pushes Yoyo under `message-report:<message>:<reporter>`,
+        // and a client reports only in her own thread. The message wipe above
+        // takes the personas' reports with it, so their notices go too, or the
+        // same report after a re-seed would be skipped as a duplicate (issue
+        // #163). Anyone else's report row stays, and so does its notice: a
+        // repeat of a kept report must not push again.
+        await tx.notice.deleteMany({
+          where: { OR: SEEDED_USERS.map((id) => ({ key: { startsWith: 'message-report:', endsWith: `:${id}` } })) },
+        })
         await tx.closedDay.deleteMany({})
         // Every limit starts from zero. Windows outlive a seed otherwise, so a
         // few UI runs in a row would hit one (PR #123). Local only: the guard
