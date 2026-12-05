@@ -31,7 +31,7 @@ final class APIClientTests: XCTestCase {
 
     private let meJSON = """
     {"id":"u_kara","name":"Kara Lee","role":"CLIENT","stage":"active","canInvite":true,
-     "termsVersionRequired":1,"phoneMasked":"•••• 0142","isDemo":false}
+     "termsVersionRequired":1,"isDemo":false}
     """
 
     override func setUp() {

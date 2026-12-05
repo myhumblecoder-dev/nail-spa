@@ -46,7 +46,7 @@ final class PersonaLaunchUITests: XCTestCase {
         assertText(launch(as: "persona_requester"), "Thanks, Priya.")
     }
 
-    // Nina (persona_newcomer) starting at "Verify your phone" is checked by
+    // Nina (persona_newcomer) starting at the terms is checked by
     // OnboardingUITests, which runs before this class and moves her on.
 
     /// ADR 0069: the neutral screen, with only Sign out.

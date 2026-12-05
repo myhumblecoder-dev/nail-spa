@@ -460,21 +460,21 @@ checkout's) it stops before seeding; run
 seed** (the script seeds before it runs; the seed also empties `RateLimit`, so
 no limit carries over between runs):
 
-- `OnboardingUITests` takes Nina through her phone step (a code to Rae's
-  number first, then hers, two wrong codes, a resend, then `000000`, each
-  code typed without tapping the field again) and terms on the
-  real screens, to the join form. **Until I2 lands it fails**: the server has
-  no phone step any more (S3, ADR 0110), so Nina starts at the terms and the
-  phone screen it waits for never appears. The same goes for
-  `RequestPendingUITests` run alone.
+- `OnboardingUITests` takes Nina through the terms on the real screen to the
+  join form (there is no phone step, ADR 0110). Its other two tests sign in
+  brand-new people through the app's own Sign in with Apple code
+  (`-DevAppleIdentityToken`, so `.env.local` needs `AUTH_JWKS_OVERRIDE` from
+  `.env.example`): one Apple gave no name, one whose Apple name broke the
+  person-name rule. Each must give a name on the terms screen, and each is
+  deleted at the end.
 - `RequestPendingUITests` sends Nina's one request ever
   (`JoinRequest.requesterId` is unique). It finds her at the join form after
-  `OnboardingUITests`; run alone, it drives the phone and terms screens itself.
+  `OnboardingUITests`; run alone, it drives the terms screen itself.
 - `VouchUITests` answers Kara's one ask (`conf_priya_kara`), which is final and
   hands Priya's request to Yoyo.
 - They depend on XCTest running classes in name order (the default; the scheme
-  does not randomise): `OnboardingUITests` needs Nina still at "Verify your
-  phone", so it runs before anything moves her on, and `OwnerApprovesUITests`
+  does not randomise): `OnboardingUITests` needs Nina still at the terms,
+  so it runs before anything moves her on, and `OwnerApprovesUITests`
   and `PushRouteUITests` read `req_priya` before `VouchUITests` answers it.
   Running one of those classes alone, or the suite twice without re-seeding,
   fails for that reason, not because of a bug. Re-run `pnpm db:seed` (or

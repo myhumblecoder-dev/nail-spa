@@ -9,7 +9,6 @@ final class StageScreenTests: XCTestCase {
     }
 
     func testOnboardingStages() {
-        XCTAssertEqual(screen(.needsPhone), .verifyPhone)
         XCTAssertEqual(screen(.needsTerms), .terms)
         XCTAssertEqual(screen(.needsDoor), .join)
         XCTAssertEqual(screen(.requestPending), .requestSent)
@@ -43,6 +42,24 @@ final class StageScreenTests: XCTestCase {
         XCTAssertEqual(screen(.active, .unknown, canInvite: true), .signIn)
     }
 
+    /// `409 needs_name` past the terms (ADR 0110): the terms screen, for its
+    /// name field, at every stage where joining or an invite can still be
+    /// refused for want of a name; nowhere else.
+    func testAskingForANameShowsTheTerms() {
+        func asking(_ stage: Stage, _ role: Role = .client) -> Screen {
+            let me = Me(id: "u", name: nil, role: role, stage: stage, canInvite: false, termsVersionRequired: 1, isDemo: false)
+            return StageScreen.screen(for: me, askingName: true)
+        }
+        XCTAssertEqual(asking(.needsTerms), .terms)
+        XCTAssertEqual(asking(.needsDoor), .terms)
+        XCTAssertEqual(asking(.requestPending), .terms)
+        XCTAssertEqual(asking(.requestDeclined), .terms)
+        XCTAssertEqual(asking(.removed), .closed)
+        XCTAssertEqual(asking(.unknown), .signIn)
+        XCTAssertEqual(asking(.active), .client(tabs: [.visit, .messages, .account]))
+        XCTAssertEqual(StageScreen.screen(for: nil, askingName: true), .signIn)
+    }
+
     func testNoUserIsSignIn() {
         XCTAssertEqual(StageScreen.screen(for: nil), .signIn)
     }
@@ -50,7 +67,7 @@ final class StageScreenTests: XCTestCase {
     func testScreenForMeUsesItsFields() {
         let me = Me(
             id: "persona_l2", name: "Mia Chen", role: .client, stage: .active, canInvite: false,
-            termsVersionRequired: 1, phoneMasked: nil, isDemo: false
+            termsVersionRequired: 1, isDemo: false
         )
         XCTAssertEqual(StageScreen.screen(for: me), .client(tabs: [.visit, .messages, .account]))
     }

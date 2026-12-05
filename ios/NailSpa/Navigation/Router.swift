@@ -43,7 +43,7 @@ final class Router {
     /// a cold-launch tap before `/me` answered), applied in order once it is.
     private(set) var pending: [AppRoute] = []
 
-    /// The invite code held through sign-in, phone and terms (ADR 0024), for
+    /// The invite code held through sign-in and terms (ADR 0024), for
     /// the redeem step to read.
     var pendingInviteCode: String? {
         for route in pending.reversed() {
@@ -190,7 +190,7 @@ final class Router {
             }
             if case .client(let tab, _) = target, !tabs.contains(tab) { return .client(.visit, []) }
             return target
-        case .signIn, .verifyPhone, .terms, .join, .requestSent, .closed:
+        case .signIn, .terms, .join, .requestSent, .closed:
             return nil
         }
     }

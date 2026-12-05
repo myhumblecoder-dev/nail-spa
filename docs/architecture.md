@@ -970,8 +970,9 @@ provider, and there is no model SDK, API key, spend ceiling or usage metering.
   a current one is rebuilt. `AiUsage` stays in the schema, unused (schema
   changes are additive only, [ADR 0017](adrs/0017-db-push-guarded-to-production-additive-only.md)).
 - **API names kept.** `summaryIsAi`, the briefing's `source` and `narration`
-  stay for the app; the iOS "Summary (written by AI)" label goes in a later
-  iOS change. `GET owner/ai-usage` is gone (nothing called it).
+  stay for older builds; the app no longer reads `summaryIsAi` and titles the
+  card's summary plain "Summary". `GET owner/ai-usage` is gone (nothing
+  called it).
 - **Why:** the app doesn't need a model; App Review rejected Roughly under
   guidelines 5.1.1(i) and 5.1.2(i) for sending user data to a third-party AI
   without in-app consent, and the card sent requester and member names, vouch
@@ -1158,9 +1159,14 @@ and text fallback.
 
 Sign in with Apple only; no Google button. Apple sends `fullName` on first
 authorization only; the app forwards it every time and the server keeps the
-first (§2.3). If Apple gave no name, the terms screen asks for one
+first (§2.3). Sign-in leads straight to the stage the server reports; there
+is no phone step. If Apple gave no name, the terms screen asks for one
 (required, prefilled with any name the server holds) and saves it with
-`PATCH /api/v1/me` before accepting. Session token in the
+`PATCH /api/v1/me` before accepting. A `409 needs_name` from
+`terms/accept`, the join request or an invite redeem is never a dead end:
+the app shows the terms screen with its name field (in front of the stage's
+own screen, until the name is saved and the terms accepted again), then
+the stage's screen comes back. Session token in the
 Keychain, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (Roughly
 `TokenStore`).
 

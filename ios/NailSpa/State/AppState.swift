@@ -23,7 +23,7 @@ final class AppState {
         return nil
     }
 
-    var screen: Screen { StageScreen.screen(for: me) }
+    var screen: Screen { StageScreen.screen(for: me, askingName: nameRequest != nil) }
 
     /// Implicitly unwrapped only because its 401 hook needs `self`, which
     /// does not exist until every stored property is set.
@@ -44,6 +44,7 @@ final class AppState {
         api = APIClient(baseURL: baseURL, session: session, tokenStore: tokenStore) { [weak self] in
             // The client has already cleared the token.
             self?.appleAuthorizationCode = nil
+            self?.nameRequest = nil
             self?.phase = .signedOut
         }
     }
@@ -84,6 +85,7 @@ final class AppState {
     /// persona picker) and loads who it belongs to.
     func signIn(token: String) async {
         appleAuthorizationCode = nil
+        nameRequest = nil
         tokenStore.write(token)
         await refresh()
     }
@@ -95,6 +97,7 @@ final class AppState {
     func adoptSignIn(_ reply: SignInReply, appleAuthorizationCode code: String?) {
         tokenStore.write(reply.token)
         appleAuthorizationCode = code
+        nameRequest = nil
         phase = .signedIn(reply.me)
     }
 
@@ -108,17 +111,39 @@ final class AppState {
         }
         tokenStore.clear()
         appleAuthorizationCode = nil
+        nameRequest = nil
         phase = .signedOut
     }
 
-    /// After an approved code. A token means the number linked this sign-in
-    /// to the member who holds it (ADR 0031): the server deleted the session
-    /// this app held, so the new one replaces it in the Keychain before `/me`
-    /// is reloaded with it. Either way the next screen is the stage's.
-    func phoneVerified(_ reply: PhoneCheckReply) async {
-        if let token = reply.token, !token.isEmpty {
-            tokenStore.write(token)
-        }
+    // MARK: - The name (ADR 0110, ux-design §4.2a)
+
+    /// The server answered `409 needs_name` past the terms: the name field
+    /// is to be shown, prefilled with `prefill`. Memory only, and only for
+    /// this session.
+    struct NameRequest: Equatable {
+        var prefill: String
+    }
+
+    private(set) var nameRequest: NameRequest?
+
+    /// Sends the person back to the name field on the terms screen
+    /// (`StageScreen`), prefilled with any name the server holds, else what
+    /// they typed where the refusal came from.
+    func askForName(prefill: String?) {
+        nameRequest = NameRequest(prefill: me?.name ?? prefill ?? "")
+    }
+
+    /// Whether the terms screen shows its required name field: the server
+    /// holds no name, or it said it needs one.
+    var termsAsksName: Bool { me?.name == nil || nameRequest != nil }
+
+    /// What the field starts with: any name the server holds.
+    var termsNamePrefill: String { me?.name ?? nameRequest?.prefill ?? "" }
+
+    /// The terms screen is done (name saved, terms accepted): the stage's
+    /// own screen comes back, from a fresh `/me`.
+    func finishedTerms() async {
+        nameRequest = nil
         await refresh()
     }
 }

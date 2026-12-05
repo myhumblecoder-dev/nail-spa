@@ -60,11 +60,6 @@ enum RequestCard {
         return known + facts.similarNames.map { "Similar to a removed or blocked person: \"\($0)\"" }
     }
 
-    /// AI text is always labelled (ADR 0004), and only AI text (ADR 0095).
-    static func summaryTitle(isAi: Bool) -> String {
-        isAi ? "Summary (written by AI)" : "Summary"
-    }
-
     /// ux §4.6, ADR 0070. "Confirmed by" is the card's earliest YES, shown by
     /// name only: that member may since have left.
     static func approvePrompt(_ request: OwnerRequest) -> String {
@@ -100,13 +95,6 @@ enum RequestCard {
         }
     }
 
-    /// "(555) 555-0123" for a US number; anything else as the server sent it.
-    static func phone(_ e164: String) -> String {
-        let digits = e164.dropFirst(2)
-        guard e164.hasPrefix("+1"), digits.count == 10, digits.allSatisfy(\.isASCIIDigit) else { return e164 }
-        let d = Array(digits)
-        return "(\(String(d[0..<3]))) \(String(d[3..<6]))-\(String(d[6..<10]))"
-    }
 }
 
 /// What a refused decision means on screen (ADR 0097).

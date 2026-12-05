@@ -82,6 +82,16 @@ final class JoinAPITests: XCTestCase {
         XCTAssertEqual(JoinForm.sendError(APIError.badStatus(502)), "Couldn't send your request. Check your connection and try again.")
     }
 
+    /// `409 needs_name` is about the caller's own row, not the request
+    /// (ADR 0110): the app takes them to the name field rather than showing
+    /// a line on the form. Nothing else does that.
+    func testOnlyNeedsNameAsksForAName() {
+        XCTAssertTrue(JoinForm.needsName(APIError.server(status: 409, code: "needs_name", message: nil)))
+        XCTAssertFalse(JoinForm.needsName(APIError.server(status: 400, code: "missing_fields", message: nil)))
+        XCTAssertFalse(JoinForm.needsName(APIError.server(status: 409, code: "terms_changed", message: nil)))
+        XCTAssertFalse(JoinForm.needsName(URLError(.notConnectedToInternet)))
+    }
+
     // MARK: - Confirmations
 
     func testTheAsksListDecodesAndSkipsRowsItCannotRead() async throws {

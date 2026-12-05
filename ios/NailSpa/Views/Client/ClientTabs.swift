@@ -46,7 +46,6 @@ private struct ClientAccountView: View {
         List {
             Section {
                 if let name = appState.me?.name { LabeledContent("Name", value: name) }
-                if let phone = appState.me?.phoneMasked { LabeledContent("Phone", value: phone) }
                 Button("Sign out") { Task { await appState.signOut() } }
             }
             #if DEBUG

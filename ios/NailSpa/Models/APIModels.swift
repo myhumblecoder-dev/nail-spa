@@ -7,7 +7,6 @@ import Foundation
 /// through review: a stage added server-side must decode to something the app
 /// can route (S4.2 sends it to sign-in) rather than failing all of `/me`.
 enum Stage: String, Decodable, Equatable {
-    case needsPhone = "needs_phone"
     case needsTerms = "needs_terms"
     case needsDoor = "needs_door"
     case requestPending = "request_pending"
@@ -36,7 +35,8 @@ enum Role: String, Decodable, Equatable {
 }
 
 /// `meDto` (epics S2.4). Fields the server adds later are ignored by the
-/// decoder; `name` and `phoneMasked` are null until the user has given them.
+/// decoder. `name` is null until Apple or the terms screen gave one (ADR
+/// 0110); there is no phone.
 struct Me: Decodable, Equatable {
     let id: String
     let name: String?
@@ -44,7 +44,6 @@ struct Me: Decodable, Equatable {
     let stage: Stage
     let canInvite: Bool
     let termsVersionRequired: Int
-    let phoneMasked: String?
     let isDemo: Bool
     /// The caller's own no-show pause. Optional: a server from before S9.7
     /// doesn't send it, and then the app learns it from a refused booking.

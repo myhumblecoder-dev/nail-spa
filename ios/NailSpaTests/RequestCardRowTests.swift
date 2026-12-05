@@ -5,7 +5,9 @@ import XCTest
 /// `facts` the server computed become rows, warnings and dialog copy. The
 /// JSON is what `ownerRequestDto` returns for the seeded cards.
 final class RequestCardRowTests: XCTestCase {
-    /// `GET owner/requests/req_jamie` on a seeded database.
+    /// `GET owner/requests/req_jamie` on a seeded database, as an older
+    /// server sent it: `phone`, `phoneMasked` and `summaryIsAi` are no longer
+    /// read (ADRs 0110, 0111) but must not stop a card from decoding.
     private let jamieJSON = """
     {"request":{"id":"req_jamie","name":"Jamie Ortiz","phoneMasked":"(•••) •••-0123",
       "createdAt":"2026-11-30T18:00:00.000Z","deadlineAt":"2026-12-02T18:00:00.000Z","decidedAt":null,
@@ -34,9 +36,7 @@ final class RequestCardRowTests: XCTestCase {
         XCTAssertEqual(card.id, "req_jamie")
         XCTAssertEqual(card.name, "Jamie Ortiz")
         XCTAssertEqual(card.status, .withOwner)
-        XCTAssertEqual(card.phone, "+15555550123")
         XCTAssertEqual(card.summary, "One of two named clients confirmed.")
-        XCTAssertTrue(card.summaryIsAi)
         XCTAssertEqual(card.facts.people.count, 2)
         XCTAssertEqual(card.facts.confirmedBy?.name, "Kara Lee")
         XCTAssertEqual(card.facts.warnings, [.noAnswer])
@@ -51,9 +51,7 @@ final class RequestCardRowTests: XCTestCase {
                    "warnings":["said_no","brand_new"],"newThing":true}}}
         """)
         XCTAssertEqual(card.status, .unknown)
-        XCTAssertNil(card.phone)
         XCTAssertNil(card.summary)
-        XCTAssertFalse(card.summaryIsAi)
         XCTAssertNil(card.decidedAt)
         XCTAssertEqual(card.confirmedCount, 0)
         XCTAssertEqual(card.facts.people.first?.outcome, .unknown)
@@ -80,7 +78,6 @@ final class RequestCardRowTests: XCTestCase {
         XCTAssertEqual(list.requests.map(\.id), ["req_jamie", "req_new"])
         XCTAssertEqual(list.requests[1].status, .approved)
         XCTAssertEqual(list.requests[1].namedCount, 0)
-        XCTAssertNil(list.requests[1].phoneMasked)
     }
 
     // MARK: - Rows: ✓ ✗ – ?, always with words (ux §4.6, §7)
@@ -147,13 +144,6 @@ final class RequestCardRowTests: XCTestCase {
         ])
     }
 
-    // MARK: - Summary label (ADRs 0004, 0095)
-
-    func testTheSummaryIsLabelledAIOnlyWhenTheServerSaysSo() {
-        XCTAssertEqual(RequestCard.summaryTitle(isAi: true), "Summary (written by AI)")
-        XCTAssertEqual(RequestCard.summaryTitle(isAi: false), "Summary")
-    }
-
     // MARK: - Dialogs (ux §4.6, ADR 0070)
 
     func testApprovePromptNamesWhoConfirmed() throws {
@@ -215,13 +205,5 @@ final class RequestCardRowTests: XCTestCase {
         XCTAssertEqual(RequestStatus.declined.label, "Declined")
         XCTAssertEqual(RequestStatus.confirming.label, "Waiting on confirmations")
         XCTAssertEqual(RequestStatus.withOwner.label, "Ready for you")
-    }
-
-    // MARK: - Phone
-
-    func testPhoneIsShownTheUSWay() {
-        XCTAssertEqual(RequestCard.phone("+15555550123"), "(555) 555-0123")
-        // Anything else is shown as the server sent it.
-        XCTAssertEqual(RequestCard.phone("+447700900123"), "+447700900123")
     }
 }

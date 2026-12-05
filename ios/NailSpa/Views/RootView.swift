@@ -34,13 +34,13 @@ struct RootView: View {
         case .signIn: SignInView(appState: appState)
         // After each step `/me` is reloaded and the stage picks the next
         // screen (ADR 0032); neither view decides where to go.
-        case .verifyPhone:
-            PhoneView(api: appState.api, name: appState.me?.name) { [appState] reply in
-                await appState.phoneVerified(reply)
-            }
+        // There is no phone step (ADR 0110): sign-in leads straight here.
         case .terms:
-            TermsView(api: appState.api, baseURL: AppConfig.apiBaseURL) { [appState] in
-                await appState.refresh()
+            TermsView(
+                api: appState.api, baseURL: AppConfig.apiBaseURL,
+                asksName: appState.termsAsksName, name: appState.termsNamePrefill
+            ) { [appState] in
+                await appState.finishedTerms()
             }
         case .join: JoinRequestView(name: appState.me?.name)
         case .requestSent: RequestSentView(name: appState.me?.name)

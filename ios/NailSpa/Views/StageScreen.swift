@@ -4,7 +4,6 @@ import Foundation
 /// `/api/v1/me` says: the phone never works out a stage itself (ADR 0032).
 enum Screen: Equatable {
     case signIn
-    case verifyPhone
     case terms
     case join
     case requestSent
@@ -63,15 +62,19 @@ enum OwnerTab: String, CaseIterable, Hashable {
 }
 
 enum StageScreen {
-    static func screen(for me: Me?) -> Screen {
+    /// - Parameter askingName: the server answered a join request or an
+    ///   invite redeem with `409 needs_name` (ADR 0110). The terms screen
+    ///   holds the name field, so it stands in front of the stage's screen
+    ///   until the name is saved, at the stages where that answer can come.
+    static func screen(for me: Me?, askingName: Bool = false) -> Screen {
         guard let me else { return .signIn }
+        if askingName, [.needsDoor, .requestPending, .requestDeclined].contains(me.stage) { return .terms }
         return screen(stage: me.stage, role: me.role, canInvite: me.canInvite)
     }
 
     /// Stage first, then role for `active` (architecture §10.3).
     static func screen(stage: Stage, role: Role, canInvite: Bool) -> Screen {
         switch stage {
-        case .needsPhone: return .verifyPhone
         case .needsTerms: return .terms
         case .needsDoor: return .join
         case .requestPending: return .requestSent

@@ -4,12 +4,18 @@ import SwiftUI
 /// version, with links to the platform terms and privacy policy, accepted
 /// together with one "I agree". The same screen stands in front of the tabs
 /// when the version is bumped, because the stage says `needs_terms` again.
+/// With no name on the server, a required **Your name** field sits above
+/// "I agree" (ux-design §4.2a, ADR 0110).
 struct TermsView: View {
     @State private var model: TermsModel
+    @FocusState private var nameFocused: Bool
     private let baseURL: URL
 
-    init(api: APIClient, baseURL: URL, refreshMe: @escaping @MainActor () async -> Void) {
-        _model = State(initialValue: TermsModel(api: api, refreshMe: refreshMe))
+    init(
+        api: APIClient, baseURL: URL, asksName: Bool, name: String,
+        refreshMe: @escaping @MainActor () async -> Void
+    ) {
+        _model = State(initialValue: TermsModel(api: api, asksName: asksName, name: name, refreshMe: refreshMe))
         self.baseURL = baseURL
     }
 
@@ -40,6 +46,10 @@ struct TermsView: View {
                             .frame(maxWidth: .infinity, minHeight: 120)
                     }
 
+                    if model.asksName {
+                        nameField
+                    }
+
                     if let problem = model.problem {
                         OnboardingBanner(text: problem, identifier: "terms.problem")
                     }
@@ -64,6 +74,31 @@ struct TermsView: View {
             }
         }
         .task { await model.load() }
+        // A refusal about the name puts the keyboard back in its field.
+        .onChange(of: model.nameProblem) { _, problem in
+            if problem != nil { nameFocused = true }
+        }
+    }
+
+    private var nameField: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            OnboardingField(label: "Your name") {
+                TextField("Your name", text: $model.name)
+                    .textContentType(.name)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .focused($nameFocused)
+                    .accessibilityIdentifier("terms.name")
+            }
+            if let problem = model.nameProblem {
+                Text(problem)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.accentInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("terms.nameProblem")
+            }
+        }
     }
 
     private func links(_ terms: Terms) -> some View {

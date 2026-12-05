@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The pieces the phone and terms screens share: a large title with a line
+/// The pieces onboarding screens share: a large title with a line
 /// under it, a labelled field, and the banner a refusal is shown in.
 struct OnboardingHeader: View {
     let title: String

@@ -162,7 +162,7 @@ final class RouterTests: XCTestCase {
     }
 
     func testNoTargetBeforeStageActive() {
-        for screen: Screen in [.signIn, .verifyPhone, .terms, .join, .requestSent, .closed] {
+        for screen: Screen in [.signIn, .terms, .join, .requestSent, .closed] {
             XCTAssertNil(Router.target(for: .messages, on: screen), "\(screen)")
         }
     }
@@ -440,7 +440,6 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.pending, [.messages])
 
         // Onboarding steps are not active yet: still held.
-        r.update(screen: .verifyPhone)
         r.update(screen: .terms)
         XCTAssertEqual(r.pending, [.messages])
 
@@ -473,12 +472,12 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.pending, [])
     }
 
-    /// The invite code survives sign-in, phone and terms (ADR 0024); the
+    /// The invite code survives sign-in and terms (ADR 0024); the
     /// redeem step reads it from the queue.
     func testAHeldInviteIsVisibleThroughOnboarding() {
         let r = router()
         XCTAssertTrue(r.open(url: URL(string: "nailspa://i/DEVINVITE0000000000000")!))
-        r.update(screen: .verifyPhone)
+        r.update(screen: .terms)
         XCTAssertEqual(r.pendingInviteCode, "DEVINVITE0000000000000")
     }
 
