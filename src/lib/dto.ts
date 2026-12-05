@@ -105,8 +105,8 @@ export function studioDto(settings: StudioDto): StudioDto {
 
 /**
  * `GET /api/v1/terms`: what a client shows on the terms step (ADR 0034).
- * Yoyo's studio terms live in Settings; BotGuild's platform terms and privacy
- * policy are website pages, so both clients link to the same text.
+ * Yoyo's studio terms live in Settings; the platform terms and privacy policy
+ * (naming the developer, src/lib/contact.ts) are website pages, so both clients link to the same text.
  */
 export type TermsDto = {
   version: number

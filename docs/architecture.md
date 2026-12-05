@@ -98,18 +98,21 @@ but no page reads a session. Public pages, and nothing else:
   too many tries and database errors all get one neutral message (ADR 0037).
   It sets `no-referrer`.
 - `/privacy`, `/terms`, `/support`: placeholder text pages (`LegalPage`)
-  until the owner's final wording; `/terms` shows the live studio terms.
+  until the owner's final wording; `/terms` shows the live studio terms. Each
+  names the developer and operator, Thomas Gooch, from `src/lib/contact.ts`
+  (`DEVELOPER`); `/support` shows `SUPPORT_EMAIL`, or a marked placeholder
+  while it is `null` (launch runbook, §8.5).
 - `/.well-known/apple-app-site-association`: the AASA file, `/i/*` only,
   for the app ID `<APNS_TEAM_ID>.dev.myhumblecoder.nailspa` (`src/lib/aasa.ts`).
   While `APNS_TEAM_ID` is unset or not a ten-character team ID it answers a
   bare `404`: no file beats a file naming the wrong app, which iOS would cache.
-
-`/m/[id]` is deleted: no text links to a confirmation any more (§9), and
-`links.webPath` holds only `invite`.
 - Components: `SiteFrame` / `Landing` / `HowItWorks` (`src/components/Landing.tsx`),
   `StudioMark`, `AppStoreBadge`, `LegalPage`. Names come from Settings through
   `src/lib/studioNames.ts`, which falls back to the schema defaults if
   Settings can't be read. Every value is read per request (`connection()`).
+
+`/m/[id]` is deleted: no text links to a confirmation any more (§9), and
+`links.webPath` holds only `invite`.
 
 What exists (S5.1):
 
@@ -1099,6 +1102,14 @@ the script with stubbed `prisma` and `next`.
    newcomer until she signs out and signs back in, which promotes her.
 3. Leftover `TWILIO_*` and `SMS_PROVIDER` values in Vercel are not read and
    can be deleted; closing the Twilio account is the owner's call (§6.3).
+4. Set `SUPPORT_EMAIL` in `src/lib/contact.ts` once the owner has chosen a
+   support address, and give App Store Connect the same one. Until then it is
+   `null` and `/support` shows a marked placeholder. Nothing blocks a
+   production build over it on purpose: a refused build would also stop every
+   urgent server fix until an address is picked, and the placeholder is
+   visible on the page; `contact.test.ts` pins the `null` so setting it is a
+   deliberate change. The pages name the developer, Thomas Gooch
+   (`DEVELOPER`), who must match the App Store seller name.
 
 ### 8.6 Moderation: reporting messages (App Store guideline 1.2)
 
@@ -1119,7 +1130,7 @@ it, a way to block abusive users, and timely action on reports. Here:
   `other`), never free text: nothing a reporter types is kept or shown. The
   row holds ids only and goes with its message (an account deletion wipes
   the thread). Each new report is logged (`[reports] content report <id> on
-  message <id> by client|owner`, no text or names), so the LLC sees it in the
+  message <id> by client|owner`, no text or names), so the developer sees it in the
   Vercel logs without querying the table.
 - **Who moderates, and how fast.** Yoyo. A client's report pushes her at once
   ("Message reported", "Kara reported one of your messages. Tap to see it.",
@@ -1247,8 +1258,9 @@ and text fallback.
   (`TARGETED_DEVICE_FAMILY: "1"`; the universal default makes iPad screenshots
   mandatory — Roughly).
 - **Bundle ID `dev.myhumblecoder.nailspa`, team `S84D3BXRYL`** (same team as
-  Roughly). **The prefix may change to a BotGuild one before the App ID is
-  registered** — decide before registering, because the Bundle ID is baked into
+  Roughly; Thomas Gooch's individual Apple Developer membership, so the App
+  Store seller is "Thomas Gooch"). **The prefix is provisional (ADR 0021) until
+  the App ID is registered** — decide before registering, because the Bundle ID is baked into
   the App ID, Sign in with Apple, the APNs topic and the server's
   `AUTH_APPLE_BUNDLE_ID`/`APNS_BUNDLE_ID`, and cannot be changed on an App
   Store record afterwards.
@@ -1538,8 +1550,8 @@ nail-spa/
 │       ├── membership.ts  invites.ts  joinRequests.ts  nameMatch.ts  blocklist.ts
 │       ├── booking.ts  availability.ts  studioTime.ts  settings.ts  addressWindow.ts
 │       ├── notify.ts  notices.ts  copy.ts  links.ts  aasa.ts  push.ts  devices.ts
-│       ├── ai.ts  rateLimit.ts  dto.ts  clock.ts  devTools.ts
-│       ├── providers/              push, llm, appleRevoke: real + fake (§14.5)
+│       ├── rateLimit.ts  dto.ts  clock.ts  devTools.ts  contact.ts
+│       ├── providers/              push, appleRevoke: real + fake (§14.5); no model (ADR 0111)
 │       └── *.test.ts               beside the code they test
 ├── ios/
 │   ├── project.yml                 source of truth (no .xcodeproj in git)

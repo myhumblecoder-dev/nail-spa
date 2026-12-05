@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { connection } from 'next/server'
 import { LegalPage } from '@/components/LegalPage'
+import { DEVELOPER } from '@/lib/contact'
 import { studioNames } from '@/lib/studioNames'
 
 export const metadata: Metadata = { title: 'Privacy' }
@@ -13,6 +14,13 @@ export default async function PrivacyPage() {
 
   return (
     <LegalPage studioName={studioName} title="Privacy">
+      <section className="flex flex-col gap-2">
+        <h2>Who we are</h2>
+        <p>
+          The {studioName} app is developed and operated by {DEVELOPER}, who looks after the information below.{' '}
+          {ownerName} runs the studio and sees what she needs to book and run your visits.
+        </p>
+      </section>
       <section className="flex flex-col gap-2">
         <h2>What we keep</h2>
         <ul>
@@ -30,7 +38,7 @@ export default async function PrivacyPage() {
         <p>
           {studioName} is invite-only and private. Clients never see other clients or who invited whom. The
           studio&apos;s address is shown only in the app, to a client with a confirmed visit, from 5pm the day before
-          the visit until the end of that day. It is never put in a notification.
+          the visit until the end of the visit day. It is never put in a notification.
         </p>
       </section>
       <section className="flex flex-col gap-2">

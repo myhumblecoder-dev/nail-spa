@@ -12,6 +12,8 @@ behind each decision lives in [PRD.md](../PRD.md), [architecture.md](../architec
 [ux-design.md](../ux-design.md) and [local-testing.md](../local-testing.md); ADRs
 link to it.
 
+> **Developer (owner decision, 2026-12-05):** Nail Spa is developed by **Thomas Gooch**; the Apple Developer account is his individual membership, so the App Store seller is "Thomas Gooch". Older ADRs name "BotGuild AI LLC" as the owner or decider, read that as Thomas Gooch, and 0021's possible BotGuild bundle-ID prefix no longer applies. BotGuild is unrelated to Nail Spa; the ADR text is left as written because ADRs are immutable.
+
 | # | Title | Status | Area |
 |---|---|---|---|
 | [0000](0000-record-architecture-decisions.md) | Record architecture decisions | Accepted | Process |

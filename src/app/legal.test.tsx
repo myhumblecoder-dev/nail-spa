@@ -4,12 +4,26 @@ import { render, screen } from '@testing-library/react'
 vi.mock('next/server', () => ({ connection: vi.fn(async () => {}) }))
 vi.mock('@/lib/settings', () => ({ getSettingsCached: vi.fn() }))
 
+// The support address is one constant the owner hasn't chosen yet; a getter
+// lets a test see the page both before and after it is set.
+const contact = vi.hoisted(() => ({ email: undefined as string | null | undefined }))
+vi.mock('@/lib/contact', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/contact')>()
+  return {
+    ...actual,
+    get SUPPORT_EMAIL() {
+      return contact.email === undefined ? actual.SUPPORT_EMAIL : contact.email
+    },
+  }
+})
+
 import { getSettingsCached } from '@/lib/settings'
 import PrivacyPage from './privacy/page'
 import TermsPage from './terms/page'
 import SupportPage from './support/page'
 
 beforeEach(() => {
+  contact.email = undefined
   vi.mocked(getSettingsCached).mockResolvedValue({
     studioName: 'Nail Spa',
     ownerName: 'Yoyo',
@@ -69,5 +83,39 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     expect(text).toMatch(/address is shown only in the app/)
     expect(text).toMatch(/from 5pm the day before/)
     expect(text).toMatch(/never put in a notification/)
+  })
+
+  it('/privacy says the address shows until the end of the visit day, not "that day"', async () => {
+    const { container } = render(await PrivacyPage())
+    const text = container.textContent ?? ''
+    expect(text).toMatch(/until the end of the visit day/)
+    expect(text).not.toMatch(/end of that day/)
+  })
+
+  // Owner decision, 2026-12-05: the developer is Thomas Gooch (his individual
+  // Apple Developer membership is the App Store seller); no other company is named.
+  it.each([
+    ['Privacy', PrivacyPage],
+    ['Terms', TermsPage],
+    ['Support', SupportPage],
+  ] as const)('%s names Thomas Gooch as the developer and operator, and no unrelated company', async (_, Page) => {
+    const { container } = render(await Page())
+    const text = container.textContent ?? ''
+    expect(text).toMatch(/developed and operated by Thomas Gooch/)
+    expect(text).not.toMatch(/botguild/i)
+  })
+
+  it('/support marks the contact as a placeholder while no support email is set', async () => {
+    contact.email = null
+    const { container } = render(await SupportPage())
+    expect(container.textContent).toMatch(/\[Placeholder\] A support email address will be listed here before launch/)
+    expect(screen.queryByRole('link', { name: /@/ })).toBeNull()
+  })
+
+  it('/support links the support email once it is set in src/lib/contact.ts', async () => {
+    contact.email = 'help@example.com'
+    const { container } = render(await SupportPage())
+    expect(screen.getByRole('link', { name: 'help@example.com' })).toHaveAttribute('href', 'mailto:help@example.com')
+    expect(container.textContent).not.toMatch(/\[Placeholder\]/)
   })
 })

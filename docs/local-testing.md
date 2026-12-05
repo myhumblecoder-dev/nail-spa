@@ -333,8 +333,8 @@ curl -s -X DELETE localhost:3000/api/v1/me -H "Authorization: Bearer $TOKEN" \
 ```
 
 The Apple revoke happens only for someone with an Apple sign-in (seeded
-personas have none: sign in with a testkit Apple token and verify a persona's
-number first to link one). The fake records a `revoke` entry in the outbox; the
+personas have none: sign a new person in with a testkit Apple token, as in
+"Native sign-in with test tokens" above, and delete that account). The fake records a `revoke` entry in the outbox; the
 code `fail` makes it fail instead. Either way the outcome is the `Notice` row
 `apple-revoke:<userId>`. Yoyo gets `400 owner_cannot_delete`. Re-seed to bring
 Kara back; until then `/api/dev/signin` answers 404 for her persona.

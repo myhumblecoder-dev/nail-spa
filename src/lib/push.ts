@@ -27,7 +27,7 @@ const APNS_HOSTS = {
 /**
  * The variables the real sender needs, and the ones `scripts/vercel-build.mjs`
  * refuses a production build without (it can't import from src/lib, so it
- * repeats the list; `vercel-build.test.ts` pins that copy).
+ * repeats the list; `push.test.ts` pins that copy).
  */
 export const APNS_ENV_VARS = ['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_PRIVATE_KEY', 'APNS_BUNDLE_ID'] as const
 
