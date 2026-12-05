@@ -1,20 +1,23 @@
 import { now } from '@/lib/clock'
 
-// The dev outbox (architecture §14.5): every fake text, push and verification
-// code lands here so a developer, a script or a UI test can see what would have
+// The dev outbox (architecture §14.5): every fake push and Apple token
+// revocation lands here so a developer, a script or a UI test can see what would have
 // been sent. Only fake providers write to it, and fakes never run in
 // production (src/lib/providers/index.ts refuses them).
 
 export const OUTBOX_LIMIT = 500
 
-/** `revoke`: a Sign in with Apple token revoked on account deletion (fake only). */
-export type OutboxKind = 'sms' | 'push' | 'verify' | 'revoke'
+/**
+ * `revoke`: a Sign in with Apple token revoked on account deletion (fake only).
+ * There are no texts or phone codes (ADR 0110).
+ */
+export type OutboxKind = 'push' | 'revoke'
 
 export type OutboxEntry = {
   /** ISO instant from the clock, so entries line up with the dev clock. */
   at: string
   kind: OutboxKind
-  /** A phone number for sms/verify; the device token for push; `appleid.apple.com` for revoke. */
+  /** The device token for push; `appleid.apple.com` for revoke. */
   to: string
   body: string
   route?: string

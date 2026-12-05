@@ -1047,9 +1047,33 @@ Nothing secret is ever in the iOS binary: the app holds only its session token.
 `scripts/vercel-build.mjs` runs `prisma db push --accept-data-loss` **only when
 `VERCEL_ENV === 'production'`** and before `next build`, so code and schema move
 together (Roughly's 2026-08-26 incident). Keep that guard; it is what stops a
-PR preview from reshaping production. It checks no Twilio variables (per ADR
-0110). Schema changes must be additive; a drop
+PR preview from reshaping production. Schema changes must be additive; a drop
 or rename needs a written plan and the owner's OK.
+
+In the same production branch, and **before** the schema push, the build
+refuses (exits non-zero, so the deployment is never promoted and the schema
+is untouched) when either of these is missing:
+
+- any of `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`, `APNS_BUNDLE_ID`,
+  the variables `src/lib/push.ts` reads: every notice is a push (§9);
+- **both** `OWNER_EMAIL` and `OWNER_APPLE_SUB`: with both blank, the owner
+  bootstrap (§2.4) matches nobody and the studio has no owner.
+
+It checks no `TWILIO_*` variable; there is no Twilio (per ADR 0110, §6.3).
+Preview and local builds are not checked. `scripts/vercel-build.test.ts` runs
+the script with stubbed `prisma` and `next`.
+
+**Launch runbook** (first production deploy):
+
+1. In Vercel, **Production** scope only, set the four `APNS_*` variables and
+   `OWNER_EMAIL` (Yoyo's Apple ID email) or, if she uses Hide My Email,
+   `OWNER_APPLE_SUB`. Without them the release build fails before the schema
+   push, which is the intended stop.
+2. Yoyo signs in with Apple. The owner bootstrap runs **only at sign-in**: if
+   she signed in before either owner variable was set, she is an ordinary
+   newcomer until she signs out and signs back in, which promotes her.
+3. Leftover `TWILIO_*` and `SMS_PROVIDER` values in Vercel are not read and
+   can be deleted; closing the Twilio account is the owner's call (§6.3).
 
 ---
 
@@ -1628,10 +1652,11 @@ In code: `getProviders()` from `src/lib/providers/index.ts` returns
 values are `apns` and `apple`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
-value refuses to start. A real provider missing its variables only warns at
-start (`providerConfigWarnings`): refusing would take down every route,
-including the ones the live app calls that never push; each send refuses it on
-its own. A lint rule (`no-restricted-imports` in `eslint.config.mjs`) keeps
+value refuses to start, while a leftover `SMS_PROVIDER` is ignored. The
+server never refuses to start over a missing variable: that would take down
+every route, including the ones the live app calls that never push. The
+production build checks the variables instead (§8.5), and each send refuses
+on its own when its variables are missing. A lint rule (`no-restricted-imports` in `eslint.config.mjs`) keeps
 `node:http2` out of everything but `src/lib/providers/**` and
 `src/lib/push.ts`, and `src/lib/noModel.test.ts` fails if any module imports
 a model SDK or writes `AiUsage`.

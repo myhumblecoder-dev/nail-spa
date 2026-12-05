@@ -41,9 +41,8 @@ let day = '' // the first evening; Kara's visit is the day after
 const dates: string[] = []
 
 const at = (date: string, hour: number, minute = 5) => studioInstant(date, hour * 60 + minute, tz)
-/** The owner's briefing sends for `date`: a push (found by its route; fake pushes carry no key) or her text. */
-const briefed = (date: string) =>
-  outbox.list().filter((e) => e.route === `/owner/briefing/${date}` || e.key === `briefing:${date}`)
+/** The owner's briefing pushes for `date`, found by route (fake pushes carry no key). */
+const briefed = (date: string) => outbox.list().filter((e) => e.route === `/owner/briefing/${date}`)
 
 /** A date in 2025 where this date and the next ten have no bookings, briefings or briefing keys at all. */
 async function freeDay(): Promise<string> {

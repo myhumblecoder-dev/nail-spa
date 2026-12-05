@@ -154,7 +154,7 @@ describe('day-before reminders (Postgres)', () => {
     expect(push.route).toBe(`/bookings/${bookingId}`)
     expect(push.body).toBe('See you tomorrow: 10:00am · Gel manicure. The address is in the app.')
     noAddress(push.body)
-    expect(outbox.list().filter((e) => e.kind === 'sms')).toEqual([])
+    expect(new Set(outbox.list().map((e) => e.kind))).toEqual(new Set(['push']))
 
     // The ledger holds no words: nothing to leak there.
     const notice = await prisma.notice.findUniqueOrThrow({ where: { key } })

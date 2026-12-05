@@ -1,10 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { providerConfigWarnings, selectProviders } from './index'
-import { fakeVerify } from './fake/verify'
-import { fakeSms } from './fake/sms'
+import { selectProviders } from './index'
 import { fakePush } from './fake/push'
-import { twilioSms } from './twilioSms'
-import { twilioVerify } from './twilioVerify'
 import { appleRevoke } from './appleRevoke'
 import { fakeAppleRevoke } from './fake/appleRevoke'
 
@@ -19,38 +15,34 @@ const prod = { NODE_ENV: 'production' }
 describe('selectProviders', () => {
   it('defaults to every fake outside production', () => {
     const p = selectProviders(dev)
-    expect(p.verify).toBe(fakeVerify)
-    expect(p.sms).toBe(fakeSms)
     expect(p.push).toBe(fakePush)
+    expect(p.appleRevoke).toBe(fakeAppleRevoke)
   })
 
   it('treats an empty value as unset', () => {
-    expect(selectProviders({ ...dev, SMS_PROVIDER: '' }).sms).toBe(fakeSms)
+    expect(selectProviders({ ...dev, PUSH_PROVIDER: '' }).push).toBe(fakePush)
   })
 
   it('defaults to the real providers in production', () => {
     const p = selectProviders(prod)
-    expect(p.verify).not.toBe(fakeVerify)
-    expect(p.sms).not.toBe(fakeSms)
     expect(p.push).not.toBe(fakePush)
+    expect(p.appleRevoke).toBe(appleRevoke)
   })
 
   it('lets one real provider be switched on locally', () => {
-    const p = selectProviders({ ...dev, SMS_PROVIDER: 'twilio' })
-    expect(p.sms).not.toBe(fakeSms)
-    expect(p.verify).not.toBe(fakeVerify)
-    expect(p.push).toBe(fakePush)
+    const p = selectProviders({ ...dev, PUSH_PROVIDER: 'apns' })
+    expect(p.push).not.toBe(fakePush)
+    expect(p.appleRevoke).toBe(fakeAppleRevoke)
   })
 
-  it.each([
-    ['SMS_PROVIDER', 'fake SMS provider is not allowed in production'],
-    ['PUSH_PROVIDER', 'fake push provider is not allowed in production'],
-  ])('refuses %s=fake in production', (name, message) => {
-    expect(() => selectProviders({ ...prod, [name]: 'fake' })).toThrow(message)
+  it('refuses PUSH_PROVIDER=fake in production', () => {
+    expect(() => selectProviders({ ...prod, PUSH_PROVIDER: 'fake' })).toThrow(
+      'fake push provider is not allowed in production'
+    )
   })
 
   it('refuses an unknown provider name rather than guessing', () => {
-    expect(() => selectProviders({ ...dev, SMS_PROVIDER: 'twillio' })).toThrow(/SMS_PROVIDER/)
+    expect(() => selectProviders({ ...dev, PUSH_PROVIDER: 'apn' })).toThrow(/PUSH_PROVIDER/)
     expect(() => selectProviders({ ...prod, PUSH_PROVIDER: 'fcm' })).toThrow(/PUSH_PROVIDER/)
   })
 
@@ -59,14 +51,6 @@ describe('selectProviders', () => {
     await expect(
       p.push.sendPush({ token: 't', apnsEnv: 'production' }, { title: 't', body: 'b', route: '/messages' })
     ).rejects.toThrow(/not configured/)
-  })
-
-  it('the real codes and texts are the Twilio providers (S11.6)', () => {
-    for (const env of [prod, { ...dev, SMS_PROVIDER: 'twilio' }]) {
-      const p = selectProviders(env)
-      expect(p.verify).toBe(twilioVerify)
-      expect(p.sms).toBe(twilioSms)
-    }
   })
 
   it('Apple token revocation is fake by default outside production, real in it (S12.1)', () => {
@@ -84,54 +68,51 @@ describe('selectProviders', () => {
       expect(selectProviders(env)).not.toHaveProperty('llm')
     }
   })
-})
 
-const TWILIO = {
-  TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
-  TWILIO_AUTH_TOKEN: 'not-a-real-token',
-  TWILIO_VERIFY_SERVICE_SID: 'VA00000000000000000000000000000000',
-  TWILIO_MESSAGING_SERVICE_SID: 'MG00000000000000000000000000000000',
-}
-
-describe('providerConfigWarnings (server start, warn only)', () => {
-  // A missing variable must not take the whole server down (the live iOS app
-  // calls routes that never text): the production build refuses it instead
-  // (scripts/vercel-build.mjs), and each send refuses it (twilioConfig).
-  it('names every missing TWILIO_* variable when Twilio is selected, without throwing', () => {
-    expect(providerConfigWarnings({ ...prod })).toEqual([
-      'SMS_PROVIDER=twilio needs TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID, TWILIO_MESSAGING_SERVICE_SID',
-    ])
-    expect(providerConfigWarnings({ ...prod, ...TWILIO, TWILIO_MESSAGING_SERVICE_SID: ' ' })).toEqual([
-      'SMS_PROVIDER=twilio needs TWILIO_MESSAGING_SERVICE_SID',
-    ])
-    expect(providerConfigWarnings({ ...dev, SMS_PROVIDER: 'twilio' })).toHaveLength(1)
-  })
-
-  it('is empty when every variable is set, or the fakes are in use', () => {
-    expect(providerConfigWarnings({ ...prod, ...TWILIO })).toEqual([])
-    expect(providerConfigWarnings({ ...dev, SMS_PROVIDER: 'twilio', ...TWILIO })).toEqual([])
-    expect(providerConfigWarnings(dev)).toEqual([])
+  // A production that still has SMS_PROVIDER set from before must keep
+  // starting: the setting is gone, not refused.
+  it('there is no text or code provider, and a leftover SMS_PROVIDER is ignored, even "fake" in production (ADR 0110)', () => {
+    for (const env of [
+      prod,
+      { ...prod, SMS_PROVIDER: 'fake' },
+      { ...prod, SMS_PROVIDER: 'twilio' },
+      { ...dev, SMS_PROVIDER: 'twillio' },
+    ]) {
+      const p = selectProviders(env)
+      expect(p).not.toHaveProperty('sms')
+      expect(p).not.toHaveProperty('verify')
+      expect(Object.keys(p).sort()).toEqual(['appleRevoke', 'push'])
+    }
   })
 })
 
 describe('providers module', () => {
-  it('throws when it loads in production with SMS_PROVIDER=fake', async () => {
+  it('throws when it loads in production with PUSH_PROVIDER=fake', async () => {
     vi.stubEnv('NODE_ENV', 'production')
-    vi.stubEnv('SMS_PROVIDER', 'fake')
+    vi.stubEnv('PUSH_PROVIDER', 'fake')
     vi.resetModules()
 
-    await expect(import('./index')).rejects.toThrow('fake SMS provider is not allowed in production')
+    await expect(import('./index')).rejects.toThrow('fake push provider is not allowed in production')
+  })
+
+  it('loads in production with a leftover SMS_PROVIDER=fake', async () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('SMS_PROVIDER', 'fake')
+    vi.stubEnv('PUSH_PROVIDER', '')
+    vi.stubEnv('APPLE_REVOKE_PROVIDER', '')
+    vi.resetModules()
+
+    await expect(import('./index')).resolves.toHaveProperty('getProviders')
   })
 
   it('getProviders() hands out the fakes in development', async () => {
     vi.stubEnv('NODE_ENV', 'development')
-    vi.stubEnv('SMS_PROVIDER', '')
     vi.stubEnv('PUSH_PROVIDER', '')
     vi.resetModules()
 
     const { getProviders } = await import('./index')
-    const { fakeSms: reloadedFakeSms } = await import('./fake/sms')
+    const { fakePush: reloadedFakePush } = await import('./fake/push')
 
-    expect(getProviders().sms).toBe(reloadedFakeSms)
+    expect(getProviders().push).toBe(reloadedFakePush)
   })
 })

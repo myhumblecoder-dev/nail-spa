@@ -20,16 +20,13 @@ async function boundaryErrors(code: string, filePath: string) {
 }
 
 const SDK_IMPORTS = [
-  "import twilio from 'twilio'\nvoid twilio\n",
   "import { connect } from 'node:http2'\nvoid connect\n",
   "import { connect } from 'http2'\nvoid connect\n",
 ]
 
 const SDK_REQUIRES_AND_DYNAMIC_IMPORTS = [
-  "const twilio = require('twilio')\nvoid twilio\n",
   "const h = require('node:http2')\nvoid h\n",
   "const h = require('http2')\nvoid h\n",
-  "export const load = () => import('twilio')\n",
   "export const load = () => import('node:http2')\n",
   "export const load = () => import('http2')\n",
 ]
@@ -52,7 +49,7 @@ describe('eslint provider boundary', () => {
     60_000
   )
 
-  it.each(['src/lib/providers/twilio.ts', 'src/lib/providers/fake/push.ts', 'src/lib/push.ts'])(
+  it.each(['src/lib/providers/real.ts', 'src/lib/providers/fake/push.ts', 'src/lib/push.ts'])(
     'allows the SDKs in %s',
     async (filePath) => {
       for (const code of [...SDK_IMPORTS, ...SDK_REQUIRES_AND_DYNAMIC_IMPORTS]) {

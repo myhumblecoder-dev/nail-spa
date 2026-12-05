@@ -24,12 +24,12 @@ afterEach(() => {
 
 describe('/dev/outbox', () => {
   it('shows each entry in a table', async () => {
-    record({ kind: 'sms', to: '+15555550101', body: 'Nail Spa: hello', key: 'test:1' })
+    record({ kind: 'push', to: 'dev-kara-device', body: 'Nail Spa: hello', route: '/messages', key: 'test:1' })
 
     render(await OutboxPage())
 
     expect(screen.getByText('Nail Spa: hello')).toBeInTheDocument()
-    expect(screen.getByText('+15555550101')).toBeInTheDocument()
+    expect(screen.getByText('dev-kara-device')).toBeInTheDocument()
     expect(screen.getByText('test:1')).toBeInTheDocument()
   })
 

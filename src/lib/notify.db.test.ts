@@ -119,7 +119,7 @@ describe('notify (Postgres + fake push): every notice is a push plus an in-app r
       expect(outbox.list({ to: DEVICE })).toEqual([
         expect.objectContaining({ kind: 'push', route: '/bookings/bk_x', body: 'Visit cancelled: Yoyo has had to cancel your visit on Fri 4 Dec. Tap to pick another day.' }),
       ])
-      expect(outbox.list().filter((e) => e.kind === 'sms')).toEqual([])
+      expect(new Set(outbox.list().map((e) => e.kind))).toEqual(new Set(['push']))
       expect(await prisma.notice.findUnique({ where: { key: k } })).toMatchObject({ status: 'sent', channel: 'record+push' })
     } finally {
       await prisma.deviceToken.deleteMany({ where: { token: DEVICE } })
