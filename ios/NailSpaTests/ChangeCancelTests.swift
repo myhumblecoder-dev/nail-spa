@@ -134,7 +134,8 @@ final class ChangeCancelTests: XCTestCase {
 
     func testMoveMyVisitPatchesAndSaysAllSet() async throws {
         routes["PATCH /api/v1/bookings/bk_1"] = (200, #"{"booking":\#(Self.bookingJSON(date: "2025-12-09", minute: 660))}"#)
-        let model = BookFlowModel(store: VisitStore(api: api), changing: current)
+        var asked = 0
+        let model = BookFlowModel(store: VisitStore(api: api), changing: current, onNewBooking: { asked += 1 })
         await model.load()
         await model.pick(DayCell(date: "2025-12-09", day: 9, kind: .bookable))
         model.selectTime(660)
@@ -150,6 +151,8 @@ final class ChangeCancelTests: XCTestCase {
         XCTAssertTrue(recorded("POST", "/api/v1/bookings").isEmpty, "a move never books a second visit")
         guard case .booked(let booking) = model.screen else { return XCTFail("\(model.screen)") }
         XCTAssertEqual(model.doneTitle(for: booking), "All set — see you Tue 9 Dec at 11:00am.")
+        // Moving a visit is not a first booking: no notification ask (ADR 0110 Q8, #161).
+        XCTAssertEqual(asked, 0)
     }
 
     /// Moving to another day keeps the visit's service when it fits the new

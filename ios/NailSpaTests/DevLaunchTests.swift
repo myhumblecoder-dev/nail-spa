@@ -24,7 +24,7 @@ final class DevSignInTests: XCTestCase {
         let store = InMemoryTokenStore(token: "tok")
         let state = AppState(
             baseURL: URL(string: "http://localhost:3000")!, tokenStore: store, session: URLSession(configuration: config),
-            push: FakePushSystem()
+            push: FakePushSystem(), deviceTokens: InMemoryDeviceTokenStore()
         )
         let me = Data(meJSON.utf8)
         StubURLProtocol.handler = { request in

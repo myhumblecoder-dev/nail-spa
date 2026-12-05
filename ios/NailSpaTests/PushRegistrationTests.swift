@@ -34,6 +34,35 @@ final class FakePushSystem: PushSystem {
     }
 }
 
+/// Holds a fake server call open until the test lets it go, so a test can
+/// act while the call is in flight.
+@MainActor
+final class Gate {
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    /// Returns once a call is held at `wait()`.
+    func untilWaiting() async {
+        var tries = 0
+        while waiter == nil, tries < 1000 {
+            await Task.yield()
+            tries += 1
+        }
+        precondition(waiter != nil, "nothing reached the gate")
+    }
+
+    func open() {
+        isOpen = true
+        waiter?.resume()
+        waiter = nil
+    }
+}
+
 /// Device registration and the permission ask (ADR 0110 Q8, ADR 0112,
 /// ux-design §4.1, §4.2, §5): when the app asks, what it tells the server,
 /// and when the "Notifications are off" banner shows.
@@ -48,10 +77,14 @@ final class PushRegistrationTests: XCTestCase {
     private let tokenBytes = Data([0x0a, 0xbc, 0xde, 0xf0] + Array(repeating: 0x11, count: 28))
     private var tokenHex: String { "0abcdef0" + String(repeating: "11", count: 28) }
 
-    private func registration(_ system: FakePushSystem, environment: APNsEnvironment = .sandbox) -> PushRegistration {
+    private func registration(
+        _ system: FakePushSystem, environment: APNsEnvironment = .sandbox,
+        tokens: DeviceTokenStoring = InMemoryDeviceTokenStore()
+    ) -> PushRegistration {
         PushRegistration(
             system: system,
             environment: environment,
+            tokens: tokens,
             register: { [weak self] token, env in self?.calls.append(.register(token, env)) },
             unregister: { [weak self] token in self?.calls.append(.unregister(token)) }
         )
@@ -218,6 +251,125 @@ final class PushRegistrationTests: XCTestCase {
         XCTAssertEqual(calls, [.register(tokenHex, .sandbox), .register(tokenHex, .sandbox)])
     }
 
+    /// #161: A's registration is still in flight when A signs out and B signs
+    /// in. Its answer must not count as telling the server about B, or B's
+    /// registration is skipped and the token stays on A until next launch.
+    func testARegistrationInFlightAcrossAnAccountSwitchDoesNotSkipTheNextOne() async {
+        let system = FakePushSystem(status: .authorized, token: tokenBytes)
+        let gate = Gate()
+        var sent: [String] = []
+        var session = "A"
+        let push = PushRegistration(
+            system: system, environment: .sandbox, tokens: InMemoryDeviceTokenStore(),
+            register: { _, _ in
+                let who = session
+                if who == "A" { await gate.wait() }
+                sent.append(who)
+            },
+            unregister: { _ in }
+        )
+        push.sessionStarted()
+        push.update(stage: .active)
+        await gate.untilWaiting()
+
+        // A signs out and B signs in while A's call is still out.
+        push.sessionEnded()
+        session = "B"
+        push.sessionStarted()
+        push.update(stage: .active)
+        gate.open()
+        await push.settled()
+
+        XCTAssertEqual(sent, ["A", "B"])
+    }
+
+    // MARK: - The token kept on the phone (#161)
+
+    /// Review of #165: a token reissued and registered while sign-out was out
+    /// is not the one the server removed, so it stays kept.
+    func testAConfirmedSignOutKeepsATokenItDidNotSend() {
+        let tokens = InMemoryDeviceTokenStore(token: tokenHex)
+        let push = registration(FakePushSystem(status: .authorized), tokens: tokens)
+        push.signOutConfirmed(sent: "00ff00ff")
+        XCTAssertEqual(tokens.token, tokenHex)
+        push.signOutConfirmed(sent: nil)
+        XCTAssertEqual(tokens.token, tokenHex, "a bare sign-out removed nothing")
+    }
+
+    /// What sign-out needs to take the phone off the account outlives the
+    /// launch: a registered token is kept.
+    func testARegisteredTokenIsKeptOnThePhone() async {
+        let tokens = InMemoryDeviceTokenStore()
+        let push = registration(FakePushSystem(status: .authorized, token: tokenBytes), tokens: tokens)
+        push.sessionStarted()
+        push.update(stage: .active)
+        await push.settled()
+        XCTAssertEqual(tokens.token, tokenHex)
+    }
+
+    /// Sign-out before APNs answers in this launch still names the token the
+    /// server has for this phone.
+    func testBeforeAPNsAnswersTheKeptTokenIsTheOneSignOutSends() async {
+        let push = registration(FakePushSystem(status: .authorized), tokens: InMemoryDeviceTokenStore(token: tokenHex))
+        push.sessionStarted()
+        push.update(stage: .active)
+        await push.settled()
+        XCTAssertEqual(calls, [], "no token from APNs yet, so nothing is registered")
+        XCTAssertEqual(push.deviceToken, tokenHex)
+    }
+
+    /// The token APNs hands over this launch wins over a kept one: iOS may
+    /// have reissued it.
+    func testThisLaunchsTokenReplacesTheKeptOne() async {
+        let tokens = InMemoryDeviceTokenStore(token: "00ff")
+        let push = registration(FakePushSystem(status: .authorized, token: tokenBytes), tokens: tokens)
+        push.sessionStarted()
+        push.update(stage: .active)
+        await push.settled()
+        XCTAssertEqual(push.deviceToken, tokenHex)
+        XCTAssertEqual(tokens.token, tokenHex)
+    }
+
+    /// A registration the server didn't take put nothing on the account.
+    func testAFailedRegistrationKeepsNothing() async {
+        let tokens = InMemoryDeviceTokenStore()
+        let push = PushRegistration(
+            system: FakePushSystem(status: .authorized, token: tokenBytes), environment: .sandbox, tokens: tokens,
+            register: { _, _ in throw APIError.badStatus(502) }, unregister: { _ in }
+        )
+        push.sessionStarted()
+        push.update(stage: .active)
+        await push.settled()
+        XCTAssertNil(tokens.token)
+    }
+
+    /// Turned off, the server deleted the token: nothing is left to take off.
+    func testAnUnregisteredTokenIsForgotten() async {
+        let system = FakePushSystem(status: .authorized, token: tokenBytes)
+        let tokens = InMemoryDeviceTokenStore()
+        let push = registration(system, tokens: tokens)
+        push.sessionStarted()
+        push.update(stage: .active)
+        await push.settled()
+        system.status = .denied
+        push.refresh()
+        await push.settled()
+        XCTAssertNil(tokens.token)
+    }
+
+    /// The server confirmed the sign-out that carried it: the token is on no
+    /// account now.
+    func testAConfirmedSignOutForgetsTheKeptToken() async {
+        let tokens = InMemoryDeviceTokenStore()
+        let push = registration(FakePushSystem(status: .authorized, token: tokenBytes), tokens: tokens)
+        push.sessionStarted()
+        push.update(stage: .active)
+        await push.settled()
+        push.signOutConfirmed(sent: tokenHex)
+        push.sessionEnded()
+        XCTAssertNil(tokens.token)
+    }
+
     /// A requester or newcomer gets their approval or decline push too, if
     /// this phone already allows notifications.
     func testAnyStageButRemovedRegistersWhenAllowed() async {
@@ -281,7 +433,7 @@ final class PushRegistrationTests: XCTestCase {
         var failures = 1
         var sent = 0
         let push = PushRegistration(
-            system: system, environment: .sandbox,
+            system: system, environment: .sandbox, tokens: InMemoryDeviceTokenStore(),
             register: { _, _ in
                 if failures > 0 { failures -= 1; throw APIError.badStatus(502) }
                 sent += 1

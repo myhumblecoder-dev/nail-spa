@@ -54,7 +54,7 @@ final class AppState {
     /// which a unit test would wait on forever.
     init(
         baseURL: URL, tokenStore: TokenStoring, session: URLSession = APIClient.defaultSession,
-        push system: PushSystem, apnsEnvironment: APNsEnvironment = .current
+        push system: PushSystem, deviceTokens: DeviceTokenStoring, apnsEnvironment: APNsEnvironment = .current
     ) {
         self.tokenStore = tokenStore
         api = APIClient(baseURL: baseURL, session: session, tokenStore: tokenStore) { [weak self] in
@@ -64,7 +64,7 @@ final class AppState {
         let client: APIClient = api
         addresses = AddressReveal { id in try await client.address(for: id) }
         push = PushRegistration(
-            system: system, environment: apnsEnvironment,
+            system: system, environment: apnsEnvironment, tokens: deviceTokens,
             register: { token, environment in try await client.registerDevice(token: token, environment: environment) },
             unregister: { token in try await client.unregisterDevice(token: token) }
         )
@@ -166,7 +166,11 @@ final class AppState {
     /// so signing out always works offline.
     func signOut() async {
         do {
-            try await api.signOut(deviceToken: push.deviceToken)
+            // Read once: a token registered while the call is out must not
+            // be taken for the one the server just removed.
+            let sent = push.deviceToken
+            try await api.signOut(deviceToken: sent)
+            push.signOutConfirmed(sent: sent)
         } catch {
             Self.log.notice("Sign-out not confirmed by the server: \(String(describing: error), privacy: .public)")
         }

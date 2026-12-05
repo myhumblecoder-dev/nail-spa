@@ -6,6 +6,8 @@ import XCTest
 @MainActor
 final class BookFlowModelTests: XCTestCase {
     private var model: BookFlowModel!
+    /// Times the model reported a booking won (the notification ask).
+    private var newBookings = 0
     /// Path → (status, body), read on URLSession's thread. "POST <path>" for writes.
     private let routes = Routes()
 
@@ -41,7 +43,7 @@ final class BookFlowModelTests: XCTestCase {
             session: URLSession(configuration: config),
             tokenStore: InMemoryTokenStore(token: "session-abc")
         )
-        model = BookFlowModel(store: VisitStore(api: api))
+        model = BookFlowModel(store: VisitStore(api: api), onNewBooking: { [weak self] in self?.newBookings += 1 })
         await model.load()
         await model.pick(DayCell(date: day, day: 4, kind: .bookable))
         model.selectTime(780)
@@ -93,6 +95,24 @@ final class BookFlowModelTests: XCTestCase {
         XCTAssertEqual(model.message, "Someone just booked that day. Pick another?")
         XCTAssertNil(model.draft.date)
         XCTAssertEqual(requests(to: "/api/v1/availability"), 2)
+        XCTAssertEqual(newBookings, 0, "refused: nothing booked, so no notification ask")
+    }
+
+    // MARK: - The first-booking notification ask (ADR 0110 Q8, #161)
+
+    /// Opening the sheet and picking a slot ask nothing; the ask follows a
+    /// booking the server accepted.
+    func testANewBookingAsksForNotificationsOnlyOnceTheServerAcceptsIt() async {
+        XCTAssertEqual(newBookings, 0, "the sheet opened and a slot was picked: not yet")
+        routes["POST /api/v1/bookings"] = (201, """
+        {"booking":{"id":"bk_new","date":"2026-12-04","startMinute":780,"serviceName":"Gel manicure","durationMinutes":60,
+         "priceCents":4500,"status":"BOOKED","paid":false,"canPay":false,"canChange":true}}
+        """)
+
+        await model.book()
+
+        guard case .booked = model.screen else { return XCTFail("\(model.screen)") }
+        XCTAssertEqual(newBookings, 1)
     }
 }
 

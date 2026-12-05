@@ -2,7 +2,7 @@ import XCTest
 
 /// Links and push taps land on their screen, per role (epics S4.3, ux-design
 /// §4.10). The push test needs pushes only the Mac can send:
-/// `scripts/ios-test.sh ui` grants notification permission
+/// `scripts/ios-test.sh ui` resets and grants notification permission
 /// (testAllowNotifications), then runs testTappingAPushOpensItsRoute with the
 /// route in `NAILSPA_PUSHED_ROUTE` while `scripts/sim-push.sh` sends it every
 /// few seconds. Without that (run from Xcode, say) the test skips.
@@ -73,14 +73,25 @@ final class PushRouteUITests: XCTestCase {
 
     // MARK: - Push taps
 
-    /// Grants notification permission so the harness's push shows a banner.
-    /// Runs before the push is sent; harmless once permission is granted.
-    /// iOS's own permission, not the stand-in: Yoyo is admitted, so the app
-    /// asks at launch (ADR 0110 Q8), the shipping prompt, which this taps.
-    func testAllowNotifications() {
+    /// The app asks an admitted person for notification permission, with
+    /// iOS's own prompt, not the stand-in (ADR 0110 Q8), and this taps Allow
+    /// so the harness's push shows a banner.
+    ///
+    /// The prompt must show, or the test fails: `scripts/ios-test.sh ui`
+    /// runs it after the other UI tests (a brand-new simulator shows no
+    /// prompt on the app's first launch) and uninstalls the app just before
+    /// it, which puts iOS's permission back to "not asked", and says so with
+    /// `NAILSPA_FRESH_PERMISSION`. Run any other
+    /// way, permission may already be answered and no prompt would prove
+    /// nothing, so the test skips (#161).
+    func testAllowNotifications() throws {
+        guard ProcessInfo.processInfo.environment["NAILSPA_FRESH_PERMISSION"] == "1" else {
+            throw XCTSkip("Permission may already be answered: run through scripts/ios-test.sh ui, which resets it.")
+        }
         let app = UITestApp.launch(as: "persona_owner", notifications: nil)
         let allow = UITestApp.springboard.buttons["Allow"]
-        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        XCTAssertTrue(allow.waitForExistence(timeout: UITestApp.timeout), "an admitted person was never asked for notifications")
+        allow.tap()
         assertTabSelected(app, "Today")
         XCTAssertFalse(app.descendants(matching: .any)["notifications.off"].exists, "allowed, yet the banner shows")
     }

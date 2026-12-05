@@ -6,6 +6,7 @@ final class AppStateTests: XCTestCase {
     private var store: InMemoryTokenStore!
     private var state: AppState!
     private var pushSystem: FakePushSystem!
+    private var deviceTokens: InMemoryDeviceTokenStore!
 
     private let meJSON = """
     {"id":"persona_l1","name":"Kara Lee","role":"CLIENT","stage":"active","canInvite":true,
@@ -18,11 +19,12 @@ final class AppStateTests: XCTestCase {
         config.protocolClasses = [StubURLProtocol.self]
         store = InMemoryTokenStore()
         pushSystem = FakePushSystem()
+        deviceTokens = InMemoryDeviceTokenStore()
         state = AppState(
             baseURL: URL(string: "http://localhost:3000")!,
             tokenStore: store,
             session: URLSession(configuration: config),
-            push: pushSystem
+            push: pushSystem, deviceTokens: deviceTokens
         )
     }
 
@@ -311,6 +313,42 @@ final class AppStateTests: XCTestCase {
         let signout = StubURLProtocol.recorded.last
         XCTAssertEqual(signout?.url?.path, "/api/v1/auth/signout")
         XCTAssertEqual(sentJSON(signout), ["deviceToken": tokenHex])
+    }
+
+    /// #161: signed out before APNs answered in this launch. The token kept
+    /// from an earlier launch goes with the sign-out, so the phone still
+    /// leaves the account.
+    func testSignOutBeforeAPNsAnswersSendsTheKeptToken() async {
+        pushSystem.status = .authorized
+        deviceTokens.token = tokenHex
+        store.write("tok")
+        respond([
+            "/api/v1/me": (200, meJSON),
+            "/api/v1/auth/signout": (200, #"{"ok":true}"#),
+        ])
+        await state.start()
+        await state.push.settled()
+        await state.signOut()
+
+        let signout = StubURLProtocol.recorded.last
+        XCTAssertEqual(signout?.url?.path, "/api/v1/auth/signout")
+        XCTAssertEqual(sentJSON(signout), ["deviceToken": tokenHex])
+        XCTAssertNil(deviceTokens.token, "confirmed: the token is on no account now")
+    }
+
+    /// Unconfirmed (offline), the server may still hold the token on this
+    /// account: it is kept for the next sign-out to send.
+    func testAnUnconfirmedSignOutKeepsTheToken() async {
+        pushSystem.status = .authorized
+        deviceTokens.token = tokenHex
+        store.write("tok")
+        respond(["/api/v1/me": (200, meJSON), "/api/v1/auth/signout": (503, "")])
+        await state.start()
+        await state.push.settled()
+        await state.signOut()
+
+        XCTAssertEqual(state.phase, .signedOut)
+        XCTAssertEqual(deviceTokens.token, tokenHex)
     }
 
     /// The next account signed in on this phone gets the token (#48).

@@ -92,7 +92,7 @@ struct VisitView: View {
             }
         }
         .sheet(item: $sheet) { sheet in
-            BookView(store: store, changing: sheet.changing, onMessageYoyo: {
+            BookView(store: store, changing: sheet.changing, onNewBooking: { appState.push.askIfNeeded() }, onMessageYoyo: {
                 self.sheet = nil
                 onMessageYoyo()
             })
