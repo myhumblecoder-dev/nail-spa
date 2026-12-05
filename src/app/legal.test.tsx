@@ -112,6 +112,15 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     expect(screen.queryByRole('link', { name: /@/ })).toBeNull()
   })
 
+  it('/support, as shipped, links the owner’s chosen support email and shows no contact placeholder', async () => {
+    const { container } = render(await SupportPage())
+    expect(screen.getByRole('link', { name: 'myhumblecoder@gmail.com' })).toHaveAttribute(
+      'href',
+      'mailto:myhumblecoder@gmail.com',
+    )
+    expect(container.textContent).not.toMatch(/\[Placeholder\]/)
+  })
+
   it('/support links the support email once it is set in src/lib/contact.ts', async () => {
     contact.email = 'help@example.com'
     const { container } = render(await SupportPage())

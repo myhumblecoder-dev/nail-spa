@@ -6,9 +6,9 @@ describe('contact', () => {
     expect(DEVELOPER).toBe('Thomas Gooch')
   })
 
-  it('has no support email until the owner chooses one, so the support page shows a marked placeholder', () => {
-    // When the owner picks an address, set it in contact.ts and change this
-    // expectation; architecture §8.5's launch runbook lists it as a launch step.
-    expect(SUPPORT_EMAIL).toBeNull()
+  it('uses the support address the owner chose (2026-12-05); App Store Connect must list the same one', () => {
+    // Pinned so a change is deliberate: the same address is the support
+    // contact in App Store Connect (architecture §8.5, launch runbook step 4).
+    expect(SUPPORT_EMAIL).toBe('myhumblecoder@gmail.com')
   })
 })

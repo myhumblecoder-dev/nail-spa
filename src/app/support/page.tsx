@@ -6,8 +6,8 @@ import { studioNames } from '@/lib/studioNames'
 
 export const metadata: Metadata = { title: 'Support' }
 
-// The contact reads SUPPORT_EMAIL, which stays null until the owner picks a
-// support address (ADR 0091; launch runbook, architecture §8.5).
+// The contact reads SUPPORT_EMAIL, the owner's chosen support address, which
+// App Store Connect lists too (ADR 0091; launch runbook, architecture §8.5).
 export default async function SupportPage() {
   await connection()
   const { studioName, ownerName } = await studioNames()

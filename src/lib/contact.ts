@@ -11,8 +11,8 @@ export const DEVELOPER = 'Thomas Gooch'
 
 /**
  * The support address for the support page and App Store Connect's support
- * contact. `null` until the owner chooses one: the support page then shows a
- * marked placeholder instead of an address nobody reads. Setting it is a step
- * in architecture §8.5's launch runbook.
+ * contact; the two must be the same (owner decision, 2026-12-05; architecture
+ * §8.5's launch runbook). Typed nullable so the support page keeps its marked
+ * placeholder should it ever be unset again.
  */
-export const SUPPORT_EMAIL: string | null = null
+export const SUPPORT_EMAIL: string | null = 'myhumblecoder@gmail.com'
