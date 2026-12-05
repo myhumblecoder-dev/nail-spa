@@ -23,7 +23,7 @@
 // | owner_booking_moved          | owner  | yes  | -                  | /owner/calendar/<date>    |
 // | owner_booking_cancelled      | owner  | yes  | -                  | /owner/calendar/<date>    |
 // | owner_new_message            | owner  | yes  | -                  | /owner/threads/<clientId> |
-// | owner_message_reported       | owner  | yes  | -                  | /owner/threads/<clientId> |
+// | owner_message_reported       | owner  | yes  | -                  | /owner/threads/<clientId> | (unused, ADR 0115)
 // | owner_briefing               | owner  | yes  | -                  | /owner/briefing/<date>    |
 // | owner_unpaid_nudge           | owner  | yes  | -                  | /owner/today              |
 //
@@ -175,7 +175,10 @@ export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
     route: (d) => appRoute.ownerThread(d.clientId),
     aboutClient: (d) => d.clientId,
   },
-  // A client reported one of her messages (ADR 0113): the thread is where she sees it.
+  // A client reported one of her messages (ADR 0113). Nothing sends it since
+  // ADR 0115: a client's report goes to the developer by email only. Kept so
+  // the event, its copy and the Notice rows already keyed for it stay
+  // well-defined; no code reads a Notice by its event.
   owner_message_reported: {
     push: (_s, d) => copy.messageReportedPush(d),
     route: (d) => appRoute.ownerThread(d.clientId),
