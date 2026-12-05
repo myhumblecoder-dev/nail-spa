@@ -125,8 +125,11 @@ describe('removeClient (Postgres)', () => {
     expect(await prisma.blockedIdentity.count({ where: phoneBlock() })).toBe(0)
 
     expect(await prisma.user.findUniqueOrThrow({ where: { id: inviter } })).toEqual(inviterBefore)
-    // The neutral text went through the ledger.
-    expect(await prisma.notice.findUnique({ where: { key: `removed:${removed}` } })).toMatchObject({ status: 'sent' })
+    // Nothing is sent (ADR 0110): no notice, and no line in a thread they can no longer open.
+    expect(await prisma.notice.findUnique({ where: { key: `removed:${removed}` } })).toBeNull()
+    // The booking's own confirmation line (written while active) is the only one.
+    const lines = await prisma.message.findMany({ where: { clientId: removed, system: true }, select: { noticeKey: true } })
+    expect(lines.map((l) => l.noticeKey).filter((k) => k !== `booking-confirm:${booked.booking.id}`)).toEqual([])
   })
 
   it('a second remove changes and sends nothing', async () => {

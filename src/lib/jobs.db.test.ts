@@ -1,6 +1,6 @@
 /**
  * The cron tick against the local Docker Postgres (`pnpm test:db`), with the
- * fake LLM, texts and pushes. Proves the S11.2 carry-overs on real rows:
+ * fake push provider. Proves the S11.2 carry-overs on real rows:
  * every way a request can be left CONFIRMING reaches Yoyo at its deadline
  * (ADR 0094), WITH_OWNER requests with no card get one (ADR 0095), a FILTERED
  * request declined by the tick never appears in Yoyo's lists (ADR 0097), and
@@ -37,11 +37,14 @@ const CREATED = new Date(NOW.getTime() - 47 * HOUR)
 let seq = 0
 const requestIds: string[] = []
 const confirmationIds: string[] = []
-const phone = () => `+1998${String(process.pid).slice(-4).padStart(4, '0')}${String(++seq).padStart(3, '0')}`
+// Every test person has a device: a notice is a push (plus a record line for
+// an active client), and there are no texts (ADR 0110).
+const deviceOf = (userId: string) => `${userId}-device`
+const withDevice = (id: string) => ({ id, deviceTokens: { create: { token: deviceOf(id), apnsEnv: 'sandbox' } } })
 
 async function member(status: 'ACTIVE' | 'REMOVED' = 'ACTIVE') {
   return prisma.user.create({
-    data: { id: `${RUN}-m-${++seq}`, status, role: 'CLIENT', name: `Member ${seq}`, depth: 1, phone: phone() },
+    data: { ...withDevice(`${RUN}-m-${++seq}`), status, role: 'CLIENT', name: `Member ${seq}`, depth: 1 },
   })
 }
 
@@ -53,7 +56,7 @@ async function request(
   named: Named[],
 ) {
   const requester = await prisma.user.create({
-    data: { id: `${RUN}-req-${++seq}`, status: 'PENDING', phone: phone(), phoneVerifiedAt: CREATED },
+    data: { ...withDevice(`${RUN}-req-${++seq}`), status: 'PENDING' },
   })
   const r = await prisma.joinRequest.create({
     data: {
@@ -71,7 +74,12 @@ async function request(
   })
   requestIds.push(r.id)
   confirmationIds.push(...r.confirmations.map((c) => c.id))
-  return { id: r.id, requesterId: requester.id, confirmationIds: r.confirmations.map((c) => c.id) }
+  return {
+    id: r.id,
+    requesterId: requester.id,
+    confirmationIds: r.confirmations.map((c) => c.id),
+    memberIds: named.map((n) => n.memberId),
+  }
 }
 
 const state = (id: string) =>
@@ -81,7 +89,8 @@ const state = (id: string) =>
   })
 const notice = (key: string) => prisma.notice.findUnique({ where: { key } })
 const sentOnce = async (key: string) => expect(await notice(key)).toMatchObject({ status: 'sent', attempts: 1 })
-const outboxKeyed = (key: string) => outbox.list().filter((e) => e.key === key)
+/** The fake pushes to this person's device. */
+const pushedTo = (userId: string) => outbox.list({ to: deviceOf(userId) })
 
 /** A request handed to Yoyo by the tick: WITH_OWNER, card stored, owner told once. */
 async function expectCarded(id: string) {
@@ -164,7 +173,7 @@ describe('the tick and join requests (Postgres)', () => {
     ])
     // Its ask went out at submit time.
     await prisma.notice.create({
-      data: { key: `vouch-ask:${waiting.confirmationIds[1]}`, channel: 'sms', status: 'sent', attempts: 1, sentAt: CREATED },
+      data: { key: `vouch-ask:${waiting.confirmationIds[1]}`, channel: 'push', status: 'sent', attempts: 1, sentAt: CREATED },
     })
 
     first = await runDueJobs(NOW)
@@ -183,18 +192,19 @@ describe('the tick and join requests (Postgres)', () => {
     await expectCarded(removedMember.id)
     // …and is never asked again.
     expect(await notice(`vouch-ask:${removedMember.confirmationIds[1]}`)).toBeNull()
-    const removedPhone = (await prisma.user.findUniqueOrThrow({ where: { id: removedId } })).phone
-    expect(outbox.list({ to: removedPhone! })).toEqual([])
+    expect(pushedTo(removedId)).toEqual([])
   })
 
   it('a WITH_OWNER request whose card was never sent gets it (buildMissingCards, ADR 0095)', async () => {
     await expectCarded(cardless.id)
   })
 
-  it('FILTERED past its deadline: DECLINED, decidedAt null, the neutral text once', async () => {
+  it('FILTERED past its deadline: DECLINED, decidedAt null, the neutral push once', async () => {
     expect(await state(filtered.id)).toMatchObject({ status: 'DECLINED', decidedAt: null, ownerNotifiedAt: null })
     await sentOnce(`request-declined:${filtered.id}`)
-    expect(outboxKeyed(`request-declined:${filtered.id}`)).toHaveLength(1)
+    expect(pushedTo(filtered.requesterId)).toHaveLength(1)
+    // Never admitted, so no thread: no record line (ADR 0110).
+    expect(await prisma.message.count({ where: { clientId: filtered.requesterId } })).toBe(0)
     expect(await state(filteredLive.id)).toMatchObject({ status: 'FILTERED' })
   })
 
@@ -212,8 +222,10 @@ describe('the tick and join requests (Postgres)', () => {
 
   it('a vouch ask lost with its after() is sent once; one already sent is not repeated', async () => {
     await sentOnce(`vouch-ask:${lostAsk.confirmationIds[0]}`)
-    expect(outboxKeyed(`vouch-ask:${lostAsk.confirmationIds[0]}`)).toHaveLength(1)
-    expect(outboxKeyed(`vouch-ask:${waiting.confirmationIds[1]}`)).toHaveLength(0)
+    // `quiet` is named in both: only lostAsk's ask goes to her device.
+    const asks = pushedTo(lostAsk.memberIds[0]!)
+    expect(asks).toHaveLength(1)
+    expect(asks[0].route).toBe(`/confirmations/${lostAsk.confirmationIds[0]}`)
     expect(await state(waiting.id)).toMatchObject({ status: 'CONFIRMING' })
     expect(await state(lostAsk.id)).toMatchObject({ status: 'CONFIRMING' })
   })
@@ -251,12 +263,12 @@ describe('overlapping ticks (Postgres)', () => {
     for (const r of reqs.slice(2)) {
       expect(await state(r.id)).toMatchObject({ status: 'DECLINED', decidedAt: null })
       await sentOnce(`request-declined:${r.id}`)
-      expect(outboxKeyed(`request-declined:${r.id}`)).toHaveLength(1)
+      expect(pushedTo(r.requesterId)).toHaveLength(1)
     }
     // Two cards and two declines, each sent by exactly one of the ticks.
     expect(a.jobs.requestDeadlines.sent + b.jobs.requestDeadlines.sent).toBe(4)
     expect(a.jobs.requestDeadlines.failed + b.jobs.requestDeadlines.failed).toBe(0)
-    // Two cards and two declined texts went out, nothing more: a push or text each.
+    // Two cards and two declines went out, nothing more: a push each.
     expect(outbox.list().length - before).toBe(4)
   })
 })

@@ -1,7 +1,9 @@
 # Testing everything locally
 
 Every flow in Nail Spa runs on one Mac: the iPhone Simulator talking to a local
-server, with fake text, push and sign-in providers. You do not need Twilio,
+server, with fake push and sign-in providers. Nothing is ever texted
+([ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md)): every
+notice is a push plus a line in the client's thread. You do not need Twilio,
 APNs or Apple credentials, and nothing here can touch production. There is no
 AI provider at all ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)). Why it is built this way: [architecture.md §14](architecture.md#14-local-development-and-testing).
 
@@ -54,7 +56,7 @@ CRON_SECRET=dev-cron-secret
 IDENTITY_HMAC_KEY=dev-only-identity-key
 AUTH_SECRET=dev-only-auth-secret
 AUTH_JWKS_OVERRIDE='{"keys":[…]}'  # testkit key set: native sign-in accepts test tokens (ADR 0080)
-LINK_BASE=nailspa://       # links in texts open the Simulator app
+LINK_BASE=nailspa://       # invite links open the Simulator app
 # SMS_PROVIDER / PUSH_PROVIDER default to "fake" outside production;
 # leave them unset (see below).
 # SIM_PUSH=1               # also deliver fake pushes to the booted Simulator
@@ -101,10 +103,10 @@ that sub with `src/lib/identity.testkit.ts` and `curl`
 covers only the email and Apple `sub` (ADR 0110): there is no phone block row,
 and a re-seed deletes the old `blk_rae_phone` row an earlier seed wrote.
 
-No persona has a phone number, and Yoyo's People › Clients search matches
-names only. The one exception is Kara (`+15555550101`, fictional), kept only
-while the text channel lives (S5a removes it), so the text examples in §5 still
-reach her outbox; a notice to anyone else goes by push or not at all.
+No persona has a phone number (a re-seed clears the one an older seed gave
+Kara), and Yoyo's People › Clients search matches names only. A client notice
+is a push to each of their devices plus a system line in their thread with
+Yoyo (§5); only Yoyo has a seeded device.
 
 **Native sign-in with test tokens** (no Apple account needed, ADR 0080).
 `.env.example` already carries `AUTH_JWKS_OVERRIDE`, the testkit's public key
@@ -229,8 +231,9 @@ curl -s "localhost:3000/api/v1/owner/requests?status=confirming" -H "$H" | jq  #
 curl -s -X POST localhost:3000/api/v1/owner/requests/req_priya/decision -H "$H" \
   -H 'content-type: application/json' -d '{"decision":"approve"}'          # 409 not_ready until Kara answers
 # As Kara: POST /api/v1/confirmations/conf_priya_kara {"answer":"YES"}; then approve again → 200,
-# Priya's /me stage is "active". She has no phone and no device, so the welcome notice
-# (request-approved:req_priya) is skipped, not in /dev/outbox, until S5a adds the in-app record.
+# Priya's /me stage is "active". She has no device, so the welcome notice
+# (request-approved:req_priya) is only its line in her thread: GET /api/v1/messages as
+# Priya shows "Welcome! You can book your first visit now." with "system": true.
 ```
 
 **Booking** — Kara already has her one upcoming visit (one at a time), so
@@ -266,13 +269,18 @@ curl -s "localhost:3000/api/v1/owner/today" -H "authorization: Bearer $KARA"   #
 
 `no_show` and `complete` need a visit whose start time has passed: book one as a
 client, then move the dev clock to that day. The miss that reaches
-`noShowLimit` (2) pauses the client and texts "we missed you"; repeating an
+`noShowLimit` (2) pauses the client and sends "we missed you" (a push, and a
+line in their thread); repeating an
 action a visit already has is a no-op, so a double tap never counts twice.
 `{"action":"complete"}` on that no-show undoes it: the count drops by one, the
-pause lifts, and the client gets no text.
+pause lifts, and the client gets no notice.
 
 **Messages** — as Kara send a message; as Yoyo reply. Both sides update on open
-(and on push, §5).
+(and on push, §5). Each client notice also leaves a system line in the thread
+(`"system": true` in `GET /api/v1/messages` and in Yoyo's thread); those lines
+never count as unread. Yoyo's inbox lists every thread with any line (it is
+her way in); its preview is the latest line a person wrote, or the latest
+system line when there is none.
 
 **Removal** — as Yoyo: People › Clients → Mia → Remove client. Mia's bookings are cancelled, her
 sessions end, and signing in as Mia shows the removed screen. The block list
@@ -320,12 +328,12 @@ curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-typ
 
 | To test | Set the clock to (studio time) |
 |---|---|
-| Day-before reminder (text with address; push "The address is in the app.") | ≥ 17:00 the day before a `BOOKED` booking |
+| Day-before reminder (push and thread line, both "The address is in the app.", never the address) | ≥ 17:00 the day before a `BOOKED` booking |
 | Address window (`canShowAddress`, `GET /api/v1/bookings/<id>/address`) | 17:00 the day before a `BOOKED` booking until 23:59 on its day (walkthrough below; the demo persona is exempt) |
 | Owner evening briefing | ≥ 19:00 the evening before (push "Tomorrow" in the outbox; then `GET /api/v1/owner/briefing?date=<tomorrow>` as Yoyo shows the template summary (ux-design §6.4) and her notes verbatim) |
-| Unpaid nudge (owner push; a text only if Yoyo has no device) | ≥ 18:00 on a day with a completed, unpaid booking, or one still `BOOKED` past its end (e.g. Kara's day, 18:05) |
+| Unpaid nudge (owner push only; nothing if Yoyo has no device) | ≥ 18:00 on a day with a completed, unpaid booking, or one still `BOOKED` past its end (e.g. Kara's day, 18:05) |
 | Request deadline | after Priya's `deadlineAt` (seed: 47 h after seeding): she goes to Yoyo's Requests and Yoyo gets "New request" |
-| Lost member ask | any time before Priya's deadline: the seed sends no ask, so the first tick texts Kara "Priya Shah has asked to join and says you know each other" |
+| Lost member ask | any time before Priya's deadline: the seed sends no ask, so the first tick sends Kara's ask (push "Does Priya Shah know you? Tap to answer."; she has no device, so it is `skipped` until she has one, and her Visit card is the record) |
 
 **The address window** (ADR 0110). The seed gives Yoyo an address and Kara a
 visit "tomorrow" (`bk_kara_tomorrow`), counted from the clock when you seeded.
@@ -368,18 +376,29 @@ The clock also drives booking rules (the window and "today"), so you can test
 "28 days ahead" or "today is never bookable" the same way. There is no
 minimum-notice rule in v1.
 
-## 5. Texts and pushes
+## 5. Pushes and the in-app record
 
-Every fake text, push and code lands in the **outbox**:
+There are no texts (ADR 0110). Every notice is a push to each of the user's
+devices and, for an active client, a **system line** in their thread with
+Yoyo (`Message.system`, keyed by the notice's key in `Message.noticeKey`, so
+a retry never writes a second line). Owner alerts are push only. A removed or
+declined person gets no line: their stage screen is the record.
+
+Every fake push lands in the **outbox**:
 
 - `http://localhost:3000/dev/outbox` — a live table.
-- `curl -s 'localhost:3000/api/dev/outbox?to=%2B15555550101' | jq` — JSON.
+- `curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq` — JSON, for one device.
+
+The record lines are in the database and the messages API:
+`GET /api/v1/messages` as the client (`"system": true` on each line) or
+`GET /api/v1/owner/threads/<clientId>` as Yoyo.
 
 The seed gives Yoyo a fake device (`dev-owner-device`, sandbox), so owner
 pushes ("New booking", "Booking moved", "Cancelled") show up in the outbox. The
 seed also deletes Notice rows that name seeded bookings (`bk_kara_tomorrow`
-and the rest), so after a re-seed changing or cancelling Kara's visit texts
-again instead of being skipped as a duplicate.
+and the rest), so after a re-seed changing or cancelling Kara's visit
+notifies her again instead of being skipped as a duplicate (a re-seed also
+deletes the personas' messages, record lines included).
 
 To make the **server** send something, through the real `notify()` (Notice
 ledger, copy, channels), post to the dev-only notify route. A `pnpm tsx` script
@@ -390,18 +409,9 @@ so this is the way to see a server send on `/dev/outbox`:
 curl -s -X POST localhost:3000/api/dev/notify -H 'content-type: application/json' \
   -d '{"to":"persona_l1","event":"booking_cancelled_by_owner","key":"try-1",
        "data":{"bookingId":"bk_kara_tomorrow","date":"2026-12-04"}}'
-# → {"status":"sent","channels":["sms"]}     (plus "push" once Kara has a device)
-# The same key again → {"status":"skipped","reason":"duplicate"}: one outbox entry.
+# → {"status":"sent","channels":["record"]}   (plus "push" once Kara has a device)
+# The same key again → {"status":"skipped","reason":"duplicate"}: one line in her thread.
 ```
-
-**STOP (opt-out).** The fake text provider treats `+15005550004` (Twilio's
-magic number for an opted-out recipient) as a number that replied STOP: it
-answers like Twilio's 21610 and records nothing in the outbox. Give a persona
-that number (`UPDATE "User" SET phone = '+15005550004' WHERE id = 'persona_l1'`
-in your database), send her any text through the notify route, and see
-`{"status":"sent","channels":[]}`, her `smsOptedOutAt` set, the `Notice` row
-`sent` with `lastError` `opted_out`, and the next text `skipped` with
-`no_channel` (ADR 0104). Re-seed to undo.
 
 `to` is a user id (nothing is sent to a bare number); `event` is any row of the table at
 the top of `src/lib/notify.ts`, and `data` its fields (the `EventData` type).

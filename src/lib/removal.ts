@@ -7,16 +7,15 @@
 //   session and device token deleted · BlockedIdentity rows for every email
 //   and every Apple sub (HMACs, ADR 0039), never a phone (ADR 0110).
 //
-// Then one neutral text, after the commit. Nobody else is touched: the inviter
-// and the people the removed member invited stay exactly as they were.
+// Nothing is sent (ADR 0110): their devices are gone and they have no thread;
+// the neutral stage screen is their record. Nobody else is touched: the
+// inviter and the people the removed member invited stay exactly as they were.
 
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { getSettings } from '@/lib/settings'
 import { cancelForRemoval } from '@/lib/bookingService'
 import { candidatesFor } from '@/lib/blocklist'
-import { notify } from '@/lib/notify'
-import { noticeKey } from '@/lib/notices'
 import type { BlockEntry } from '@/lib/membership'
 
 type Identity = {
@@ -85,7 +84,7 @@ export async function removeClient(clientId: string, at: Date = now()): Promise<
     if (!user || user.status === 'DELETED' || user.status === 'PENDING' || user.isDemo) return notFound()
     if (user.role === 'OWNER') return isOwner()
     if (user.status === 'REMOVED') {
-      return { ok: true as const, sent: false, client: { id: user.id, removedAt: user.removedAt ?? at }, cancelled: [] }
+      return { ok: true as const, client: { id: user.id, removedAt: user.removedAt ?? at }, cancelled: [] }
     }
 
     const cancelled = await cancelForRemoval(tx, { id: user.id, isDemo: user.isDemo }, at, timezone)
@@ -97,19 +96,10 @@ export async function removeClient(clientId: string, at: Date = now()): Promise<
       skipDuplicates: true,
     })
     await tx.user.update({ where: { id: user.id }, data: { status: 'REMOVED', removedAt: at } })
-    return { ok: true as const, sent: true, client: { id: user.id, removedAt: at }, cancelled }
+    return { ok: true as const, client: { id: user.id, removedAt: at }, cancelled }
   })
   if (!result.ok) return result
 
-  if (result.sent) {
-    try {
-      // "…your account has been closed and upcoming visits cancelled." One text
-      // covers the cancellations too; the Notice ledger keeps the failure.
-      await notify(result.client.id, 'removed', { key: noticeKey.removed(result.client.id), data: {} })
-    } catch (error) {
-      console.error('removal notice failed', error)
-    }
-  }
   return {
     ok: true,
     client: { id: result.client.id, status: 'REMOVED', removedAt: result.client.removedAt.toISOString() },

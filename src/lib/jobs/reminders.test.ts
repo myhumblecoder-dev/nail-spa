@@ -39,7 +39,7 @@ beforeEach(() => {
   mockPrisma.booking.findMany.mockResolvedValue([kara] as never)
   // Every key owed unless a test says otherwise.
   mockOwed.mockImplementation(async (keys: string[]) => new Set(keys))
-  mockNotify.mockResolvedValue({ status: 'sent', channels: ['sms', 'push'] })
+  mockNotify.mockResolvedValue({ status: 'sent', channels: ['record', 'push'] })
 })
 
 describe('reminderDate: tomorrow, in studio time (ADR 0043)', () => {
@@ -117,8 +117,8 @@ describe('sendReminders (the `reminders` job, ADRs 0068 and 0071)', () => {
     mockPrisma.booking.findMany.mockResolvedValue([kara, { ...kara, id: 'bk_2' }, { ...kara, id: 'bk_3' }] as never)
     mockNotify
       .mockResolvedValueOnce({ status: 'skipped', reason: 'duplicate' })
-      .mockResolvedValueOnce({ status: 'failed', channels: ['sms', 'push'], delivered: ['push'], error: 'sms: down' })
-      .mockResolvedValueOnce({ status: 'sent', channels: ['sms'] })
+      .mockResolvedValueOnce({ status: 'failed', channels: ['record', 'push'], delivered: ['record'], error: 'push: down' })
+      .mockResolvedValueOnce({ status: 'sent', channels: ['push'] })
 
     expect(await sendReminders(NOW)).toEqual({ sent: 1, skipped: 1, failed: 1 })
   })
@@ -126,7 +126,7 @@ describe('sendReminders (the `reminders` job, ADRs 0068 and 0071)', () => {
   it('one reminder throwing is counted failed and never stops the next', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mockPrisma.booking.findMany.mockResolvedValue([kara, { ...kara, id: 'bk_2', clientId: 'persona_l1b' }] as never)
-    mockNotify.mockRejectedValueOnce(new Error('db down')).mockResolvedValueOnce({ status: 'sent', channels: ['sms'] })
+    mockNotify.mockRejectedValueOnce(new Error('db down')).mockResolvedValueOnce({ status: 'sent', channels: ['push'] })
 
     expect(await sendReminders(NOW)).toEqual({ sent: 1, skipped: 0, failed: 1 })
     expect(mockNotify).toHaveBeenCalledTimes(2)

@@ -107,7 +107,7 @@ describe('GET /api/v1/owner/today', () => {
     const body = await (await get()).json()
     expect(body.needsYou.unreadThreads).toBe(2)
     expect(db.user.count).toHaveBeenCalledWith({
-      where: { role: 'CLIENT', isDemo: false, messages: { some: { fromOwner: false, readAt: null } } },
+      where: { role: 'CLIENT', isDemo: false, messages: { some: { fromOwner: false, readAt: null, system: false } } },
     })
   })
 

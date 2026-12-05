@@ -1,28 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Prisma } from '@prisma/client'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     user: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     deviceToken: { deleteMany: vi.fn() },
+    message: { create: vi.fn() },
+    $transaction: vi.fn(),
   },
 }))
 vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
 vi.mock('@/lib/notices', () => ({ claim: vi.fn(), markSent: vi.fn(), markFailed: vi.fn() }))
 vi.mock('@/lib/providers', () => ({ getProviders: vi.fn() }))
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
+vi.mock('@/lib/clock', () => ({ now: () => new Date('2026-12-03T18:00:00Z') }))
 
 import { prisma } from '@/lib/db'
 import { getSettings } from '@/lib/settings'
 import { claim, markFailed, markSent } from '@/lib/notices'
 import { getProviders } from '@/lib/providers'
-import { fakeSms } from '@/lib/providers/fake/sms'
+import { lockLiveUser } from '@/lib/liveUser'
 import { fakePush } from '@/lib/providers/fake/push'
 import { clear, list } from '@/lib/outbox'
 import { isAppRoute } from '@/lib/links'
 import { EVENTS, notify, notifyOwner, type NotifyEvent, type EventData } from './notify'
 
 const db = vi.mocked(prisma, true)
-const sendText = vi.fn(fakeSms.sendText)
 const sendPush = vi.fn(fakePush.sendPush)
+const sendText = vi.fn()
 
 const settings = {
   studioName: 'Nail Spa',
@@ -34,8 +39,8 @@ const settings = {
 const kara = {
   id: 'persona_l1',
   role: 'CLIENT',
+  status: 'ACTIVE',
   phone: '+15555550101',
-  smsOptedOutAt: null as Date | null,
   isDemo: false,
   deviceTokens: [] as { token: string; apnsEnv: string }[],
 }
@@ -45,16 +50,21 @@ const device = { token: 'tok-kara', apnsEnv: 'sandbox' }
 let nextId = 0
 const claimed = (key: string, channel: string) => ({ id: `n${++nextId}`, key, channel, status: 'claimed', attempts: 0 })
 
+/** The system lines notify wrote, as `message.create` data. */
+const records = () => db.message.create.mock.calls.map(([args]) => args.data)
+
 beforeEach(() => {
   vi.clearAllMocks()
   clear()
   vi.spyOn(console, 'info').mockImplementation(() => {})
-  vi.stubEnv('LINK_BASE', 'nailspa://')
   vi.stubEnv('SIM_PUSH', '')
   vi.mocked(getSettings).mockResolvedValue(settings as never)
+  // `sms` stays on the provider object until S6 removes it: notify must never call it.
   vi.mocked(getProviders).mockReturnValue({ sms: { sendText }, push: { sendPush } } as never)
   vi.mocked(claim).mockImplementation(async (key, channel) => claimed(key, channel) as never)
-  sendText.mockImplementation(fakeSms.sendText)
+  vi.mocked(lockLiveUser).mockResolvedValue(true)
+  db.$transaction.mockImplementation((async (fn: (tx: unknown) => unknown) => fn(prisma)) as never)
+  db.message.create.mockResolvedValue({} as never)
   sendPush.mockImplementation(fakePush.sendPush)
   db.user.findUnique.mockResolvedValue({ ...kara } as never)
 })
@@ -64,40 +74,200 @@ afterEach(() => {
   clear()
 })
 
-describe('notify: idempotent sends', () => {
-  it('the same notice is sent once when two calls race for its key', async () => {
-    // The ledger decides: the first claim wins, the second gets null (P2002).
-    vi.mocked(claim)
-      .mockResolvedValueOnce(claimed('booking-confirm:b1', 'sms') as never)
-      .mockResolvedValueOnce(null)
+const confirmed = { bookingId: 'b1', date: '2026-12-04', startMinute: 630, serviceName: 'Gel manicure', priceCents: 4500 }
 
-    const data = { bookingId: 'b1', date: '2026-12-04', startMinute: 630, serviceName: 'Gel manicure', priceCents: 4500 }
-    const results = await Promise.all([
-      notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data }),
-      notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data }),
+describe('notify: no texts (ADR 0110)', () => {
+  it('no event has a text or an SMS channel', () => {
+    for (const spec of Object.values(EVENTS)) {
+      expect(spec).not.toHaveProperty('sms')
+      expect(spec).not.toHaveProperty('text')
+    }
+  })
+
+  it('never calls the SMS provider, even for a client with a phone and no device', async () => {
+    await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+    await notify('persona_l1', 'message_from_owner', { key: 'message:m1', data: { text: 'hi' } })
+    expect(sendText).not.toHaveBeenCalled()
+  })
+
+  it('has no removed event: the removed person has no thread and no device left', () => {
+    expect(Object.hasOwn(EVENTS, 'removed')).toBe(false)
+  })
+
+  it('has no invite event: the inviter shares the link', () => {
+    expect(Object.hasOwn(EVENTS, 'invite')).toBe(false)
+  })
+})
+
+describe('notify: the in-app record (ADR 0110, Q7)', () => {
+  it('a client notice writes one system line in their thread, keyed by the notice key', async () => {
+    const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(result).toEqual({ status: 'sent', channels: ['record'] })
+    expect(claim).toHaveBeenCalledWith('booking-confirm:b1', 'record')
+    expect(records()).toEqual([
+      {
+        clientId: 'persona_l1',
+        fromOwner: true,
+        system: true,
+        noticeKey: 'booking-confirm:b1',
+        body: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.",
+        createdAt: new Date('2026-12-03T18:00:00Z'),
+      },
     ])
-
-    expect(results.map((r) => r.status).sort()).toEqual(['sent', 'skipped'])
-    expect(list({ to: '+15555550101' })).toHaveLength(1)
-    expect(list()[0]).toMatchObject({ kind: 'sms', key: 'booking-confirm:b1' })
     expect(markSent).toHaveBeenCalledTimes(1)
   })
 
-  it('claims the key with the channels it is about to use', async () => {
+  it('a client with a device gets the push and the record, record first', async () => {
     db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
 
-    await notify('persona_l1', 'booking_cancelled_by_owner', {
-      key: 'cancel:b1',
+    const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(result).toEqual({ status: 'sent', channels: ['record', 'push'] })
+    expect(claim).toHaveBeenCalledWith('booking-confirm:b1', 'record+push')
+    expect(list({ to: 'tok-kara' })[0]).toMatchObject({
+      kind: 'push',
+      body: "You're booked: Fri 4 Dec, 10:30am · Gel manicure",
+      route: '/bookings/b1',
+    })
+    expect(db.message.create.mock.invocationCallOrder[0]).toBeLessThan(sendPush.mock.invocationCallOrder[0])
+  })
+
+  it('the record is written under a live-user lock, so it cannot land after an account deletion', async () => {
+    vi.mocked(lockLiveUser).mockResolvedValue(false)
+
+    const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(db.message.create).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ status: 'failed', error: 'record: no longer reachable' })
+  })
+
+  it('re-checks ACTIVE under the lock: a removal that commits after the first read gets no line', async () => {
+    // The first read (resolve) sees her active; the read under the lock sees the removal.
+    db.user.findUnique
+      .mockResolvedValueOnce({ ...kara } as never)
+      .mockResolvedValueOnce({ role: 'CLIENT', status: 'REMOVED' } as never)
+
+    const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(db.message.create).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ status: 'failed', error: 'record: no longer reachable' })
+  })
+
+  it('a line already written under this key (P2002) counts as delivered, never a second line', async () => {
+    db.message.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' })
+    )
+
+    const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(result).toEqual({ status: 'sent', channels: ['record'] })
+  })
+
+  it('a record write that throws is a failed channel, and the push still goes', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    db.message.create.mockRejectedValue(new Error('connection reset'))
+
+    const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(result).toMatchObject({ status: 'failed', delivered: ['push'], error: 'record: connection reset' })
+    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'record: connection reset', 'record')
+  })
+
+  it.each([
+    ['PENDING (a requester)', { status: 'PENDING' }],
+    ['REMOVED', { status: 'REMOVED' }],
+    ['DELETED', { status: 'DELETED' }],
+  ])('a %s person has no thread: no record line', async (_label, user) => {
+    db.user.findUnique.mockResolvedValue({ ...kara, ...user, deviceTokens: [device] } as never)
+
+    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
+      key: 'booking-cancel:b1',
       data: { bookingId: 'b1', date: '2026-12-04' },
     })
 
-    expect(claim).toHaveBeenCalledWith('cancel:b1', 'sms+push')
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
+    expect(db.message.create).not.toHaveBeenCalled()
   })
 
-  it('a key with no message to send claims nothing', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, phone: null, deviceTokens: [] } as never)
+  it('the owner never gets a record line, only pushes', async () => {
+    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [] } as never)
 
-    const result = await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
+    await expect(
+      notify('persona_owner', 'owner_request_card', {
+        key: 'request-card:r1',
+        data: { requestId: 'r1', requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 },
+      })
+    ).resolves.toEqual({ status: 'skipped', reason: 'no_channel' })
+    expect(db.message.create).not.toHaveBeenCalled()
+  })
+
+  it('the App Review demo account gets its record line like any client', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, id: 'persona_demo', isDemo: true } as never)
+
+    const result = await notify('persona_demo', 'booking_confirmed', { key: 'booking-confirm:bd', data: confirmed })
+
+    expect(result).toEqual({ status: 'sent', channels: ['record'] })
+  })
+
+  it.each(['message_from_owner', 'member_confirmation_ask', 'request_declined'] as const)(
+    '%s writes no record line: it has its own record (ADR 0110)',
+    async (event) => {
+      db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+      const result = await notify('persona_l1', event, { key: `k:${event}`, data: samples[event] } as never)
+
+      expect(result).toEqual({ status: 'sent', channels: ['push'] })
+      expect(db.message.create).not.toHaveBeenCalled()
+    }
+  )
+
+  it('the reminder record and push say "The address is in the app." and never carry the address', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'reminder', {
+      key: 'reminder:b1:2026-12-04',
+      data: { bookingId: 'b1', startMinute: 630, serviceName: 'Gel manicure' },
+    })
+
+    const [line] = records()
+    expect(line.body).toBe('See you tomorrow at 10:30am for Gel manicure. The address is in the app.')
+    const [push] = list({ to: 'tok-kara' })
+    expect(push).toMatchObject({
+      body: 'See you tomorrow: 10:30am · Gel manicure. The address is in the app.',
+      route: '/bookings/b1',
+    })
+    for (const text of [line.body, push.body]) {
+      expect(text).not.toContain(settings.address)
+      expect(text).not.toContain(settings.addressNote)
+    }
+  })
+})
+
+describe('notify: idempotent sends', () => {
+  it('the same notice is sent once when two calls race for its key', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+    // The ledger decides: the first claim wins, the second gets null (P2002).
+    vi.mocked(claim)
+      .mockResolvedValueOnce(claimed('booking-confirm:b1', 'record+push') as never)
+      .mockResolvedValueOnce(null)
+
+    const results = await Promise.all([
+      notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed }),
+      notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed }),
+    ])
+
+    expect(results.map((r) => r.status).sort()).toEqual(['sent', 'skipped'])
+    expect(list({ to: 'tok-kara' })).toHaveLength(1)
+    expect(records()).toHaveLength(1)
+    expect(markSent).toHaveBeenCalledTimes(1)
+  })
+
+  it('a key with nothing to send claims nothing', async () => {
+    // A requester with no device: the decline has no record line.
+    db.user.findUnique.mockResolvedValue({ ...kara, status: 'PENDING', deviceTokens: [] } as never)
+
+    const result = await notify('persona_l1', 'request_declined', { key: 'request-declined:r1', data: {} })
 
     expect(result).toEqual({ status: 'skipped', reason: 'no_channel' })
     expect(claim).not.toHaveBeenCalled()
@@ -114,178 +284,115 @@ describe('notify: idempotent sends', () => {
   })
 })
 
-describe('notify: failures leave evidence', () => {
-  it('marks the notice failed with the provider error when the text fails', async () => {
-    sendText.mockResolvedValue({ ok: false, error: 'Twilio 30003 unreachable' })
-
-    const result = await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
-
-    expect(result).toMatchObject({ status: 'failed', error: 'sms: Twilio 30003 unreachable' })
-    expect(markFailed).toHaveBeenCalledWith(expect.stringMatching(/^n\d+$/), 'sms: Twilio 30003 unreachable', 'sms')
-    expect(markSent).not.toHaveBeenCalled()
-  })
-
-  it('a provider that throws is a failed send, not a crash that strands the claim', async () => {
-    sendText.mockRejectedValue(new Error('socket hang up'))
-
-    const result = await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
-
-    expect(result.status).toBe('failed')
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'sms: socket hang up', 'sms')
-  })
-
-  it('push ok, sms fails: the notice is failed and owes only the text', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    sendText.mockResolvedValue({ ok: false, error: 'boom' })
-
-    const result = await notify('persona_l1', 'reminder', {
-      key: 'reminder:b1:2026-12-04',
-      data: { bookingId: 'b1', startMinute: 630, serviceName: 'Gel manicure' },
-    })
-
-    expect(result).toMatchObject({ status: 'failed', delivered: ['push'], error: 'sms: boom' })
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'sms: boom', 'sms')
-    expect(markSent).not.toHaveBeenCalled()
-  })
-
-  it('push ok, sms fails → retry sends the text only, with the same reminder words', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    const data = { bookingId: 'b1', startMinute: 630, serviceName: 'Gel manicure' }
-    // The re-claimed row carries what is still owed.
-    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('reminder:b1:2026-12-04', 'sms'), channel: 'sms', attempts: 1 } as never)
-
-    const result = await notify('persona_l1', 'reminder', { key: 'reminder:b1:2026-12-04', data })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
-    expect(sendPush).not.toHaveBeenCalled()
-    expect(list({ to: '+15555550101' })[0].body).toBe(
-      'Nail Spa: see you tomorrow at 10:30am for Gel manicure. Address: 123 Example Lane, Springfield. Side door. Need to change? nailspa://bookings/b1'
-    )
-    expect(markSent).toHaveBeenCalledTimes(1)
-  })
-
-  it('sms ok, push fails: the notice is failed and owes only the push', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    sendPush.mockResolvedValue({ ok: false, unregistered: false, error: 'apns 500' })
-
-    await notify('persona_l1', 'booking_cancelled_by_owner', { key: 'cancel:b1', data: { bookingId: 'b1', date: '2026-12-04' } })
-
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: apns 500', 'push')
-  })
-
-  it('sms ok, push fails → retry sends the push only', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('cancel:b1', 'push'), channel: 'push', attempts: 1 } as never)
-
-    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
-      key: 'cancel:b1',
+describe('notify: failures leave evidence (ADR 0075)', () => {
+  const cancel = () =>
+    notify('persona_l1', 'booking_cancelled_by_owner', {
+      key: 'booking-cancel:b1',
       data: { bookingId: 'b1', date: '2026-12-04' },
     })
 
-    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
-    expect(sendText).not.toHaveBeenCalled()
+  beforeEach(() => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+  })
+
+  it('record ok, push fails: the notice is failed and owes only the push', async () => {
+    sendPush.mockResolvedValue({ ok: false, unregistered: false, error: 'BadDeviceToken' })
+
+    const result = await cancel()
+
+    expect(result).toEqual({
+      status: 'failed',
+      channels: ['record', 'push'],
+      delivered: ['record'],
+      error: 'push: BadDeviceToken',
+    })
+    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: BadDeviceToken', 'push')
+  })
+
+  it('a retry owing only the push sends the push, and writes no second line', async () => {
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'push'), channel: 'push', attempts: 1 } as never)
+
+    const result = await cancel()
+
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
+    expect(db.message.create).not.toHaveBeenCalled()
     expect(sendPush).toHaveBeenCalledTimes(1)
   })
 
   it('a retry whose owed channel is no longer possible fails again rather than sending another', async () => {
-    // Owed the text, but the number has opted out since: never fall back to a second push.
-    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
-    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('cancel:b1', 'sms'), channel: 'sms', attempts: 1 } as never)
+    // Owed the push, but the device is gone since: never fall back to a second record line.
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'push'), channel: 'push', attempts: 1 } as never)
 
-    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
-      key: 'cancel:b1',
-      data: { bookingId: 'b1', date: '2026-12-04' },
-    })
+    const result = await cancel()
 
     expect(result.status).toBe('failed')
-    expect(sendPush).not.toHaveBeenCalled()
+    expect(db.message.create).not.toHaveBeenCalled()
+    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: no longer reachable', 'push')
+  })
+
+  // A Notice row from before ADR 0110 may still owe `sms`. Re-claimed, the
+  // text it owed becomes the record line, the client's equivalent now.
+  it('a re-claimed old row owing "sms" writes the record line instead and is sent', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'sms'), attempts: 1 } as never)
+
+    const result = await cancel()
+
+    expect(result).toEqual({ status: 'sent', channels: ['record'] })
+    expect(records()).toHaveLength(1)
     expect(sendText).not.toHaveBeenCalled()
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'sms: no longer reachable', 'sms')
   })
 
-  it('records STOP (opted out) on the user so later sends skip the text', async () => {
-    sendText.mockResolvedValue({ ok: false, optedOut: true, error: '21610' })
+  it('a re-claimed old row owing "sms+push" sends the record and the push', async () => {
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'sms+push'), attempts: 1 } as never)
 
-    await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
+    const result = await cancel()
 
-    expect(db.user.update).toHaveBeenCalledWith({
-      where: { id: 'persona_l1' },
-      data: { smsOptedOutAt: expect.any(Date) },
-    })
+    expect(result).toEqual({ status: 'sent', channels: ['record', 'push'] })
+    expect(records()).toHaveLength(1)
+    expect(sendPush).toHaveBeenCalledTimes(1)
   })
 
-  it('Twilio 21610 settles the text: the Notice is sent with lastError "opted_out", not failed (ADR 0104)', async () => {
-    sendText.mockResolvedValue({ ok: false, optedOut: true, error: 'opted_out' })
+  it('an old owner-alert row owing only "sms" (a text fallback) fails rather than being marked sent with nothing delivered', async () => {
+    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [device] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('request-card:r1', 'sms'), attempts: 1 } as never)
 
-    const result = await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
-
-    expect(result).toEqual({ status: 'sent', channels: [] })
-    expect(markSent).toHaveBeenCalledWith(expect.any(String), 'opted_out')
-    expect(markFailed).not.toHaveBeenCalled()
-  })
-
-  it('a STOP on the text does not hold back a push that got through, and is not owed again', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    sendText.mockResolvedValue({ ok: false, optedOut: true, error: 'opted_out' })
-
-    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
-      key: 'cancel:b1',
-      data: { bookingId: 'b1', date: '2026-12-04' },
+    const result = await notify('persona_owner', 'owner_request_card', {
+      key: 'request-card:r1',
+      data: { requestId: 'r1', requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 },
     })
 
-    expect(result).toEqual({ status: 'sent', channels: ['push'] })
-    expect(markSent).toHaveBeenCalledWith(expect.any(String), 'opted_out')
+    expect(result).toMatchObject({ status: 'failed', delivered: [] })
+    expect(markSent).not.toHaveBeenCalled()
+    expect(sendPush).not.toHaveBeenCalled()
   })
 
-  it('a STOP on the text with a failed push owes only the push', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    sendText.mockResolvedValue({ ok: false, optedOut: true, error: 'opted_out' })
-    sendPush.mockResolvedValue({ ok: false, unregistered: false, error: '500' })
+  it('a re-claimed row owing a channel notify does not know is never marked sent', async () => {
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'fax'), attempts: 1 } as never)
 
-    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
-      key: 'cancel:b1',
-      data: { bookingId: 'b1', date: '2026-12-04' },
-    })
+    const result = await cancel()
+
+    expect(result).toMatchObject({ status: 'failed', delivered: [] })
+    expect(markSent).not.toHaveBeenCalled()
+    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'fax: no longer reachable', 'fax')
+  })
+
+  it('a provider that throws is a failed send, not a crash that strands the claim', async () => {
+    sendPush.mockRejectedValue(new Error('socket hang up'))
+
+    const result = await cancel()
 
     expect(result.status).toBe('failed')
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'sms: opted_out; push: 500', 'push')
-  })
-
-  it('after a STOP, the next text to that person is skipped', async () => {
-    sendText.mockResolvedValueOnce({ ok: false, optedOut: true, error: 'opted_out' })
-    await notify('persona_l1', 'request_approved', { key: 'approved:r1', data: {} })
-    const stoppedAt = db.user.update.mock.calls[0][0].data.smsOptedOutAt as Date
-    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: stoppedAt } as never)
-
-    const later = await notify('persona_l1', 'booking_paused', { key: 'paused:b1', data: {} })
-
-    expect(later).toEqual({ status: 'skipped', reason: 'no_channel' })
-    expect(sendText).toHaveBeenCalledTimes(1)
+    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: socket hang up', 'push')
   })
 
   it('drops a device token APNs says is gone', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
     sendPush.mockResolvedValue({ ok: false, unregistered: true, error: '410' })
 
     await notify('persona_l1', 'message_from_owner', { key: 'msg:m1', data: { text: 'hi' } })
 
     expect(db.deviceToken.deleteMany).toHaveBeenCalledWith({ where: { token: 'tok-kara' } })
-  })
-})
-
-describe('notify: channels', () => {
-  it('opted-out numbers get push only', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
-
-    const result = await notify('persona_l1', 'booking_cancelled_by_owner', {
-      key: 'cancel:b1',
-      data: { bookingId: 'b1', date: '2026-12-04' },
-    })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
-    expect(sendText).not.toHaveBeenCalled()
-    expect(sendPush).toHaveBeenCalledTimes(1)
-    expect(claim).toHaveBeenCalledWith('cancel:b1', 'push')
   })
 
   it('pushes to every device the user has', async () => {
@@ -297,56 +404,6 @@ describe('notify: channels', () => {
     await notify('persona_l1', 'message_from_owner', { key: 'msg:m1', data: { text: 'See you soon' } })
 
     expect(sendPush.mock.calls.map(([d]) => d.token)).toEqual(['tok-kara', 'tok-ipad'])
-    expect(sendText).not.toHaveBeenCalled()
-  })
-
-  it('the reminder is the only text carrying the address', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-
-    await notify('persona_l1', 'reminder', {
-      key: 'reminder:b1:2026-12-04',
-      data: { bookingId: 'b1', startMinute: 630, serviceName: 'Gel manicure' },
-    })
-
-    const [sms] = list({ to: '+15555550101' })
-    expect(sms.body).toContain(settings.address)
-    const [push] = list({ to: 'tok-kara' })
-    expect(push.body).not.toContain(settings.address)
-    expect(push.route).toBe('/bookings/b1')
-  })
-})
-
-describe('notify: the App Review demo account is never texted', () => {
-  const demo = { ...kara, id: 'persona_demo', phone: '+15555550106', isDemo: true }
-
-  it('skips a text-only notice to the demo user', async () => {
-    db.user.findUnique.mockResolvedValue({ ...demo } as never)
-
-    await expect(notify('persona_demo', 'request_approved', { key: 'approved:d', data: {} })).resolves.toEqual({
-      status: 'skipped',
-      reason: 'demo',
-    })
-    expect(claim).not.toHaveBeenCalled()
-    expect(sendText).not.toHaveBeenCalled()
-  })
-
-  it('still pushes to the demo user’s device, without the text', async () => {
-    db.user.findUnique.mockResolvedValue({ ...demo, deviceTokens: [device] } as never)
-
-    const result = await notify('persona_demo', 'booking_cancelled_by_owner', {
-      key: 'cancel:d',
-      data: { bookingId: 'bd', date: '2026-12-04' },
-    })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
-    expect(sendText).not.toHaveBeenCalled()
-  })
-})
-
-// ADR 0110: invites are links the inviter shares; the studio sends nothing.
-describe('notify: no invite text', () => {
-  it('has no invite event', () => {
-    expect(Object.hasOwn(EVENTS, 'invite')).toBe(false)
   })
 })
 
@@ -354,7 +411,7 @@ describe('notify: owner_new_member (ADR 0110, Q5)', () => {
   const ownerWithDevice = { ...owner, deviceTokens: [{ token: 'tok-owner', apnsEnv: 'sandbox' }] }
   const data = { memberId: 'u_lee', memberName: 'Lee', inviterName: 'Kara' }
 
-  it('pushes Yoyo "New member: Lee, via Kara", routed to Today, and never texts', async () => {
+  it('pushes Yoyo "New member: Lee, via Kara", routed to Today', async () => {
     db.user.findFirst.mockResolvedValue({ id: owner.id } as never)
     db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
       args.where.id === 'u_lee' ? { isDemo: false } : ownerWithDevice) as never)
@@ -365,19 +422,6 @@ describe('notify: owner_new_member (ADR 0110, Q5)', () => {
     expect(claim).toHaveBeenCalledWith('owner-new-member:inv1', 'push')
     const [push] = list({ to: 'tok-owner' })
     expect(push).toMatchObject({ kind: 'push', body: 'New member: Lee, via Kara', route: '/owner/today' })
-    expect(sendText).not.toHaveBeenCalled()
-  })
-
-  it('is push only: Yoyo with no device gets no text fallback', async () => {
-    db.user.findFirst.mockResolvedValue({ id: owner.id } as never)
-    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
-      args.where.id === 'u_lee' ? { isDemo: false } : { ...owner, deviceTokens: [] }) as never)
-
-    await expect(notifyOwner('owner_new_member', { key: 'owner-new-member:inv2', data })).resolves.toEqual({
-      status: 'skipped',
-      reason: 'no_channel',
-    })
-    expect(sendText).not.toHaveBeenCalled()
   })
 
   it('is skipped when the new member is the App Review demo account', async () => {
@@ -393,7 +437,7 @@ describe('notify: owner_new_member (ADR 0110, Q5)', () => {
   })
 })
 
-describe('notify: owner alerts', () => {
+describe('notify: owner alerts are push only', () => {
   beforeEach(() => {
     db.user.findFirst.mockResolvedValue({ ...owner, deviceTokens: [{ token: 'tok-owner', apnsEnv: 'sandbox' }] } as never)
     db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [{ token: 'tok-owner', apnsEnv: 'sandbox' }] } as never)
@@ -410,13 +454,13 @@ describe('notify: owner alerts', () => {
       data: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-04', startMinute: 600, serviceName: 'Gel manicure' },
     })
 
-    expect(result.status).toBe('sent')
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
     expect(db.user.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { role: 'OWNER' } }))
     expect(list({ to: 'tok-owner' })[0]).toMatchObject({
       body: 'New booking: Kara · Fri 4 Dec, 10:00am · Gel manicure',
       route: '/owner/calendar/2026-12-04',
     })
-    expect(sendText).not.toHaveBeenCalled()
+    expect(db.message.create).not.toHaveBeenCalled()
   })
 
   it('skips owner alerts about the demo account', async () => {
@@ -435,85 +479,19 @@ describe('notify: owner alerts', () => {
     expect(sendPush).not.toHaveBeenCalled()
   })
 
-  it('texts the owner the request card only when she has no device', async () => {
-    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [] } as never)
+  it.each(['owner_request_card', 'owner_briefing', 'owner_unpaid_nudge', 'owner_new_booking'] as const)(
+    '%s to Yoyo with no device is skipped: no text fallback any more',
+    async (event) => {
+      db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+        args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [] }) as never)
 
-    const result = await notify('persona_owner', 'owner_request_card', {
-      key: 'request-card:r1',
-      data: { requestId: 'r1', requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 },
-    })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
-    expect(list({ to: '+15555550100' })[0].body).toBe(
-      'Nail Spa: new request from Jamie Ortiz — 1 of 2 confirmed. Decide in the app.'
-    )
-  })
-
-  it('texts the owner the unpaid nudge only when she has no device (S11.3)', async () => {
-    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
-      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [] }) as never)
-
-    const result = await notify('persona_owner', 'owner_unpaid_nudge', {
-      key: 'unpaid:2026-12-04',
-      data: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
-    })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
-    expect(list({ to: '+15555550100' })[0].body).toBe('Nail Spa: did Kara pay today? If so, mark it paid in the app.')
-  })
-
-  it('texts the owner the briefing in its own words only when she has no device (ADR 0102)', async () => {
-    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [] } as never)
-
-    const result = await notify('persona_owner', 'owner_briefing', {
-      key: 'briefing:2026-12-04',
-      data: { date: '2026-12-04', visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' }, notes: 1 },
-    })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['sms'] })
-    expect(list({ to: '+15555550100' })[0].body).toBe(
-      'Nail Spa: tomorrow, Kara at 10:00am — Gel manicure. Your briefing and 1 note are in the app.'
-    )
-  })
-
-  it('pushes the owner the briefing, with no text, when she has a device', async () => {
-    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [device] } as never)
-
-    const result = await notify('persona_owner', 'owner_briefing', {
-      key: 'briefing:2026-12-04',
-      data: { date: '2026-12-04', visit: null, notes: 0 },
-    })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
-    expect(list({ to: '+15555550100' })).toEqual([])
-    expect(list({ to: 'tok-kara' })[0]).toMatchObject({ route: '/owner/briefing/2026-12-04' })
-  })
-
-  it('pushes the owner the unpaid nudge, with no text, when she has a device', async () => {
-    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
-      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [device] }) as never)
-
-    const result = await notify('persona_owner', 'owner_unpaid_nudge', {
-      key: 'unpaid:2026-12-04',
-      data: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
-    })
-
-    expect(result).toMatchObject({ status: 'sent', channels: ['push'] })
-    expect(list({ to: '+15555550100' })).toEqual([])
-    expect(list({ to: 'tok-kara' })[0]).toMatchObject({ route: '/owner/today' })
-  })
-
-  it('does not text the owner a new-booking alert when she has no device', async () => {
-    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
-      args.where.id === 'persona_l1' ? { ...kara } : { ...owner, deviceTokens: [] }) as never)
-
-    await expect(
-      notify('persona_owner', 'owner_new_booking', {
-        key: 'owner-booking:b1',
-        data: { clientId: 'persona_l1', clientName: 'Kara Lee', date: '2026-12-04', startMinute: 600, serviceName: 'Gel manicure' },
+      await expect(notify('persona_owner', event, { key: `k:${event}`, data: samples[event] } as never)).resolves.toEqual({
+        status: 'skipped',
+        reason: 'no_channel',
       })
-    ).resolves.toEqual({ status: 'skipped', reason: 'no_channel' })
-  })
+      expect(claim).not.toHaveBeenCalled()
+    }
+  )
 
   it('notifyOwner with no owner yet is skipped', async () => {
     db.user.findFirst.mockResolvedValue(null)
@@ -521,96 +499,6 @@ describe('notify: owner alerts', () => {
     await expect(
       notifyOwner('owner_unpaid_nudge', { key: 'unpaid:2026-12-04', data: { clientId: 'persona_l1', clientName: 'Kara', count: 1 } })
     ).resolves.toEqual({ status: 'skipped', reason: 'no_recipient' })
-  })
-})
-
-describe('notify: the reminder push is worded after the text attempt (ADR 0100, prep for the opted-out case)', () => {
-  const data = { bookingId: 'b1', startMinute: 630, serviceName: 'Gel manicure' }
-  const key = 'reminder:b1:2026-12-04'
-  // Both wordings are built before the claim; which one is pushed is what matters.
-  const pushed = () => list({ to: 'tok-kara' })[0]?.body
-  const WITH = 'T: text delivered'
-  const WITHOUT = 'T: no text'
-
-  beforeEach(() => {
-    vi.spyOn(EVENTS.reminder, 'pushCopy').mockImplementation((_s, _d, ctx) => ({
-      title: 'T',
-      body: ctx.textDelivered ? 'text delivered' : 'no text',
-    }))
-  })
-
-  it('text delivered on this send → textDelivered: true, and the text goes before the push', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-
-    await notify('persona_l1', 'reminder', { key, data })
-
-    expect(pushed()).toBe(WITH)
-    expect(sendText.mock.invocationCallOrder[0]).toBeLessThan(sendPush.mock.invocationCallOrder[0])
-  })
-
-  it('text failed on this send → textDelivered: false', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    sendText.mockResolvedValue({ ok: false, error: 'boom' })
-
-    await notify('persona_l1', 'reminder', { key, data })
-
-    expect(pushed()).toBe(WITHOUT)
-  })
-
-  describe('the words (ADR 0110: one wording, whatever happened to the text)', () => {
-    beforeEach(() => vi.mocked(EVENTS.reminder.pushCopy!).mockRestore())
-    const pushedEntry = () => list({ to: 'tok-kara' })[0]
-    const noAddress = (body: string) => {
-      expect(body).not.toContain(settings.address)
-      expect(body).not.toContain(settings.addressNote)
-    }
-
-    it.each([
-      ['the text went out', {}, undefined],
-      ['opted out of texts', { smsOptedOutAt: new Date() }, undefined],
-      ['no phone', { phone: null }, undefined],
-      ['the text failed', {}, { ok: false, error: 'Twilio 30003' }],
-      ['Twilio reports 21610 (STOP) on this send', {}, { ok: false, optedOut: true, error: '21610' }],
-    ])('%s: "The address is in the app.", same route, no address (ADR 0110)', async (_label, user, smsResult) => {
-      db.user.findUnique.mockResolvedValue({ ...kara, ...user, deviceTokens: [device] } as never)
-      if (smsResult) sendText.mockResolvedValue(smsResult as never)
-
-      await notify('persona_l1', 'reminder', { key, data })
-
-      expect(pushedEntry()).toMatchObject({
-        body: 'See you tomorrow: 10:30am · Gel manicure. The address is in the app.',
-        route: '/bookings/b1',
-      })
-      noAddress(pushedEntry().body)
-    })
-  })
-
-  it('opted out of texts → textDelivered: false', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
-
-    await notify('persona_l1', 'reminder', { key, data })
-
-    expect(sendText).not.toHaveBeenCalled()
-    expect(pushed()).toBe(WITHOUT)
-  })
-
-  it('a retry owing only the push, for a client who can be texted → the text went out earlier: textDelivered: true', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-    vi.mocked(claim).mockResolvedValueOnce({ ...claimed(key, 'push'), channel: 'push', attempts: 1 } as never)
-
-    await notify('persona_l1', 'reminder', { key, data })
-
-    expect(sendText).not.toHaveBeenCalled()
-    expect(pushed()).toBe(WITH)
-  })
-
-  it('a retry owing only the push, for a client now opted out → no proof of a text: textDelivered: false', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [device] } as never)
-    vi.mocked(claim).mockResolvedValueOnce({ ...claimed(key, 'push'), channel: 'push', attempts: 1 } as never)
-
-    await notify('persona_l1', 'reminder', { key, data })
-
-    expect(pushed()).toBe(WITHOUT)
   })
 })
 
@@ -631,36 +519,19 @@ describe('notify: messages (ADR 0093)', () => {
       body: 'Kara Lee: Can I do almond shape?',
       route: '/owner/threads/persona_l1',
     })
-    expect(sendText).not.toHaveBeenCalled()
   })
 
-  it("Yoyo's reply pushes the client \"Yoyo\" with route /messages, and no text when there is a device", async () => {
+  it("Yoyo's reply pushes the client \"Yoyo\" with route /messages", async () => {
     db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
 
     const result = await notify('persona_l1', 'message_from_owner', { key: 'message:msg_2', data: { text: 'Of course!' } })
 
     expect(result).toEqual({ status: 'sent', channels: ['push'] })
     expect(list({ to: 'tok-kara' })[0]).toMatchObject({ body: 'Yoyo: Of course!', route: '/messages' })
-    expect(sendText).not.toHaveBeenCalled()
     expect(claim).toHaveBeenCalledWith('message:msg_2', 'push')
   })
 
-  it('a client with no device gets the reply text instead, without the message in it', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [] } as never)
-
-    const result = await notify('persona_l1', 'message_from_owner', {
-      key: 'message:msg_2',
-      data: { text: 'Of course! Bring a photo.' },
-    })
-
-    expect(result).toEqual({ status: 'sent', channels: ['sms'] })
-    expect(list({ to: '+15555550101' })[0].body).toBe('Nail Spa: Yoyo replied to your message. nailspa://messages')
-    expect(sendPush).not.toHaveBeenCalled()
-  })
-
-  it('an opted-out client with no device gets nothing, and the key is not claimed', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, smsOptedOutAt: new Date(), deviceTokens: [] } as never)
-
+  it('a client with no device gets nothing more: the reply is already in their thread', async () => {
     await expect(
       notify('persona_l1', 'message_from_owner', { key: 'message:msg_2', data: { text: 'Of course!' } })
     ).resolves.toEqual({ status: 'skipped', reason: 'no_channel' })
@@ -668,17 +539,16 @@ describe('notify: messages (ADR 0093)', () => {
   })
 })
 
-// One sample per event, so the route check below covers the whole table.
+// One sample per event, so the route and record checks below cover the whole table.
 const samples: { [E in NotifyEvent]: EventData[E] } = {
-  booking_confirmed: { bookingId: 'b1', date: '2026-12-04', startMinute: 600, serviceName: 'Gel manicure', priceCents: 4500 },
-  booking_changed: { date: '2026-12-05', startMinute: 660 },
+  booking_confirmed: confirmed,
+  booking_changed: { bookingId: 'b1', date: '2026-12-05', startMinute: 660 },
   reminder: { bookingId: 'b1', startMinute: 600, serviceName: 'Gel manicure' },
-  booking_cancelled_by_client: { date: '2026-12-04' },
+  booking_cancelled_by_client: { bookingId: 'b1', date: '2026-12-04' },
   booking_cancelled_by_owner: { bookingId: 'b1', date: '2026-12-04' },
   member_confirmation_ask: { confirmationId: 'c1', requesterName: 'Priya Shah' },
   request_approved: {},
   request_declined: {},
-  removed: {},
   booking_paused: {},
   message_from_owner: { text: 'See you soon' },
   owner_request_card: { requestId: 'r1', requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 },
@@ -691,15 +561,44 @@ const samples: { [E in NotifyEvent]: EventData[E] } = {
   owner_unpaid_nudge: { clientId: 'persona_l1', clientName: 'Kara Lee', count: 1 },
 }
 
-describe('notify: every push carries a route', () => {
-  const pushEvents = (Object.keys(EVENTS) as NotifyEvent[]).filter((e) => EVENTS[e].push)
+describe('notify: the channel table (architecture §9)', () => {
+  // Route per event, as architecture §9 lists it.
+  const routes: { [E in NotifyEvent]: string } = {
+    booking_confirmed: '/bookings/b1',
+    booking_changed: '/bookings/b1',
+    reminder: '/bookings/b1',
+    booking_cancelled_by_client: '/bookings/b1',
+    booking_cancelled_by_owner: '/bookings/b1',
+    booking_paused: '/messages',
+    member_confirmation_ask: '/confirmations/c1',
+    request_approved: '/messages',
+    request_declined: '/messages',
+    message_from_owner: '/messages',
+    owner_new_member: '/owner/today',
+    owner_request_card: '/owner/requests/r1',
+    owner_new_booking: '/owner/calendar/2026-12-04',
+    owner_booking_moved: '/owner/calendar/2026-12-05',
+    owner_booking_cancelled: '/owner/calendar/2026-12-04',
+    owner_new_message: '/owner/threads/persona_l1',
+    owner_briefing: '/owner/briefing/2026-12-04',
+    owner_unpaid_nudge: '/owner/today',
+  }
+  const withRecord: NotifyEvent[] = [
+    'booking_confirmed',
+    'booking_changed',
+    'reminder',
+    'booking_cancelled_by_client',
+    'booking_cancelled_by_owner',
+    'booking_paused',
+    'request_approved',
+  ]
+  const events = Object.keys(EVENTS) as NotifyEvent[]
 
-  it('the table has push events for both audiences', () => {
-    expect(pushEvents).toContain('booking_cancelled_by_owner')
-    expect(pushEvents).toContain('owner_request_card')
+  it('lists exactly the events in the table', () => {
+    expect([...events].sort()).toEqual(Object.keys(routes).sort())
   })
 
-  it.each(pushEvents)('%s pushes a route from the route table', async (event) => {
+  it.each(events)('%s pushes with its route from the route table', async (event) => {
     db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
       args.where.id === 'persona_l1' ? { ...kara } : { ...kara, id: 'u', deviceTokens: [device] }) as never)
 
@@ -708,24 +607,21 @@ describe('notify: every push carries a route', () => {
     expect(result.status).toBe('sent')
     const pushed = list({ to: 'tok-kara' })
     expect(pushed).toHaveLength(1)
+    expect(pushed[0].route).toBe(routes[event])
     expect(isAppRoute(pushed[0].route!)).toBe(true)
   })
 
-  // The copy tests check each text builder; this checks what notify actually
-  // texts, so an owner fallback that borrowed a push's "Tap to …" is caught too.
-  it.each((Object.keys(EVENTS) as NotifyEvent[]).filter((e) => EVENTS[e].text))(
-    '%s: its text never tells the reader to tap',
-    (event) => {
-      const text = (EVENTS[event].text as (s: typeof settings, d: unknown) => string)(settings, samples[event])
-      expect(text).not.toMatch(/\btap\b/i)
+  it.each(events)('%s: a record line exactly when the table says so', async (event) => {
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_l1' ? { ...kara } : { ...kara, id: 'u', deviceTokens: [device] }) as never)
+
+    await notify('u', event, { key: `k:${event}`, data: samples[event] } as never)
+
+    expect(records().length).toBe(withRecord.includes(event) ? 1 : 0)
+    for (const line of records()) {
+      expect(line.body).not.toContain(settings.address)
+      expect(line.body).not.toContain(settings.addressNote)
+      expect(line.body).not.toMatch(/\btap\b/i)
     }
-  )
-
-  it('no event pushes for an SMS-only message', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
-
-    await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: samples.booking_confirmed })
-
-    expect(sendPush).not.toHaveBeenCalled()
   })
 })

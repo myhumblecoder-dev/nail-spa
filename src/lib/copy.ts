@@ -1,22 +1,20 @@
-// Every text and push the studio sends, word for word from ux-design §6.1 and
-// §6.2. One function per message, typed variables, no I/O: notify.ts fetches
-// Settings and data and hands them in.
+// Every push and in-app record line the studio sends, word for word from
+// ux-design §6.1 and §6.2. One function per message, typed variables, no I/O:
+// notify.ts fetches Settings and data and hands them in.
 //
 // Rules the tests hold this file to:
-// - Every text starts with the studio name (ADR 0049), taken from Settings.
-// - The address appears only in reminderText (until SMS is removed, ADR 0110).
-//   Builders take the studio as `StudioNames`, so no other builder can even
-//   reach it. In the app it comes only from GET /api/v1/bookings/[id]/address.
-// - Pushes never carry the address (lock-screen privacy).
-//
-// Not here: the verification code text. Twilio Verify sends its own template
-// and we never see the code (ADR 0049).
+// - There are no texts (ADR 0110). A client notice is a push plus a record
+//   line in their thread with Yoyo; an owner alert is a push.
+// - Nothing here carries the address. Builders take the studio as
+//   `StudioNames`, so none can even reach it. In the app it comes only from
+//   GET /api/v1/bookings/[id]/address, inside its window.
+// - Record lines never say "tap" and never carry a link: they sit in the
+//   thread, not on the lock screen.
 
 import { formatTime } from './booking'
 import { formatStudioDate } from './studioTime'
 
 export type StudioNames = { studioName: string; ownerName: string }
-export type StudioWithAddress = StudioNames & { address: string | null; addressNote: string | null }
 export type PushCopy = { title: string; body: string }
 
 const PREVIEW_CHARS = 100
@@ -35,112 +33,35 @@ export function preview(text: string): string {
   return flat.length <= PREVIEW_CHARS ? flat : `${flat.slice(0, PREVIEW_CHARS - 1)}…`
 }
 
-const say = (studio: StudioNames, text: string) => `${studio.studioName}: ${text}`
+// ---- In-app record (ux-design §6.1, ADR 0110) --------------------------------
 
-// ---- SMS (ux-design §6.1) ---------------------------------------------------
-
-export function bookingConfirmationText(
-  studio: StudioNames,
-  v: { date: string; startMinute: number; serviceName: string; priceCents: number; link: string }
-): string {
-  return say(
-    studio,
-    `you're booked for ${formatStudioDate(v.date)} at ${formatTime(v.startMinute)} — ${v.serviceName}, ${dollars(v.priceCents)}. We'll text the address the day before. Change or cancel: ${v.link}`
-  )
+export function bookingConfirmedRecord(v: { date: string; startMinute: number; serviceName: string; priceCents: number }): string {
+  return `You're booked for ${formatStudioDate(v.date)} at ${formatTime(v.startMinute)} — ${v.serviceName}, ${dollars(v.priceCents)}.`
 }
 
-export function bookingChangedText(studio: StudioNames, v: { date: string; startMinute: number }): string {
-  return say(studio, `your visit is now ${formatStudioDate(v.date)} at ${formatTime(v.startMinute)}. See you then!`)
+export function bookingChangedRecord(v: { date: string; startMinute: number }): string {
+  return `Your visit is now ${formatStudioDate(v.date)} at ${formatTime(v.startMinute)}.`
 }
 
-/** The one message that carries the address (ADR 0110 removes it with SMS). */
-export function reminderText(
-  studio: StudioWithAddress,
-  v: { startMinute: number; serviceName: string; link: string }
-): string {
-  const parts = [`see you tomorrow at ${formatTime(v.startMinute)} for ${v.serviceName}.`]
-  if (studio.address?.trim()) parts.push(`Address: ${studio.address.trim()}.`)
-  if (studio.addressNote?.trim()) parts.push(studio.addressNote.trim())
-  parts.push(`Need to change? ${v.link}`)
-  return say(studio, parts.join(' '))
+/** Never the address: it is in the app, behind Show address, from the same hour (ADR 0110). */
+export function reminderRecord(v: { startMinute: number; serviceName: string }): string {
+  return `See you tomorrow at ${formatTime(v.startMinute)} for ${v.serviceName}. The address is in the app.`
 }
 
-export function cancelledByClientText(studio: StudioNames, v: { date: string; link: string }): string {
-  return say(studio, `your visit on ${formatStudioDate(v.date)} is cancelled. Book again anytime: ${v.link}`)
+export function cancelledByClientRecord(v: { date: string }): string {
+  return `Your visit on ${formatStudioDate(v.date)} is cancelled.`
 }
 
-export function cancelledByOwnerText(studio: StudioNames, v: { date: string; link: string }): string {
-  return say(
-    studio,
-    `sorry, ${studio.ownerName} has had to cancel your visit on ${formatStudioDate(v.date)}. Pick another day here: ${v.link}`
-  )
+export function cancelledByOwnerRecord(studio: StudioNames, v: { date: string }): string {
+  return `${studio.ownerName} has had to cancel your visit on ${formatStudioDate(v.date)}.`
 }
 
-export function memberConfirmationAskText(studio: StudioNames, v: { requesterName: string; link: string }): string {
-  return say(studio, `${v.requesterName} has asked to join and says you know each other. Is that right? ${v.link}`)
+export function requestApprovedRecord(): string {
+  return 'Welcome! You can book your first visit now.'
 }
 
-export function requestApprovedText(studio: StudioNames, v: { link: string }): string {
-  return say(studio, `welcome! You can book your first visit here: ${v.link}`)
-}
-
-export function requestDeclinedText(studio: StudioNames): string {
-  return say(studio, `thanks for your interest. ${studio.ownerName} isn't able to take new clients right now.`)
-}
-
-export function removedText(studio: StudioNames): string {
-  return say(studio, 'your account has been closed and upcoming visits cancelled. Thanks for coming in.')
-}
-
-export function bookingPausedText(studio: StudioNames): string {
-  return say(
-    studio,
-    `we missed you today. Booking is paused for now — message ${studio.ownerName} in the app to sort it out.`
-  )
-}
-
-/**
- * Yoyo replied and the client has no device to push to (ADR 0093). Not the
- * reply itself: a text is a nudge to open the thread, and it keeps message
- * bodies out of SMS (and out of the A2P campaign's sample set).
- */
-export function messageReplyText(studio: StudioNames, v: { link: string }): string {
-  return say(studio, `${studio.ownerName} replied to your message. ${v.link}`)
-}
-
-/**
- * Yoyo's text when she has no device for the 18:00 push (ADR 0100). Worded
- * for a text: there is nothing to tap, and it says where to mark it.
- */
-export function unpaidNudgeText(studio: StudioNames, v: { clientName: string; count: number }): string {
-  const { who, it } = unpaidWho(v)
-  return say(studio, `did ${who} pay today? If so, mark ${it} paid in the app.`)
-}
-
-/**
- * Yoyo's evening briefing as a text, when she has no device for the push
- * (ADR 0102). Worded for a text: it says where the briefing is rather than
- * leaving "1 note." hanging, and never carries the notes or the summary.
- */
-export function briefingText(studio: StudioNames, v: { visit: BriefingVisit | null; notes: number }): string {
-  if (!v.visit) return say(studio, 'no one booked tomorrow.')
-  const where = v.notes === 0 ? 'Your briefing is in the app.' : `Your briefing and ${noteCount(v.notes)} are in the app.`
-  return say(
-    studio,
-    `tomorrow, ${firstName(v.visit.clientName)} at ${formatTime(v.visit.startMinute)} — ${v.visit.serviceName}. ${where}`
-  )
-}
-
-/**
- * Yoyo's request-card text when she has no device for the push (architecture
- * §9, ADR 0108). Worded for a text: nothing to tap, it says where to decide.
- * Like the push, never the request's answers or the AI's notes.
- */
-export function requestCardText(
-  studio: StudioNames,
-  v: { requesterName: string; confirmed: number; asked: number }
-): string {
-  return say(studio, `new request from ${v.requesterName} — ${v.confirmed} of ${v.asked} confirmed. Decide in the app.`)
+export function bookingPausedRecord(studio: StudioNames): string {
+  return `We missed you today. Booking is paused for now — message ${studio.ownerName} to sort it out.`
 }
 
 // ---- Push (ux-design §6.2) --------------------------------------------------
@@ -211,8 +132,7 @@ export function unpaidNudgePush(v: { clientName: string; count: number }): PushC
 
 /**
  * Never the address (lock screen). It points at the app, where the address
- * window opens at the same hour as this push (ADR 0110), so it reads the same
- * whatever happened to the reminder text.
+ * window opens at the same hour as this push (ADR 0110).
  */
 export function reminderPush(_studio: StudioNames, v: { startMinute: number; serviceName: string }): PushCopy {
   return { title: 'See you tomorrow', body: `${formatTime(v.startMinute)} · ${v.serviceName}. The address is in the app.` }
@@ -226,13 +146,37 @@ export function memberAskPush(v: { requesterName: string }): PushCopy {
   return { title: 'Quick question', body: `Does ${v.requesterName} know you? Tap to answer.` }
 }
 
-/**
- * Not in ux-design §6.2, which has the cancellation text but no push for it;
- * §4.10 routes this push to the Visit tab, so it needs words. Mirrors the text.
- */
 export function cancelledByOwnerPush(studio: StudioNames, v: { date: string }): PushCopy {
   return {
     title: 'Visit cancelled',
     body: `${studio.ownerName} has had to cancel your visit on ${formatStudioDate(v.date)}. Tap to pick another day.`,
+  }
+}
+
+export function bookingConfirmedPush(v: { date: string; startMinute: number; serviceName: string }): PushCopy {
+  return { title: "You're booked", body: `${formatStudioDate(v.date)}, ${formatTime(v.startMinute)} · ${v.serviceName}` }
+}
+
+export function bookingChangedPush(v: { date: string; startMinute: number }): PushCopy {
+  return { title: 'Visit moved', body: `Now ${formatStudioDate(v.date)}, ${formatTime(v.startMinute)}. See you then!` }
+}
+
+export function cancelledByClientPush(v: { date: string }): PushCopy {
+  return { title: 'Visit cancelled', body: `Your visit on ${formatStudioDate(v.date)} is cancelled. Book again anytime.` }
+}
+
+export function bookingPausedPush(studio: StudioNames): PushCopy {
+  return { title: 'Booking paused', body: `We missed you today. Message ${studio.ownerName} to sort it out.` }
+}
+
+export function requestApprovedPush(): PushCopy {
+  return { title: 'Welcome!', body: 'You can book your first visit now.' }
+}
+
+/** To someone never admitted: no thread, so no record line; the stage screen is their record (ADR 0110). */
+export function requestDeclinedPush(studio: StudioNames): PushCopy {
+  return {
+    title: studio.studioName,
+    body: `Thanks for your interest. ${studio.ownerName} isn't able to take new clients right now.`,
   }
 }

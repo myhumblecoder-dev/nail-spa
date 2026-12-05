@@ -19,7 +19,7 @@ const admitted = { status: 'ACTIVE', termsVersion: 1 }
 const yoyo = { id: 'persona_owner', role: 'OWNER', ...admitted }
 const mia = { id: 'persona_l2', role: 'CLIENT', ...admitted }
 
-const reply = { id: 'msg_reply', body: 'Of course!', fromOwner: true, createdAt: '2026-12-01T15:00:00.000Z', readAt: null }
+const reply = { id: 'msg_reply', body: 'Of course!', fromOwner: true, system: false, createdAt: '2026-12-01T15:00:00.000Z', readAt: null }
 const thread = { client: { id: 'persona_l1', name: 'Kara Lee', canReply: true }, messages: [reply], hasMore: false }
 
 const ctx = (clientId: string) => ({ params: Promise.resolve({ clientId }) })

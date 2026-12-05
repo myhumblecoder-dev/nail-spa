@@ -39,20 +39,12 @@ const mia = {
   ],
 }
 
-let committed: boolean
-let sentBeforeCommit: boolean
 
 beforeEach(() => {
   vi.resetAllMocks()
   vi.stubEnv('IDENTITY_HMAC_KEY', 'test-identity-key')
-  committed = false
-  sentBeforeCommit = false
   db.settings.upsert.mockResolvedValue({ timezone: 'America/New_York' } as never)
-  db.$transaction.mockImplementation((async (fn: (tx: typeof prisma) => Promise<unknown>) => {
-    const result = await fn(prisma)
-    committed = true
-    return result
-  }) as never)
+  db.$transaction.mockImplementation((async (fn: (tx: typeof prisma) => Promise<unknown>) => fn(prisma)) as never)
   db.$queryRaw.mockResolvedValue([] as never)
   db.user.findUnique.mockResolvedValue(mia as never)
   db.user.update.mockImplementation((async ({ data }: { data: Record<string, unknown> }) => ({ id: mia.id, ...data })) as never)
@@ -60,10 +52,6 @@ beforeEach(() => {
   db.deviceToken.deleteMany.mockResolvedValue({ count: 1 } as never)
   db.blockedIdentity.createMany.mockResolvedValue({ count: 5 } as never)
   vi.mocked(cancelForRemoval).mockResolvedValue([{ id: 'bk_mia_plus3', date: '2026-12-04' }])
-  vi.mocked(notify).mockImplementation((async () => {
-    if (!committed) sentBeforeCommit = true
-    return { status: 'sent', channels: ['sms'] }
-  }) as never)
 })
 
 function lockQuery(): string {
@@ -166,11 +154,10 @@ describe('removeClient', () => {
     expect(select).not.toHaveProperty('phone')
   })
 
-  it('sends the one neutral "account closed" text, keyed by the member, after the commit', async () => {
-    await removeClient('persona_l2', AT)
-    expect(notify).toHaveBeenCalledTimes(1)
-    expect(notify).toHaveBeenCalledWith('persona_l2', 'removed', { key: 'removed:persona_l2', data: {} })
-    expect(sentBeforeCommit).toBe(false)
+  it('sends nothing: their devices are gone and they have no thread; the stage screen is their record (ADR 0110)', async () => {
+    const result = await removeClient('persona_l2', AT)
+    expect(result).toMatchObject({ ok: true })
+    expect(notify).not.toHaveBeenCalled()
   })
 
   it('touches no one else: not the inviter, not their invitees', async () => {
@@ -218,11 +205,4 @@ describe('removeClient', () => {
     expect(notify).not.toHaveBeenCalled()
   })
 
-  it('a failed text does not undo the removal', async () => {
-    vi.mocked(notify).mockRejectedValue(new Error('twilio down'))
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const result = await removeClient('persona_l2', AT)
-    expect(result).toMatchObject({ ok: true })
-    spy.mockRestore()
-  })
 })

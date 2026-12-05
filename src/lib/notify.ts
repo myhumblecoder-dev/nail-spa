@@ -1,70 +1,70 @@
-// The one place that sends a text or a push (architecture §9). It decides the
-// channels per event, builds the words from copy.ts, claims the Notice key
-// (ADR 0055) and sends through the provider seams (ADR 0056).
+// The one place that sends a notice (architecture §9). It decides the channels
+// per event, builds the words from copy.ts, claims the Notice key (ADR 0055)
+// and sends through the provider seams (ADR 0056).
 //
-// Channels per event (architecture §9, ux-design §4.10 and §6):
+// Every notice is an APNs push plus, for a client, an in-app record: a system
+// line in their thread with Yoyo (ADR 0110, Q7). There are no texts.
 //
-// | Event                        | To     | Text       | Push | Route                     |
-// |------------------------------|--------|------------|------|---------------------------|
-// | booking_confirmed            | client | yes        | -    | -                         |
-// | booking_changed              | client | yes        | -    | -                         |
-// | reminder                     | client | yes        | yes  | /bookings/<id>            |
-// | booking_cancelled_by_client  | client | yes        | -    | -                         |
-// | booking_cancelled_by_owner   | client | yes        | yes  | /bookings/<id>            |
-// | member_confirmation_ask      | client | yes        | yes  | /confirmations/<id>       |
-// | request_approved             | client | yes        | -    | -                         |
-// | request_declined             | client | yes        | -    | -                         |
-// | removed                      | client | yes        | -    | -                         |
-// | booking_paused               | client | yes        | -    | -                         |
-// | message_from_owner           | client | if no push | yes  | /messages                 |
-// | owner_request_card           | owner  | if no push | yes  | /owner/requests/<id>      |
-// | owner_new_member             | owner  | -          | yes  | /owner/today              |
-// | owner_new_booking            | owner  | -          | yes  | /owner/calendar/<date>    |
-// | owner_booking_moved          | owner  | -          | yes  | /owner/calendar/<date>    |
-// | owner_booking_cancelled      | owner  | -          | yes  | /owner/calendar/<date>    |
-// | owner_new_message            | owner  | -          | yes  | /owner/threads/<clientId> |
-// | owner_briefing               | owner  | if no push | yes  | /owner/briefing/<date>    |
-// | owner_unpaid_nudge           | owner  | if no push | yes  | /owner/today              |
+// | Event                        | To     | Push | Record             | Route                     |
+// |------------------------------|--------|------|--------------------|---------------------------|
+// | booking_confirmed            | client | yes  | yes                | /bookings/<id>            |
+// | booking_changed              | client | yes  | yes                | /bookings/<id>            |
+// | reminder                     | client | yes  | yes                | /bookings/<id>            |
+// | booking_cancelled_by_client  | client | yes  | yes                | /bookings/<id>            |
+// | booking_cancelled_by_owner   | client | yes  | yes                | /bookings/<id>            |
+// | booking_paused               | client | yes  | yes                | /messages                 |
+// | request_approved             | client | yes  | yes                | /messages                 |
+// | member_confirmation_ask      | client | yes  | - (the Visit card) | /confirmations/<id>       |
+// | request_declined             | client | yes  | - (stage screen)   | /messages                 |
+// | message_from_owner           | client | yes  | - (the message)    | /messages                 |
+// | owner_request_card           | owner  | yes  | -                  | /owner/requests/<id>      |
+// | owner_new_member             | owner  | yes  | -                  | /owner/today              |
+// | owner_new_booking            | owner  | yes  | -                  | /owner/calendar/<date>    |
+// | owner_booking_moved          | owner  | yes  | -                  | /owner/calendar/<date>    |
+// | owner_booking_cancelled      | owner  | yes  | -                  | /owner/calendar/<date>    |
+// | owner_new_message            | owner  | yes  | -                  | /owner/threads/<clientId> |
+// | owner_briefing               | owner  | yes  | -                  | /owner/briefing/<date>    |
+// | owner_unpaid_nudge           | owner  | yes  | -                  | /owner/today              |
 //
-// There is no invite text: the inviter shares the link themselves (ADR 0110),
-// so every recipient is a user id.
+// There is no `removed` notice: removal deletes the person's devices and they
+// have no thread; the stage screen is their record. There is no invite
+// notice: the inviter shares the link.
 //
-// A text goes only to a phone that has not replied STOP (`smsOptedOutAt`); a
-// push goes to every device token the user has. The App Review demo account
-// is never texted, and owner alerts about it are skipped. A notice that has no
-// channel left is skipped without claiming its key, so it can still go out
-// later.
+// A push goes to every device token the user has. A record line goes only to
+// an ACTIVE client: a requester, a removed or a deleted person has no thread.
+// Owner alerts about the App Review demo account are skipped. A notice with no
+// channel left (no device and no record) is skipped without claiming its key,
+// so it can still go out later.
 //
 // Retries (ADR 0075): a notice is `sent` only when every channel it owes got
-// through, or was settled: a text Twilio refuses with 21610 (the number
-// replied STOP) is recorded as `smsOptedOutAt` and is not owed again, so it
-// alone never fails the notice (lastError "opted_out", ADR 0104). Otherwise
-// it is `failed` and its channel narrowed to what is still owed, so calling
-// notify again with the same key sends only that. Inline
-// sends (confirmation, Yoyo's approve/decline text) are attempted once
-// and a failure stays visible in the ledger; scheduled jobs retry by
-// re-running their due job. The member ask and the cron's decline text are
-// also re-sent by the tick while still owed (jobs.ts, ADR 0098).
+// through. Otherwise it is `failed` and its channel narrowed to what is still
+// owed, so calling notify again with the same key sends only that: a retry
+// never writes a second line (and `Message.noticeKey` is unique besides) or
+// repeats a push that worked. Inline sends are attempted once and a failure
+// stays visible in the ledger; scheduled jobs retry by re-running their due
+// job. The member ask and the cron's decline are also re-sent by the tick
+// while still owed (jobs.ts, ADR 0098).
 
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { getSettings } from '@/lib/settings'
 import { claim, markFailed, markSent, type NoticeChannel } from '@/lib/notices'
 import { getProviders, type PushMessage } from '@/lib/providers'
-import { appRoute, isAppRoute, link, webPath } from '@/lib/links'
+import { lockLiveUser } from '@/lib/liveUser'
+import { appRoute, isAppRoute } from '@/lib/links'
 import * as copy from '@/lib/copy'
-import type { BriefingVisit, PushCopy, StudioWithAddress } from '@/lib/copy'
+import type { BriefingVisit, PushCopy, StudioNames } from '@/lib/copy'
 
 export type EventData = {
   booking_confirmed: { bookingId: string; date: string; startMinute: number; serviceName: string; priceCents: number }
-  booking_changed: { date: string; startMinute: number }
+  booking_changed: { bookingId: string; date: string; startMinute: number }
   reminder: { bookingId: string; startMinute: number; serviceName: string }
-  booking_cancelled_by_client: { date: string }
+  booking_cancelled_by_client: { bookingId: string; date: string }
   booking_cancelled_by_owner: { bookingId: string; date: string }
   member_confirmation_ask: { confirmationId: string; requesterName: string }
   request_approved: Record<string, never>
   request_declined: Record<string, never>
-  removed: Record<string, never>
   booking_paused: Record<string, never>
   message_from_owner: { text: string }
   owner_request_card: { requestId: string; requesterName: string; confirmed: number; asked: number }
@@ -80,139 +80,111 @@ export type EventData = {
 
 export type NotifyEvent = keyof EventData
 
-/** What the push's words may depend on: whether the client has this notice's text. */
-export type PushContext = { textDelivered: boolean }
-
+// Builders get the studio's names only, never the address (copy.ts).
 type EventSpec<D> = {
-  /** true: always (unless opted out). 'fallback': only when there is no device to push to. */
-  sms: boolean | 'fallback'
-  push: boolean
-  text?: (studio: StudioWithAddress, data: D) => string
-  /** Built after the text attempt, so it can say whether the text arrived. No event's words use that since ADR 0110; it goes with SMS. */
-  pushCopy?: (studio: StudioWithAddress, data: D, ctx: PushContext) => PushCopy
-  route?: (data: D) => string
+  push: (studio: StudioNames, data: D) => PushCopy
+  route: (data: D) => string
+  /** The client's in-app record line. Absent: the event leaves none. */
+  record?: (studio: StudioNames, data: D) => string
   /** The client an owner alert is about, for the demo-account skip. */
   aboutClient?: (data: D) => string
 }
 
-const ownerPush = <D>(
-  pushCopy: (studio: StudioWithAddress, data: D) => PushCopy,
-  route: (data: D) => string,
-  opts: {
-    /** Text Yoyo in these words when she has no device. A text has nothing to tap, so never the push's words. */
-    smsFallback?: (studio: StudioWithAddress, data: D) => string
-    aboutClient?: (data: D) => string
-  } = {}
-): EventSpec<D> => ({
-  sms: opts.smsFallback ? 'fallback' : false,
-  push: true,
-  pushCopy,
-  route,
-  aboutClient: opts.aboutClient,
-  text: opts.smsFallback,
-})
-
-const textOnly = <D>(text: (studio: StudioWithAddress, data: D) => string): EventSpec<D> => ({
-  sms: true,
-  push: false,
-  text,
-})
-
 export const EVENTS: { [E in NotifyEvent]: EventSpec<EventData[E]> } = {
-  booking_confirmed: textOnly((s, d) =>
-    copy.bookingConfirmationText(s, { ...d, link: link(webPath.booking(d.bookingId)) })
-  ),
-  booking_changed: textOnly((s, d) => copy.bookingChangedText(s, d)),
+  booking_confirmed: {
+    push: (_s, d) => copy.bookingConfirmedPush(d),
+    record: (_s, d) => copy.bookingConfirmedRecord(d),
+    route: (d) => appRoute.booking(d.bookingId),
+  },
+  booking_changed: {
+    push: (_s, d) => copy.bookingChangedPush(d),
+    record: (_s, d) => copy.bookingChangedRecord(d),
+    route: (d) => appRoute.booking(d.bookingId),
+  },
   reminder: {
-    sms: true,
-    push: true,
-    // The only builder handed the address (until SMS goes, ADR 0110).
-    text: (s, d) => copy.reminderText(s, { ...d, link: link(webPath.booking(d.bookingId)) }),
-    pushCopy: (s, d) => copy.reminderPush(s, d),
+    push: (s, d) => copy.reminderPush(s, d),
+    record: (_s, d) => copy.reminderRecord(d),
     route: (d) => appRoute.booking(d.bookingId),
   },
-  booking_cancelled_by_client: textOnly((s, d) => copy.cancelledByClientText(s, { date: d.date, link: link(webPath.book) })),
+  booking_cancelled_by_client: {
+    push: (_s, d) => copy.cancelledByClientPush(d),
+    record: (_s, d) => copy.cancelledByClientRecord(d),
+    route: (d) => appRoute.booking(d.bookingId),
+  },
   booking_cancelled_by_owner: {
-    sms: true,
-    push: true,
-    text: (s, d) => copy.cancelledByOwnerText(s, { date: d.date, link: link(webPath.book) }),
-    pushCopy: (s, d) => copy.cancelledByOwnerPush(s, d),
+    push: (s, d) => copy.cancelledByOwnerPush(s, d),
+    record: (s, d) => copy.cancelledByOwnerRecord(s, d),
     route: (d) => appRoute.booking(d.bookingId),
   },
-  member_confirmation_ask: {
-    sms: true,
-    push: true,
-    text: (s, d) =>
-      copy.memberConfirmationAskText(s, {
-        requesterName: d.requesterName,
-        link: link(webPath.memberConfirmation(d.confirmationId)),
-      }),
-    pushCopy: (_s, d) => copy.memberAskPush(d),
-    route: (d) => appRoute.confirmation(d.confirmationId),
-  },
-  request_approved: textOnly((s) => copy.requestApprovedText(s, { link: link(webPath.book) })),
-  request_declined: textOnly((s) => copy.requestDeclinedText(s)),
-  removed: textOnly((s) => copy.removedText(s)),
-  booking_paused: textOnly((s) => copy.bookingPausedText(s)),
-  message_from_owner: {
-    // A client with no device registered would otherwise never hear back
-    // (ADR 0093).
-    sms: 'fallback',
-    push: true,
-    text: (s) => copy.messageReplyText(s, { link: link(webPath.messages) }),
-    pushCopy: (s, d) => copy.messageFromOwnerPush(s, d),
+  booking_paused: {
+    push: (s) => copy.bookingPausedPush(s),
+    record: (s) => copy.bookingPausedRecord(s),
     route: () => appRoute.messages,
   },
-  owner_request_card: ownerPush(
-    (_s, d) => copy.requestCardPush(d),
-    (d) => appRoute.ownerRequest(d.requestId),
-    // Its own words, as the briefing and the unpaid nudge have (ADR 0108).
-    { smsFallback: (s, d) => copy.requestCardText(s, d) }
-  ),
-  // Push only, no text fallback and no in-app record (ADR 0110): Today is
-  // her record. Skipped when the new member is the App Review account.
-  owner_new_member: ownerPush(
-    (_s, d) => copy.newMemberPush(d),
-    () => appRoute.ownerToday,
-    { aboutClient: (d) => d.memberId }
-  ),
-  owner_new_booking: ownerPush(
-    (_s, d) => copy.newBookingPush(d),
-    (d) => appRoute.ownerCalendar(d.date),
-    { aboutClient: (d) => d.clientId }
-  ),
-  owner_booking_moved: ownerPush(
-    (_s, d) => copy.bookingMovedPush(d),
-    (d) => appRoute.ownerCalendar(d.date),
-    { aboutClient: (d) => d.clientId }
-  ),
-  owner_booking_cancelled: ownerPush(
-    (_s, d) => copy.ownerCancellationPush(d),
-    (d) => appRoute.ownerCalendar(d.date),
-    { aboutClient: (d) => d.clientId }
-  ),
-  owner_new_message: ownerPush(
-    (_s, d) => copy.ownerMessagePush(d),
-    (d) => appRoute.ownerThread(d.clientId),
-    { aboutClient: (d) => d.clientId }
-  ),
-  owner_briefing: ownerPush(
-    (_s, d) => copy.briefingPush(d),
-    (d) => appRoute.ownerBriefing(d.date),
-    // A text has nothing to open: its own words say the briefing is in the
-    // app, rather than the push's bare "1 note." (ADR 0102).
-    { smsFallback: (s, d) => copy.briefingText(s, d) }
-  ),
-  owner_unpaid_nudge: ownerPush(
-    (_s, d) => copy.unpaidNudgePush(d),
-    () => appRoute.ownerToday,
-    // Without a device Yoyo would never hear about it; the push's "Tap to
-    // mark it" makes no sense in a text, so it has its own words (ADR 0100).
-    { smsFallback: (s, d) => copy.unpaidNudgeText(s, d), aboutClient: (d) => d.clientId }
-  ),
+  // Its lasting record is the "Quick question" card on Visit.
+  member_confirmation_ask: {
+    push: (_s, d) => copy.memberAskPush(d),
+    route: (d) => appRoute.confirmation(d.confirmationId),
+  },
+  request_approved: {
+    push: () => copy.requestApprovedPush(),
+    record: () => copy.requestApprovedRecord(),
+    route: () => appRoute.messages,
+  },
+  // Never admitted, so no thread: the stage screen is the record. The app
+  // holds the route until the stage is active, so it opens on that screen.
+  request_declined: {
+    push: (s) => copy.requestDeclinedPush(s),
+    route: () => appRoute.messages,
+  },
+  // The message is its own record.
+  message_from_owner: {
+    push: (s, d) => copy.messageFromOwnerPush(s, d),
+    route: () => appRoute.messages,
+  },
+  // Owner alerts are push only (ADR 0110): her own screens are her record.
+  owner_request_card: {
+    push: (_s, d) => copy.requestCardPush(d),
+    route: (d) => appRoute.ownerRequest(d.requestId),
+  },
+  owner_new_member: {
+    push: (_s, d) => copy.newMemberPush(d),
+    route: () => appRoute.ownerToday,
+    aboutClient: (d) => d.memberId,
+  },
+  owner_new_booking: {
+    push: (_s, d) => copy.newBookingPush(d),
+    route: (d) => appRoute.ownerCalendar(d.date),
+    aboutClient: (d) => d.clientId,
+  },
+  owner_booking_moved: {
+    push: (_s, d) => copy.bookingMovedPush(d),
+    route: (d) => appRoute.ownerCalendar(d.date),
+    aboutClient: (d) => d.clientId,
+  },
+  owner_booking_cancelled: {
+    push: (_s, d) => copy.ownerCancellationPush(d),
+    route: (d) => appRoute.ownerCalendar(d.date),
+    aboutClient: (d) => d.clientId,
+  },
+  owner_new_message: {
+    push: (_s, d) => copy.ownerMessagePush(d),
+    route: (d) => appRoute.ownerThread(d.clientId),
+    aboutClient: (d) => d.clientId,
+  },
+  owner_briefing: {
+    push: (_s, d) => copy.briefingPush(d),
+    route: (d) => appRoute.ownerBriefing(d.date),
+  },
+  owner_unpaid_nudge: {
+    push: (_s, d) => copy.unpaidNudgePush(d),
+    route: () => appRoute.ownerToday,
+    aboutClient: (d) => d.clientId,
+  },
 }
 
-export type Channel = 'sms' | 'push'
+/** `record`: the system line in the client's thread. Always written before the push. */
+export type Channel = 'record' | 'push'
 export type SkipReason = 'duplicate' | 'no_channel' | 'no_recipient' | 'demo'
 export type NotifyResult =
   | { status: 'sent'; channels: Channel[] }
@@ -225,17 +197,15 @@ export type Recipient = string
 
 const recipientSelect = {
   id: true,
-  phone: true,
-  smsOptedOutAt: true,
-  isDemo: true,
+  role: true,
+  status: true,
   deviceTokens: { select: { token: true, apnsEnv: true } },
 } as const
 
 type Target = {
   userId: string
-  phone: string | null
-  smsOptedOutAt: Date | null
-  isDemo: boolean
+  /** An ACTIVE client: the only kind of person with a thread to write in. */
+  hasThread: boolean
   devices: { token: string; apnsEnv: string }[]
 }
 
@@ -244,9 +214,7 @@ async function resolve(to: Recipient): Promise<Target | null> {
   return (
     user && {
       userId: user.id,
-      phone: user.phone,
-      smsOptedOutAt: user.smsOptedOutAt,
-      isDemo: user.isDemo,
+      hasThread: user.role === 'CLIENT' && user.status === 'ACTIVE',
       devices: user.deviceTokens,
     }
   )
@@ -254,6 +222,19 @@ async function resolve(to: Recipient): Promise<Target | null> {
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** The record goes first: it is the one every client gets, device or not. */
+const CHANNEL_ORDER: Channel[] = ['record', 'push']
+
+/**
+ * What a claimed Notice row owes, record first. A row written before ADR 0110
+ * may owe `sms`: the client's record line is what replaces the text. Anything
+ * else unknown is kept, so it is reported unreachable rather than dropped.
+ */
+function owedChannels(stored: string): string[] {
+  const owed = new Set(stored.split('+').map((c) => (c === 'sms' ? 'record' : c)))
+  return [...CHANNEL_ORDER.filter((c) => owed.delete(c)), ...owed].filter((c) => c !== '')
 }
 
 /**
@@ -278,24 +259,17 @@ export async function notify<E extends NotifyEvent>(
   const target = await resolve(to)
   if (!target) return { status: 'skipped', reason: 'no_recipient' }
 
-  // The App Review account's number is never texted; its pushes are fine.
-  const canText = target.phone !== null && target.smsOptedOutAt === null && !target.isDemo
-  const push = spec.push && target.devices.length > 0
-  const text = canText && (spec.sms === true || (spec.sms === 'fallback' && !push))
-  const channels: Channel[] = [...(text ? (['sms'] as const) : []), ...(push ? (['push'] as const) : [])]
-  if (channels.length === 0) return { status: 'skipped', reason: target.isDemo ? 'demo' : 'no_channel' }
+  const record = spec.record !== undefined && target.hasThread
+  const push = target.devices.length > 0
+  const channels = CHANNEL_ORDER.filter((c) => (c === 'record' ? record : push))
+  if (channels.length === 0) return { status: 'skipped', reason: 'no_channel' }
 
   // Words and route are built before the claim, so a bug here throws without
   // stranding a claimed key that would block the real send.
   const studio = await getSettings()
-  const body = text ? spec.text!(studio, data) : null
-  // Both wordings of the push are built (and checked) now; which one goes is
-  // decided after the text attempt below.
-  const pushFor = (ctx: PushContext): PushMessage => ({ ...spec.pushCopy!(studio, data, ctx), route: spec.route!(data) })
-  const pushMessages = push ? { withText: pushFor({ textDelivered: true }), withoutText: pushFor({ textDelivered: false }) } : null
-  for (const m of pushMessages ? [pushMessages.withText, pushMessages.withoutText] : []) {
-    if (!isAppRoute(m.route)) throw new Error(`${event}: push route ${m.route} is not in the route table`)
-  }
+  const line = record ? spec.record!(studio, data) : null
+  const message: PushMessage = { ...spec.push(studio, data), route: spec.route(data) }
+  if (!isAppRoute(message.route)) throw new Error(`${event}: push route ${message.route} is not in the route table`)
 
   const notice = await claim(key, channels.join('+') as NoticeChannel)
   if (!notice) return { status: 'skipped', reason: 'duplicate' }
@@ -303,71 +277,69 @@ export async function notify<E extends NotifyEvent>(
   // A fresh claim owes every channel above. A re-claimed failed row owes only
   // the channels that did not get through last time (ADR 0075), so a retry
   // never repeats the one that worked.
-  // The text always goes first, so the push can be worded knowing whether it arrived.
-  const owed = (notice.channel.split('+') as Channel[]).sort((a, b) => (a === b ? 0 : a === 'sms' ? -1 : 1))
+  const owed = owedChannels(notice.channel)
   const errors: string[] = []
   const delivered: Channel[] = []
-  const undelivered: Channel[] = []
-  // Settled without delivery: the text to a number that has just replied STOP.
-  let optedOut = false
+  const undelivered: string[] = []
 
   for (const channel of owed) {
-    if (!channels.includes(channel)) {
-      // Owed, but no longer possible (opted out, device gone): never send a
-      // different channel instead.
+    if (!channels.includes(channel as Channel)) {
+      // Owed, but no longer possible (device gone, no longer a client): never
+      // send a different channel instead.
       errors.push(`${channel}: no longer reachable`)
       undelivered.push(channel)
       continue
     }
-    if (channel === 'sms') {
-      const outcome = await sendSms(target, body!, key, errors)
-      if (outcome === 'opted_out') optedOut = true
-      else (outcome === 'delivered' ? delivered : undelivered).push(channel)
-      continue
-    }
-    // The client has this notice's text if it went out just now, or on an
-    // earlier attempt: a re-claimed row that no longer owes the text, for a
-    // number that can still be texted. (One that opted out since is not
-    // assumed to have it.)
-    const textDelivered = delivered.includes('sms') || (notice.attempts > 0 && canText && !owed.includes('sms'))
-    const message = textDelivered ? pushMessages!.withText : pushMessages!.withoutText
-    const ok = await sendPushes(target, message, errors)
-    ;(ok ? delivered : undelivered).push(channel)
+    const ok =
+      channel === 'record'
+        ? await writeRecord(target.userId, key, line!, errors)
+        : await sendPushes(target, message, errors)
+    if (ok) delivered.push(channel as Channel)
+    else undelivered.push(channel)
   }
 
-  if (undelivered.length === 0) {
-    await markSent(notice.id, optedOut ? 'opted_out' : undefined)
+  // Never `sent` with nothing delivered: a row that owed nothing we can send
+  // stays failed and visible in the ledger.
+  if (undelivered.length === 0 && delivered.length > 0) {
+    await markSent(notice.id)
     return { status: 'sent', channels: delivered }
   }
-  const error = errors.join('; ')
-  await markFailed(notice.id, error, undelivered.join('+') as NoticeChannel)
-  return { status: 'failed', channels: owed, delivered, error }
+  const error = errors.join('; ') || 'nothing owed'
+  await markFailed(notice.id, error, (undelivered.join('+') || undefined) as NoticeChannel | undefined)
+  return { status: 'failed', channels: owed as Channel[], delivered, error }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
 }
 
 /**
- * `opted_out`: Twilio said the number replied STOP (21610). Recorded on the
- * user so later texts are skipped; the text is settled, not owed, because a
- * retry could never deliver it (ADR 0104).
+ * The in-app record: one system line in the client's thread, keyed by the
+ * notice. Under a share lock on the user (lockLiveUser), so a line cannot land
+ * after an account deletion's wipe or a removal: whether they are still an
+ * ACTIVE client is read again under that lock. A line already under this key (P2002) was
+ * written by an earlier attempt: delivered, never a second line.
  */
-async function sendSms(
-  target: Target,
-  body: string,
-  key: string,
-  errors: string[]
-): Promise<'delivered' | 'failed' | 'opted_out'> {
+async function writeRecord(clientId: string, key: string, body: string, errors: string[]): Promise<boolean> {
   try {
-    const result = await getProviders().sms.sendText(target.phone!, body, key)
-    if (result.optedOut) {
-      await prisma.user.update({ where: { id: target.userId }, data: { smsOptedOutAt: now() } })
-      errors.push('sms: opted_out')
-      return 'opted_out'
-    }
-    if (result.ok) return 'delivered'
-    errors.push(`sms: ${result.error ?? 'failed'}`)
+    const written = await prisma.$transaction(async (tx) => {
+      if (!(await lockLiveUser(tx, clientId))) return false
+      // Read again under the lock: a removal holds the row FOR NO KEY UPDATE,
+      // so once it commits this sees REMOVED and writes nothing.
+      const user = await tx.user.findUnique({ where: { id: clientId }, select: { role: true, status: true } })
+      if (user?.role !== 'CLIENT' || user.status !== 'ACTIVE') return false
+      await tx.message.create({
+        data: { clientId, fromOwner: true, system: true, noticeKey: key, body, createdAt: now() },
+      })
+      return true
+    })
+    if (!written) errors.push('record: no longer reachable')
+    return written
   } catch (error) {
-    errors.push(`sms: ${errorText(error)}`)
+    if (isUniqueViolation(error)) return true
+    errors.push(`record: ${errorText(error)}`)
+    return false
   }
-  return 'failed'
 }
 
 /** Delivered when any of the user's devices took it. */

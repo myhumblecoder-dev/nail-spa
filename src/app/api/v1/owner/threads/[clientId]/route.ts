@@ -22,9 +22,9 @@ export async function GET(request: Request, ctx: RouteContext<'/api/v1/owner/thr
 }
 
 /**
- * Yoyo's reply `{body}` → `201 {message}`; the client gets a push, or a text
- * when they have no device (ADR 0093). A removed or deleted client's thread is
- * read-only: `409 client_inactive`.
+ * Yoyo's reply `{body}` → `201 {message}`; the client gets a push when they
+ * have a device, and the reply itself is in their thread either way (ADR 0110).
+ * A removed or deleted client's thread is read-only: `409 client_inactive`.
  */
 export async function POST(request: Request, ctx: RouteContext<'/api/v1/owner/threads/[clientId]'>) {
   const user = await requireOwner(request)
