@@ -3,6 +3,7 @@ import { selectProviders } from './index'
 import { fakePush } from './fake/push'
 import { appleRevoke } from './appleRevoke'
 import { fakeAppleRevoke } from './fake/appleRevoke'
+import { apnsPush } from './apns'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -46,11 +47,17 @@ describe('selectProviders', () => {
     expect(() => selectProviders({ ...prod, PUSH_PROVIDER: 'fcm' })).toThrow(/PUSH_PROVIDER/)
   })
 
-  it('the real APNs provider is a stub that throws "not configured" when used', async () => {
+  it('the real push provider is APNs (S11.1), in production and when switched on locally', () => {
+    expect(selectProviders(prod).push).toBe(apnsPush)
+    expect(selectProviders({ ...dev, PUSH_PROVIDER: 'apns' }).push).toBe(apnsPush)
+  })
+
+  it('the real APNs provider without its variables answers not_configured on that send, and does not throw', async () => {
+    for (const name of ['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_PRIVATE_KEY', 'APNS_BUNDLE_ID']) vi.stubEnv(name, '')
     const p = selectProviders(prod)
     await expect(
       p.push.sendPush({ token: 't', apnsEnv: 'production' }, { title: 't', body: 'b', route: '/messages' })
-    ).rejects.toThrow(/not configured/)
+    ).resolves.toEqual({ ok: false, unregistered: false, error: 'not_configured' })
   })
 
   it('Apple token revocation is fake by default outside production, real in it (S12.1)', () => {

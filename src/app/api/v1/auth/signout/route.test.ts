@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { POST } from './route'
 import { authenticate, revokeSession, clearSessionCookie } from '@/lib/apiAuth'
+import { unregisterDeviceToken } from '@/lib/devices'
 
 vi.mock('@/lib/db', () => ({ prisma: { settings: { upsert: vi.fn() } } }))
 // hasSessionCookie stays real: whether a cookie was sent is the point here.
@@ -11,7 +12,14 @@ vi.mock('@/lib/apiAuth', async (importOriginal) => ({
   clearSessionCookie: vi.fn(),
 }))
 
+vi.mock('@/lib/devices', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/devices')>()),
+  unregisterDeviceToken: vi.fn(),
+}))
+
 const mockAuthenticate = vi.mocked(authenticate)
+const mockUnregister = vi.mocked(unregisterDeviceToken)
+const TOKEN = 'a1b2c3d4'.repeat(8)
 const mockRevoke = vi.mocked(revokeSession)
 const mockClear = vi.mocked(clearSessionCookie)
 
@@ -41,6 +49,39 @@ describe('POST /api/v1/auth/signout', () => {
     await expect(res.json()).resolves.toEqual({ ok: true })
     expect(mockRevoke).toHaveBeenCalledWith(request)
     expect(res.headers.get('set-cookie')).toBe('ns_session=; Max-Age=0')
+  })
+
+  it('deletes this phone\'s device token when the app sends it, so pushes for the old account stop (S11.1)', async () => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_l1' }, via: 'bearer' } as never)
+
+    const res = await POST(
+      new Request(`${APP_URL}/api/v1/auth/signout`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceToken: TOKEN.toUpperCase() }),
+      })
+    )
+
+    expect(res.status).toBe(200)
+    expect(mockUnregister).toHaveBeenCalledWith('persona_l1', TOKEN)
+    expect(mockRevoke).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['no body (the shipped app)', undefined],
+    ['an empty object', '{}'],
+    ['a token that is not one', JSON.stringify({ deviceToken: 'nope' })],
+    ['a body that is not JSON', 'nope'],
+  ])('signs out with %s and deletes no device', async (_label, body) => {
+    mockAuthenticate.mockResolvedValue({ user: { id: 'persona_l1' }, via: 'bearer' } as never)
+
+    const res = await POST(
+      new Request(`${APP_URL}/api/v1/auth/signout`, { method: 'POST', headers: { authorization: 'Bearer t' }, body })
+    )
+
+    expect(res.status).toBe(200)
+    expect(mockUnregister).not.toHaveBeenCalled()
+    expect(mockRevoke).toHaveBeenCalled()
   })
 
   it('works from the website with a matching Origin', async () => {

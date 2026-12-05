@@ -454,7 +454,7 @@ binds in full.
 | Method & path | Caller | Purpose |
 |---|---|---|
 | `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}`. Owner bootstrap (§2.4) runs here |
-| `POST /api/v1/auth/signout` | S | Delete this session (and clear the cookie, if one was sent) |
+| `POST /api/v1/auth/signout` | S | Delete this session (and clear the cookie, if one was sent). Optional `{deviceToken}`: also deletes that token if it is the caller's, so the phone stops getting this account's pushes; a missing or malformed one never refuses the sign-out |
 | `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, isDemo, bookingPaused, requestSentOn}` (`meDto`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`; `requestSentOn` is the studio date (`"YYYY-MM-DD"`) the caller's own join request was sent, for "Sent Mon 30 Nov", at `request_pending` only (a filtered request included, ADR 0037), else `null`). No phone field |
 | `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. The terms screen uses it when `me.name` is null (§2.3) |
 | `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1). `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked in `after()`, once the answer is sent, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
@@ -497,7 +497,8 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, system, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `system` (additive) marks an in-app record line (§9); `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden`; an account deleted while the post was in flight → `401 signed_out` |
-| `POST /api/v1/devices` / `DELETE` | S | Register/unregister APNs token `{token, apnsEnv}` (Roughly) |
+| `POST /api/v1/devices` | S | `{token, apnsEnv: "sandbox" \| "production"}` → `200 {ok: true}`. `token` is 32–200 hex characters, stored lower-cased. The token is bound to the caller, never to a user in the body, and moves off whoever had it ("phone wins"); `apnsEnv` picks the APNs host for every send to it ([ADR 0112](adrs/0112-apns-host-per-token-payload-contract-and-build-check.md)). `400 invalid_device`; an account deleted mid-request → `401 signed_out`. Not for removed members |
+| `DELETE /api/v1/devices` | S | `{token}` → `200 {ok: true}` whether or not a row went: deletes only the caller's own token. `400 invalid_device` |
 
 ### Owner (`/api/v1/owner/*`, all `requireOwner`)
 
@@ -1055,7 +1056,9 @@ refuses (exits non-zero, so the deployment is never promoted and the schema
 is untouched) when either of these is missing:
 
 - any of `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`, `APNS_BUNDLE_ID`,
-  the variables `src/lib/push.ts` reads: every notice is a push (§9);
+  the variables `src/lib/push.ts` reads (`APNS_ENV_VARS`; `push.test.ts`
+  fails if the script's copy drifts): every notice is a push (§9,
+  [ADR 0112](adrs/0112-apns-host-per-token-payload-contract-and-build-check.md));
 - **both** `OWNER_EMAIL` and `OWNER_APPLE_SUB`: with both blank, the owner
   bootstrap (§2.4) matches nobody and the studio has no owner.
 
@@ -1140,8 +1143,29 @@ and text fallback.
     "route": "/owner/requests/clx123" }
   ```
 
-  `sendPushNotification` gains a `route` (and optional `threadId`,
-  `collapseId`) argument. **Roughly has no tap routing** — no
+  `route` sits top level beside `aps`; `threadId` becomes `aps.thread-id`
+  and `collapseId` the `apns-collapse-id` header (dropped when over Apple's
+  64 bytes). One builder, `src/lib/providers/apnsPayload.ts`, serves the real
+  sender and the Simulator fake, so the Simulator sees what a phone would.
+  The payload never holds the address or anything but `aps` and `route`.
+- **The real sender** is `src/lib/providers/apns.ts` over `src/lib/push.ts`
+  (HTTP/2): an ES256 provider token signed with `dsaEncoding: 'ieee-p1363'`
+  and cached for 50 minutes (dropped early when Apple answers
+  `ExpiredProviderToken` or `InvalidProviderToken`); the host is chosen per
+  token from `DeviceToken.apnsEnv` (`sandbox` → `api.sandbox.push.apple.com`,
+  `production` → `api.push.apple.com`), never from a global variable; a
+  10-second timeout. A `410 Unregistered` comes back as `unregistered` and
+  `notify()` deletes that `DeviceToken`. The provider never throws: its
+  `error` is a short code safe for `Notice.lastError` (Apple's one-word
+  reason, the HTTP status, `not_configured`, `key_invalid`, `timeout`,
+  `network`), never a device token or the key, and neither is logged
+  ([ADR 0112](adrs/0112-apns-host-per-token-payload-contract-and-build-check.md)).
+- **Device registration:** the app sends `POST /api/v1/devices {token,
+  apnsEnv}` once it has a token (and on every launch: iOS may reissue it),
+  `DELETE /api/v1/devices {token}` when the person turns notifications off,
+  and `{deviceToken}` with sign-out so the phone stops getting the old
+  account's pushes (§4).
+- **Roughly has no tap routing** — no
   `UNUserNotificationCenterDelegate` at all, so every tap just opens the app.
   Here the iOS app sets a delegate at launch, and
   `userNotificationCenter(_:didReceive:)` hands `route` to the same `Router` that
@@ -1636,7 +1660,7 @@ model, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)).
 
 | Seam | Interface | Real | Fake (local default) |
 |---|---|---|---|
-| Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
+| Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` → `{ok, unregistered, error?}`, never throws | APNs (`providers/apns.ts` over `push.ts`, host per token) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing. The token `FAKE_PUSH_UNREGISTERED_TOKEN` (`dead` × 16) answers `410 Unregistered`, so the dead-token path runs locally |
 | Apple revoke | `revoke(authorizationCode, now)` → `{ok, error?}`, never throws | Apple's `/auth/token` + `/auth/revoke` (`providers/appleRevoke.ts`, `fetch`, client secret minted per call) | Dev outbox entry of kind `revoke`; the code `fail` answers `token_invalid_grant`, so the failure path runs locally |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
@@ -1655,8 +1679,14 @@ the module when the Node server starts, so a production server with a `fake`
 value refuses to start, while a leftover `SMS_PROVIDER` is ignored. The
 server never refuses to start over a missing variable: that would take down
 every route, including the ones the live app calls that never push. The
-production build checks the variables instead (§8.5), and each send refuses
-on its own when its variables are missing. A lint rule (`no-restricted-imports` in `eslint.config.mjs`) keeps
+production build checks the variables instead (§8.5), so a production
+deployment without the four `APNS_*` variables is never promoted. Where they
+are missing anyway (a local `PUSH_PROVIDER=apns`, or a variable removed after
+the build), the real push provider does not throw: each send answers
+`{ok: false, error: "not_configured"}` before any connection, and `notify()`
+records it in the Notice ledger as a failed push while the client's in-app
+record still goes out. The Apple revoke answers `not_configured` the same way
+(§8.4). A lint rule (`no-restricted-imports` in `eslint.config.mjs`) keeps
 `node:http2` out of everything but `src/lib/providers/**` and
 `src/lib/push.ts`, and `src/lib/noModel.test.ts` fails if any module imports
 a model SDK or writes `AiUsage`.

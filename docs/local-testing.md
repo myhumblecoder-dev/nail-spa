@@ -421,6 +421,20 @@ and the rest), so after a re-seed changing or cancelling Kara's visit
 notifies her again instead of being skipped as a duplicate (a re-seed also
 deletes the personas' messages, record lines included).
 
+To give a persona a **device**, register a token as them the way the app
+does (`POST /api/v1/devices`; any 32–200 hex characters). The token
+`dead` × 16 is the fake's dead phone: a push to it answers `410 Unregistered`,
+and `notify()` deletes its row, as it would for a deleted app:
+
+```bash
+signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
+K="authorization: Bearer $(signin persona_l1)"
+curl -s -X POST localhost:3000/api/v1/devices -H "$K" -H 'content-type: application/json' \
+  -d "{\"token\":\"$(printf 'ab%.0s' {1..32})\",\"apnsEnv\":\"sandbox\"}"   # {"ok":true}
+curl -s -X DELETE localhost:3000/api/v1/devices -H "$K" -H 'content-type: application/json' \
+  -d "{\"token\":\"$(printf 'ab%.0s' {1..32})\"}"                           # {"ok":true}
+```
+
 To make the **server** send something, through the real `notify()` (Notice
 ledger, copy, channels), post to the dev-only notify route. A `pnpm tsx` script
 calling `notify()` records in its own process's outbox, not the dev server's,

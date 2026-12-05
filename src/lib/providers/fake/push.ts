@@ -5,8 +5,19 @@ import { simctlPush } from './simctl'
 
 const DEFAULT_BUNDLE_ID = 'dev.myhumblecoder.nailspa'
 
+/**
+ * Any other token "delivers"; this one is answered as APNs answers a deleted
+ * app (410 Unregistered), so the dead-token path (notify() deletes the row)
+ * runs locally. Hex, so it registers through POST /api/v1/devices.
+ */
+export const FAKE_PUSH_UNREGISTERED_TOKEN = 'dead'.repeat(16)
+
 export const fakePush: PushProvider = {
   async sendPush(device, message) {
+    if (device.token === FAKE_PUSH_UNREGISTERED_TOKEN) {
+      console.info('[fake push] 410 Unregistered')
+      return { ok: false, unregistered: true, error: 'Unregistered' }
+    }
     console.info(`[fake push] ${device.token} → ${message.route}: ${message.title}: ${message.body}`)
     record({ kind: 'push', to: device.token, body: `${message.title}: ${message.body}`, route: message.route })
 

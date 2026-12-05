@@ -1,7 +1,7 @@
 import { fakePush } from './fake/push'
 import { fakeAppleRevoke } from './fake/appleRevoke'
 import { appleRevoke } from './appleRevoke'
-import { apnsPush } from './real'
+import { apnsPush } from './apns'
 import type { Providers } from './types'
 
 export type * from './types'

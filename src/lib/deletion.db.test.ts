@@ -381,7 +381,7 @@ describe('writes racing a deletion (Postgres, review of PR #132)', () => {
   })
 
   it('a device registered during the deletion is refused and leaves nothing', async () => {
-    const result = await whileDeleting(R('dev'), () => registerDeviceToken(R('dev'), R('device')))
+    const result = await whileDeleting(R('dev'), () => registerDeviceToken(R('dev'), R('device'), 'sandbox'))
     expect(result).toBeNull()
     expect(await prisma.deviceToken.count({ where: { userId: R('dev') } })).toBe(0)
   })
