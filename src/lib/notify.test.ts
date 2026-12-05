@@ -27,7 +27,6 @@ import { EVENTS, notify, notifyOwner, type NotifyEvent, type EventData } from '.
 
 const db = vi.mocked(prisma, true)
 const sendPush = vi.fn(fakePush.sendPush)
-const sendText = vi.fn()
 
 const settings = {
   studioName: 'Nail Spa',
@@ -59,8 +58,8 @@ beforeEach(() => {
   vi.spyOn(console, 'info').mockImplementation(() => {})
   vi.stubEnv('SIM_PUSH', '')
   vi.mocked(getSettings).mockResolvedValue(settings as never)
-  // `sms` stays on the provider object until S6 removes it: notify must never call it.
-  vi.mocked(getProviders).mockReturnValue({ sms: { sendText }, push: { sendPush } } as never)
+  // Push is the only sending provider (ADR 0110): there is no `sms` to call.
+  vi.mocked(getProviders).mockReturnValue({ push: { sendPush } } as never)
   vi.mocked(claim).mockImplementation(async (key, channel) => claimed(key, channel) as never)
   vi.mocked(lockLiveUser).mockResolvedValue(true)
   db.$transaction.mockImplementation((async (fn: (tx: unknown) => unknown) => fn(prisma)) as never)
@@ -84,10 +83,16 @@ describe('notify: no texts (ADR 0110)', () => {
     }
   })
 
-  it('never calls the SMS provider, even for a client with a phone and no device', async () => {
-    await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
-    await notify('persona_l1', 'message_from_owner', { key: 'message:m1', data: { text: 'hi' } })
-    expect(sendText).not.toHaveBeenCalled()
+  it('needs no provider but push, even for a client with a phone and no device', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, phone: '+15555550101', deviceTokens: [] } as never)
+    await expect(
+      notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+    ).resolves.toEqual({ status: 'sent', channels: ['record'] })
+    // A message is in the thread already, so with no device nothing is owed;
+    // it must still not reach for a text.
+    await expect(
+      notify('persona_l1', 'message_from_owner', { key: 'message:m1', data: { text: 'hi' } })
+    ).resolves.not.toMatchObject({ status: 'failed' })
   })
 
   it('has no removed event: the removed person has no thread and no device left', () => {
@@ -341,7 +346,6 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
 
     expect(result).toEqual({ status: 'sent', channels: ['record'] })
     expect(records()).toHaveLength(1)
-    expect(sendText).not.toHaveBeenCalled()
   })
 
   it('a re-claimed old row owing "sms+push" sends the record and the push', async () => {

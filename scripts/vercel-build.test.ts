@@ -13,15 +13,19 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const script = join(root, 'scripts', 'vercel-build.mjs')
 
-// Made-up shapes, not credentials. The same four names as TWILIO_ENV in
-// src/lib/providers/twilio.ts (pinned by twilioVerify.test.ts; scripts may
-// not import from providers, per the lint rule).
-const TWILIO = {
-  TWILIO_ACCOUNT_SID: 'AC00000000000000000000000000000000',
-  TWILIO_AUTH_TOKEN: 'not-a-real-token',
-  TWILIO_VERIFY_SERVICE_SID: 'VA00000000000000000000000000000000',
-  TWILIO_MESSAGING_SERVICE_SID: 'MG00000000000000000000000000000000',
+// Made-up shapes, not credentials. The same four names push.ts reads
+// (readConfig); scripts may not import from src/lib, per the lint rule.
+const APNS = {
+  APNS_KEY_ID: 'ABC123DEFG',
+  APNS_TEAM_ID: 'TEAM123456',
+  APNS_PRIVATE_KEY: 'not-a-real-key',
+  APNS_BUNDLE_ID: 'dev.myhumblecoder.nailspa',
 }
+
+// One of the two owner variables is enough (ownerBootstrap.ts).
+const OWNER = { OWNER_EMAIL: 'owner@example.com' }
+
+const READY = { ...APNS, ...OWNER }
 
 function build(env: Record<string, string>) {
   const bin = mkdtempSync(join(tmpdir(), 'vercel-build-'))
@@ -41,32 +45,37 @@ function build(env: Record<string, string>) {
 }
 
 describe('vercel-build', () => {
-  it('a production build missing a Twilio variable fails before the schema push, so it is never promoted', () => {
-    const rest: Record<string, string> = { ...TWILIO }
-    delete rest.TWILIO_AUTH_TOKEN
-    const out = build({ VERCEL_ENV: 'production', ...rest })
-    expect(out.status).not.toBe(0)
-    expect(out.stderr).toContain('TWILIO_AUTH_TOKEN')
-    expect(out.calls).not.toContain('prisma db push --accept-data-loss')
-    expect(out.calls).not.toContain('next build')
-  })
-
-  it.each(Object.keys(TWILIO))('refuses a production build without %s', (name) => {
-    const out = build({ VERCEL_ENV: 'production', ...TWILIO, [name]: '' })
-    expect(out.status).not.toBe(0)
-    expect(out.stderr).toContain(name)
-  })
-
-  it('names every missing variable, and treats a blank one as missing', () => {
-    const out = build({ VERCEL_ENV: 'production', ...TWILIO, TWILIO_VERIFY_SERVICE_SID: ' ', TWILIO_ACCOUNT_SID: '' })
-    expect(out.status).not.toBe(0)
-    expect(out.stderr).toMatch(/TWILIO_ACCOUNT_SID, TWILIO_VERIFY_SERVICE_SID/)
-  })
-
-  it('a production build with all four pushes the schema and builds', () => {
-    const out = build({ VERCEL_ENV: 'production', ...TWILIO })
+  it('a production build with the APNs variables and an owner pushes the schema and builds, with no Twilio variable (ADR 0110)', () => {
+    const out = build({ VERCEL_ENV: 'production', ...READY })
     expect(out.status).toBe(0)
     expect(out.calls).toEqual(['prisma generate', 'prisma db push --accept-data-loss', 'next build'])
+    expect(`${out.stdout}${out.stderr}`).not.toMatch(/TWILIO/)
+  })
+
+  it('a production build with neither OWNER_EMAIL nor OWNER_APPLE_SUB fails before the schema push, so it is never promoted', () => {
+    // Nobody could ever become the owner: the bootstrap matches nothing.
+    const out = build({ VERCEL_ENV: 'production', ...APNS, OWNER_EMAIL: ' ', OWNER_APPLE_SUB: '' })
+    expect(out.status).not.toBe(0)
+    expect(out.stderr).toMatch(/OWNER_EMAIL or OWNER_APPLE_SUB/)
+    expect(out.calls).toEqual(['prisma generate'])
+  })
+
+  it('either owner variable alone is enough', () => {
+    expect(build({ VERCEL_ENV: 'production', ...APNS, OWNER_EMAIL: 'owner@example.com' }).status).toBe(0)
+    expect(build({ VERCEL_ENV: 'production', ...APNS, OWNER_APPLE_SUB: '001.owner' }).status).toBe(0)
+  })
+
+  it.each(Object.keys(APNS))('refuses a production build without %s, before the schema push', (name) => {
+    const out = build({ VERCEL_ENV: 'production', ...READY, [name]: '' })
+    expect(out.status).not.toBe(0)
+    expect(out.stderr).toContain(name)
+    expect(out.calls).toEqual(['prisma generate'])
+  })
+
+  it('names everything missing at once, and treats a blank value as missing', () => {
+    const out = build({ VERCEL_ENV: 'production', ...APNS, APNS_KEY_ID: ' ', APNS_BUNDLE_ID: '' })
+    expect(out.status).not.toBe(0)
+    expect(out.stderr).toMatch(/APNS_KEY_ID, APNS_BUNDLE_ID, OWNER_EMAIL or OWNER_APPLE_SUB/)
   })
 
   it('a preview build is not checked and never pushes the schema', () => {

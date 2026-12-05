@@ -2,16 +2,17 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import nextVitals from "eslint-config-next/core-web-vitals";
 import nextTs from "eslint-config-next/typescript";
 
-// Where Twilio and APNs (node:http2, src/lib/push.ts) may be used. There is no
-// model SDK at all (ADR 0111; src/lib/noModel.test.ts keeps it that way).
+// Where APNs (node:http2, src/lib/push.ts) may be used. There is no texting
+// service (ADR 0110) and no model SDK at all (ADR 0111;
+// src/lib/noModel.test.ts keeps it that way).
 const SEAM_FILES = ["src/lib/providers/**", "src/lib/push.ts"];
 
-const SDK_MESSAGE = "Twilio and APNs go through src/lib/providers (ADR 0056).";
+const SDK_MESSAGE = "APNs goes through src/lib/providers (ADR 0056).";
 const PUSH_MESSAGE = "src/lib/push.ts is the real APNs sender; use getProviders().push (ADR 0056).";
 
 // esquery regexes end at the first "/", escaped or not, so [^\w] stands in
 // for a slash.
-const SDK_SOURCE = String.raw`/^(twilio|node:http2|http2)([^\w].*)?$/`;
+const SDK_SOURCE = String.raw`/^(node:http2|http2)([^\w].*)?$/`;
 const PUSH_SOURCE = String.raw`/^(@[^\w]lib[^\w]push|([.][.]?[^\w])+(lib[^\w])?push)$/`;
 
 function boundaryRules({ includePush }) {
@@ -24,10 +25,9 @@ function boundaryRules({ includePush }) {
       "error",
       {
         paths: ["node:http2", "http2"].map((name) => ({ name, message: SDK_MESSAGE })),
-        patterns: [
-          { group: ["twilio", "twilio/*"], message: SDK_MESSAGE },
-          ...(includePush ? [{ regex: String.raw`^(@/lib/push|(\.\.?/)+(lib/)?push)$`, message: PUSH_MESSAGE }] : []),
-        ],
+        patterns: includePush
+          ? [{ regex: String.raw`^(@/lib/push|(\.\.?/)+(lib/)?push)$`, message: PUSH_MESSAGE }]
+          : [],
       },
     ],
     // no-restricted-imports only sees static imports; this catches require()

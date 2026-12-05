@@ -3,8 +3,8 @@
 Every flow in Nail Spa runs on one Mac: the iPhone Simulator talking to a local
 server, with fake push and sign-in providers. Nothing is ever texted
 ([ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md)): every
-notice is a push plus a line in the client's thread. You do not need Twilio,
-APNs or Apple credentials, and nothing here can touch production. There is no
+notice is a push plus a line in the client's thread. You do not need APNs or
+Apple credentials, and nothing here can touch production. There is no
 AI provider at all ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)). Why it is built this way: [architecture.md §14](architecture.md#14-local-development-and-testing).
 
 Use it for day-to-day work, and to reproduce a bug before shipping a fix.
@@ -57,13 +57,15 @@ IDENTITY_HMAC_KEY=dev-only-identity-key
 AUTH_SECRET=dev-only-auth-secret
 AUTH_JWKS_OVERRIDE='{"keys":[…]}'  # testkit key set: native sign-in accepts test tokens (ADR 0080)
 LINK_BASE=nailspa://       # invite links open the Simulator app
-# SMS_PROVIDER / PUSH_PROVIDER default to "fake" outside production;
+# PUSH_PROVIDER / APPLE_REVOKE_PROVIDER default to "fake" outside production;
 # leave them unset (see below).
 # SIM_PUSH=1               # also deliver fake pushes to the booted Simulator
 # DEV_NOW=2026-12-01T17:05:00-05:00   # start with the clock set
 ```
 
-Leave `SMS_PROVIDER` and `PUSH_PROVIDER` unset in `.env.local`.
+Leave `PUSH_PROVIDER` and `APPLE_REVOKE_PROVIDER` unset in `.env.local`.
+There are no `TWILIO_*` or `SMS_PROVIDER` variables (ADR 0110); a leftover
+`SMS_PROVIDER` is ignored.
 `pnpm dev` already picks the fakes, while `pnpm build` and `next start` run with
 `NODE_ENV=production`, where a `fake` selector is refused: once routes import
 the providers, `next build` fails on it, and `next start` refuses to boot.
@@ -495,31 +497,19 @@ You can launch the app as a persona by hand too: add
 
 ## 7. Real providers, one at a time
 
-Each fake can be swapped for the real thing locally to check an integration:
-`SMS_PROVIDER=twilio` (with Twilio test or real credentials and **your own**
-number — the seeded `555-01xx` numbers are fictional). Real Sign in with Apple needs a build signed by the
+Each fake can be swapped for the real thing locally to check an integration.
+There is no texting provider to swap (ADR 0110). Real Sign in with Apple needs a build signed by the
 team, an App ID with the Sign in with Apple capability, and an Apple ID
 signed in on the Simulator or device; the server then needs
 `AUTH_JWKS_OVERRIDE` removed from `.env.local` so it checks Apple's real keys.
 Real push needs a physical device. Universal links (`https://…/i/…`) need the
 real domain, so they are checked on TestFlight; locally `nailspa://` stands in.
 
-`SMS_PROVIDER=twilio` needs all four of `TWILIO_ACCOUNT_SID`,
-`TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID` and
-`TWILIO_MESSAGING_SERVICE_SID` in `.env.local`; without them `pnpm dev`
-warns at start and every code or text fails, naming what is missing (ADR 0104). Per Twilio's docs, its test credentials and magic numbers (`+15005550006`) work
-only for the Messages API, and only with a `From` number rather than a
-Messaging Service, so they cannot exercise these providers as configured;
-Verify has no test credentials at all. A real check therefore needs the
-owner's live credentials and your own number, and is an "Ask first" action.
-Everything else about these providers is covered by
-`src/lib/providers/twilio{Verify,Sms}.test.ts` against a mocked `fetch`.
-
 ## Why this exists
 
 Roughly's app always talks to production, so phone testing against a local
 server was impossible without a code change, and one onboarding bug took three
 releases of guessing from production logs. Here the whole loop is local from the
-first commit. A fix that depends on a real provider's behaviour (Twilio's error
-codes, APNs's answers) can only be proven against that
+first commit. A fix that depends on a real provider's behaviour (APNs's
+answers, Apple's token endpoints) can only be proven against that
 provider — say so in the PR rather than implying a local run settled it.

@@ -177,7 +177,7 @@ describe('createBooking', () => {
     })
   })
 
-  it('sends the confirmation text and the owner push after the commit, each with its key', async () => {
+  it('sends the confirmation notice and the owner push after the commit, each with its key', async () => {
     await book()
 
     expect(notify).toHaveBeenCalledWith('persona_l1', 'booking_confirmed', {

@@ -4,7 +4,7 @@ import { devToolsEnabled } from '@/lib/devTools'
 import { list } from '@/lib/outbox'
 import { Refresher } from './Refresher'
 
-/** Dev only: every fake text, push and code, newest first (architecture §14.5). */
+/** Dev only: every fake push and Apple revoke, newest first (architecture §14.5). */
 export default async function OutboxPage() {
   // Render per request: the outbox lives in this process's memory, and the
   // guard must read the environment the server runs with, not the build's.

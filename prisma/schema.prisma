@@ -311,7 +311,7 @@ model Settings {
   /// Shown to the owner in Settings, and to a client only by
   /// GET /api/v1/bookings/[id]/address for their own confirmed visit, from
   /// 17:00 studio time the day before until the visit day ends
-  /// (docs/adrs/0110). Also in the day-before reminder text until SMS goes.
+  /// (docs/adrs/0110).
   /// Never in a push, a calendar entry or any other client response.
   address             String?
   addressNote         String?
@@ -431,11 +431,12 @@ model ClientNote {
 /// Idempotency ledger for every scheduled or fan-out send. The key names the
 /// event, not the attempt ("reminder:<bookingId>:<date>", "briefing:2026-12-01"), and
 /// is claimed by insert before anything is sent, so a cron run that overlaps or
-/// retries another cannot text a client twice.
+/// retries another cannot notify a client twice.
 model Notice {
   id        String    @id @default(cuid())
   key       String    @unique
-  /// "sms" | "push" | "sms+push"
+  /// "record" | "push" | "record+push". A row from before ADR 0110 may say
+  /// "sms"; notify() owes the record line in its place.
   channel   String
   /// "claimed" | "sent" | "failed"
   status    String    @default("claimed")

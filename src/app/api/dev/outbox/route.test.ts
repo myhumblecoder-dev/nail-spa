@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { GET, DELETE } from './route'
-import { fakeSms } from '@/lib/providers/fake/sms'
+import { fakePush } from '@/lib/providers/fake/push'
 import { clear, list, record } from '@/lib/outbox'
 
 const get = (query = '') => GET(new Request(`http://localhost:3000/api/dev/outbox${query}`))
@@ -20,30 +20,23 @@ afterEach(() => {
 })
 
 describe('GET /api/dev/outbox', () => {
-  it('lists a fake text for its recipient with kind "sms"', async () => {
-    await fakeSms.sendText('+15555550101', 'Nail Spa: hello', 'test:1')
-    await fakeSms.sendText('+15555550102', 'Nail Spa: someone else', 'test:2')
+  it('lists a fake push for its device with kind "push"', async () => {
+    const message = { title: 'Nail Spa', body: 'hello', route: '/messages' }
+    await fakePush.sendPush({ token: 'dev-kara-device', apnsEnv: 'sandbox' }, message)
+    await fakePush.sendPush({ token: 'dev-owner-device', apnsEnv: 'sandbox' }, message)
 
-    const res = await get('?to=%2B15555550101')
+    const res = await get('?to=dev-kara-device')
 
     expect(res.status).toBe(200)
     const { entries } = await res.json()
     expect(entries).toEqual([
-      expect.objectContaining({ kind: 'sms', to: '+15555550101', body: 'Nail Spa: hello', key: 'test:1' }),
+      expect.objectContaining({ kind: 'push', to: 'dev-kara-device', body: 'Nail Spa: hello', route: '/messages' }),
     ])
   })
 
-  it('reads an unencoded "+" (which a query string turns into a space) as the phone number', async () => {
-    await fakeSms.sendText('+15555550101', 'Nail Spa: hello', 'test:1')
-
-    const { entries } = await (await get('?to=+15555550101')).json()
-
-    expect(entries).toHaveLength(1)
-  })
-
   it('lists everything, newest first, without ?to', async () => {
-    record({ kind: 'sms', to: '+15555550101', body: 'one' })
-    record({ kind: 'verify', to: '+15555550102', body: 'two' })
+    record({ kind: 'push', to: 'tok-a', body: 'one' })
+    record({ kind: 'revoke', to: 'appleid.apple.com', body: 'two' })
 
     const { entries } = await (await get()).json()
 
@@ -63,7 +56,7 @@ describe('GET /api/dev/outbox', () => {
 
 describe('DELETE /api/dev/outbox', () => {
   it('clears the outbox', async () => {
-    record({ kind: 'sms', to: '+15555550101', body: 'x' })
+    record({ kind: 'push', to: 'tok', body: 'x' })
 
     const res = await del()
 
@@ -72,7 +65,7 @@ describe('DELETE /api/dev/outbox', () => {
   })
 
   it('is 404 in production and leaves the outbox alone', async () => {
-    record({ kind: 'sms', to: '+15555550101', body: 'x' })
+    record({ kind: 'push', to: 'tok', body: 'x' })
     vi.stubEnv('NODE_ENV', 'production')
 
     expect((await del()).status).toBe(404)

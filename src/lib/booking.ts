@@ -215,7 +215,7 @@ export type OwnerTransition =
  * has come: payment is in person, so there is no prepayment in v1. A settled
  * visit keeps its outcome, with one exception: `complete` on a NO_SHOW undoes
  * a mistaken no-show. Asking for the outcome a visit already has is a no-op,
- * so a double tap never counts a second no-show or sends a second text
+ * so a double tap never counts a second no-show or sends a second notice
  * (owner rulings, ADR 0083). `at` is the studio's today and minute now.
  */
 export function ownerTransition(

@@ -25,21 +25,30 @@ import { execSync } from 'node:child_process'
 
 const run = (command) => execSync(command, { stdio: 'inherit' })
 
-// Production texts through Twilio (ADR 0104). A production build without these
-// fails here, before the schema push, so it is never promoted; the server
-// itself only warns, because failing at start would take down every route.
-// The same list as TWILIO_ENV in src/lib/providers/twilio.ts.
-const TWILIO_ENV = [
-  'TWILIO_ACCOUNT_SID',
-  'TWILIO_AUTH_TOKEN',
-  'TWILIO_VERIFY_SERVICE_SID',
-  'TWILIO_MESSAGING_SERVICE_SID',
-]
+// What production can't run without. A production build missing any of it
+// fails here, before the schema push, so it is never promoted; a running
+// server never refuses to start over it, because that would take down every
+// route the live app calls.
+// - Every notice is a push (ADR 0110): the four variables src/lib/push.ts
+//   reads (readConfig). Scripts may not import from src/lib, so the list is
+//   repeated here.
+// - Someone has to be able to become the owner: the bootstrap matches
+//   OWNER_EMAIL or OWNER_APPLE_SUB at sign-in, and with both blank it matches
+//   nobody (src/lib/ownerBootstrap.ts).
+const APNS_ENV = ['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_PRIVATE_KEY', 'APNS_BUNDLE_ID']
+
+const blank = (name) => !process.env[name]?.trim()
+
+function missingProductionEnv() {
+  const missing = APNS_ENV.filter(blank)
+  if (blank('OWNER_EMAIL') && blank('OWNER_APPLE_SUB')) missing.push('OWNER_EMAIL or OWNER_APPLE_SUB')
+  return missing
+}
 
 run('prisma generate')
 
 if (process.env.VERCEL_ENV === 'production') {
-  const missing = TWILIO_ENV.filter((name) => !process.env[name]?.trim())
+  const missing = missingProductionEnv()
   if (missing.length > 0) {
     console.error(`production build refused: set ${missing.join(', ')} in Vercel (Production scope)`)
     process.exit(1)

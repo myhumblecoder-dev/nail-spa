@@ -1069,7 +1069,7 @@ describe('decideRequest', () => {
   })
 
   it('a failed text does not undo or fail the decision (the ledger keeps it)', async () => {
-    mockNotify.mockRejectedValue(new Error('twilio down'))
+    mockNotify.mockRejectedValue(new Error('push down'))
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await decideRequest('req_jamie', 'approve', NOW)).toMatchObject({ ok: true })
     spy.mockRestore()
@@ -1247,7 +1247,7 @@ describe('runRequestDeadlines', () => {
         { id: 'req_f2', requesterId: 'u_2', requester: { status: 'PENDING' } },
       ],
     })
-    mockNotify.mockRejectedValueOnce(new Error('twilio down'))
+    mockNotify.mockRejectedValueOnce(new Error('push down'))
     expect(await runRequestDeadlines(NOW, build)).toEqual({ sent: 1, skipped: 0, failed: 1 })
     expect(error).toHaveBeenCalled()
     error.mockRestore()

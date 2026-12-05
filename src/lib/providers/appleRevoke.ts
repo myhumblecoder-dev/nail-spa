@@ -8,8 +8,8 @@ import type { AppleRevokeProvider, AppleRevokeResult } from './types'
 // JWT live up to six months; we mint one per call for a few minutes, so there
 // is nothing to rotate and nothing that silently expires.
 //
-// Plain fetch and form posts, like Twilio (ADR 0104): two requests don't
-// justify an SDK, and fetch is what the tests mock.
+// Plain fetch and form posts: two requests don't justify an SDK, and fetch is
+// what the tests mock.
 
 type Env = Record<string, string | undefined>
 

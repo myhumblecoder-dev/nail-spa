@@ -1,37 +1,7 @@
 // The seams every external service sits behind (ADR 0056). Business code
 // depends on these interfaces and gets an implementation from getProviders();
-// it never imports Twilio or APNs itself. There is no model provider (ADR 0111).
-
-export type StartVerificationResult = { ok: boolean; error?: string }
-/**
- * `expired`: there is no live verification for the number (Twilio answers
- * 20404: expired, already approved, or cancelled), so the person needs a new
- * code rather than another guess. `tooManyAttempts`: Twilio's per-code guess
- * limit was hit (60202); the route answers `429 too_many_codes`.
- */
-export type CheckVerificationResult = {
-  approved: boolean
-  expired?: boolean
-  tooManyAttempts?: boolean
-  error?: string
-}
-
-/** Phone codes (Twilio Verify). We never generate or store a code ourselves. */
-export interface VerifyProvider {
-  startVerification(phone: string): Promise<StartVerificationResult>
-  checkVerification(phone: string, code: string): Promise<CheckVerificationResult>
-}
-
-/**
- * `optedOut` is how STOP is learned (Twilio error 21610, ADR 0049): the caller
- * records `smsOptedOutAt` and stops texting that number.
- */
-export type SendTextResult = { ok: boolean; optedOut?: boolean; error?: string }
-
-/** Texts (Twilio Messaging Service). `key` is the send's `Notice` idempotency key (ADR 0055). */
-export interface SmsProvider {
-  sendText(phone: string, body: string, key: string): Promise<SendTextResult>
-}
+// it never imports APNs itself. There are no texts or phone codes (ADR 0110)
+// and no model provider (ADR 0111).
 
 /** The fields of a `DeviceToken` row a push needs. */
 export type PushDevice = { token: string; apnsEnv: string }
@@ -68,8 +38,6 @@ export interface AppleRevokeProvider {
 }
 
 export type Providers = {
-  verify: VerifyProvider
-  sms: SmsProvider
   push: PushProvider
   appleRevoke: AppleRevokeProvider
 }

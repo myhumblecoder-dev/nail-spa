@@ -1,12 +1,7 @@
 import { fakePush } from './fake/push'
-import { fakeSms } from './fake/sms'
-import { fakeVerify } from './fake/verify'
 import { fakeAppleRevoke } from './fake/appleRevoke'
 import { appleRevoke } from './appleRevoke'
 import { apnsPush } from './real'
-import { missingTwilioEnv } from './twilio'
-import { twilioSms } from './twilioSms'
-import { twilioVerify } from './twilioVerify'
 import type { Providers } from './types'
 
 export type * from './types'
@@ -16,7 +11,7 @@ type Env = Record<string, string | undefined>
 /**
  * Reads one selector. Fake is the default outside production, real inside it,
  * and a fake in production throws: a misconfigured production must fail
- * loudly, not quietly text nobody (ADR 0056). An unknown value throws too,
+ * loudly, not quietly notify nobody (ADR 0056). An unknown value throws too,
  * rather than guessing what a typo meant.
  */
 function isFake(env: Env, name: string, real: string, label: string): boolean {
@@ -32,33 +27,19 @@ function isFake(env: Env, name: string, real: string, label: string): boolean {
 }
 
 /**
- * Chooses each provider from `SMS_PROVIDER` / `PUSH_PROVIDER` / `APPLE_REVOKE_PROVIDER`.
- * There is no model, so a leftover `LLM_PROVIDER` is not read (ADR 0111).
+ * Chooses each provider from `PUSH_PROVIDER` / `APPLE_REVOKE_PROVIDER`.
+ * There are no texts or codes (ADR 0110) and no model (ADR 0111), so a
+ * leftover `SMS_PROVIDER` or `LLM_PROVIDER` is not read: an old value in an
+ * environment must not stop the server starting.
  */
 export function selectProviders(env: Env): Providers {
-  // Verify and texts are both Twilio, so one switch covers both.
-  const fakeTwilio = isFake(env, 'SMS_PROVIDER', 'twilio', 'SMS')
   const fakeApns = isFake(env, 'PUSH_PROVIDER', 'apns', 'push')
   const fakeApple = isFake(env, 'APPLE_REVOKE_PROVIDER', 'apple', 'Apple revoke')
 
   return {
-    verify: fakeTwilio ? fakeVerify : twilioVerify,
-    sms: fakeTwilio ? fakeSms : twilioSms,
     push: fakeApns ? fakePush : apnsPush,
     appleRevoke: fakeApple ? fakeAppleRevoke : appleRevoke,
   }
-}
-
-/**
- * What the chosen real providers are missing, for a warning at server start
- * (src/instrumentation.ts). Never thrown: a missing Twilio variable must not
- * take down routes that never text, which the live iOS app calls. The
- * production build refuses it instead (scripts/vercel-build.mjs), and each
- * send refuses it before any request (twilioConfig) (ADR 0104).
- */
-export function providerConfigWarnings(env: Env): string[] {
-  const missing = selectProviders(env).sms === twilioSms ? missingTwilioEnv(env) : []
-  return missing.length > 0 ? [`SMS_PROVIDER=twilio needs ${missing.join(', ')}`] : []
 }
 
 // Chosen once, when the module loads, so a bad production config throws at
