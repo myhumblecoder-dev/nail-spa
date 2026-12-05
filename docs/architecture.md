@@ -100,8 +100,7 @@ but no page reads a session. Public pages, and nothing else:
 - `/privacy`, `/terms`, `/support`: placeholder text pages (`LegalPage`)
   until the owner's final wording; `/terms` shows the live studio terms. Each
   names the developer and operator, Thomas Gooch, from `src/lib/contact.ts`
-  (`DEVELOPER`); `/support` shows `SUPPORT_EMAIL`, or a marked placeholder
-  while it is `null` (launch runbook, §8.5).
+  (`DEVELOPER`); `/support` links `SUPPORT_EMAIL` (launch runbook, §8.5).
 - `/.well-known/apple-app-site-association`: the AASA file, `/i/*` only,
   for the app ID `<APNS_TEAM_ID>.dev.myhumblecoder.nailspa` (`src/lib/aasa.ts`).
   While `APNS_TEAM_ID` is unset or not a ten-character team ID it answers a
@@ -523,7 +522,7 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu, inactive items included; no delete (`active: false`). Duration a positive multiple of 15 and, while active, no longer than the working day; edits never touch bookings' snapshots ([ADR 0046](adrs/0046-booking-snapshots-price-and-service.md), [0085](adrs/0085-owner-settings-edits-never-move-bookings.md)). `400 invalid_service`, `404 not_found` |
 | `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address outside the client's window (§3). PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
 | `GET owner/payments?from&to` | Payments log: completed visits (demo account excluded) from `from` to `to` inclusive (at most 366 days counting both ends) with `paid`/`paidAt` and snapshot prices, plus totals (`count`, `totalCents`, `paidCount`, `paidCents`, `unpaidCount`, `unpaidCents`); `400 invalid_range` |
-| `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply}]}`: one row per client with any message, system lines included (not the demo account), unread first, then the latest; the inbox is Yoyo's way into a thread. `lastMessage` (a 100-character preview), `lastFromOwner` and `lastAt` come from the latest line a person wrote, falling back to the latest system line when there is none. `unread` counts the client's own unread messages; system lines never count (ADR 0110). `canReply` is false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
+| `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastSystem, lastAt, unread, canReply}]}`: one row per client with any message, system lines included (not the demo account), unread first, then the latest; the inbox is Yoyo's way into a thread. `lastMessage` (a 100-character preview), `lastFromOwner` and `lastAt` come from the latest line a person wrote, falling back to the latest system line when there is none; `lastSystem` is true exactly when the preview is that system line, so the app doesn't label it "You:" (added for issue #161; older builds ignore it). `unread` counts the client's own unread messages; system lines never count (ADR 0110). `canReply` is false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `GET owner/threads/[clientId]?before=<id>` | `{client: {id, name, canReply}, messages: [{id, body, fromOwner, system, createdAt, readAt}], hasMore}`, 50 a page, newest last, system lines included (Yoyo sees the client's in-app record, §9); marks the client's messages read. Not a client → `404 not_found`; `400 invalid_before` |
 | `POST owner/threads/[clientId]` | `{body}` (1–2000) → `201 {message}`; pushes the client "Yoyo" with route `/messages` (`message:<id>`); the message itself is the in-app record, and there is no text fallback. Removed or deleted client → `409 client_inactive`; `404 not_found`; `400 invalid_body` |
 | `GET owner/briefing?date` | `{date, body, generatedAt, source, narration, notes: [{clientName, notes: string[]}]}`: the evening briefing for `date` (default tomorrow, studio time). `narration` is the template summary of the day's facts (ux-design §6.4) and `source` is always `template` (both names kept for the app, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)); `notes` are Yoyo's own, verbatim; `body` (summary then notes) is kept for compatibility, so don't split it. From today on it is built on demand and brought up to date when the day's facts or notes changed (stored in `Briefing`). A past date is frozen: the stored summary as written (or, for a row the model wrote before ADR 0111, its stored fact lines), or the template with no counts if never briefed, with no write; the current notes are appended either way. A real date more than `bookingWindowDays` ahead, or a malformed one, gets `400 invalid_date` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
@@ -701,7 +700,11 @@ The invariants that matter:
   than one well-known code, means a code from old review notes dies at the
   next run, and it fits hashed codes (ADR 0047): a code can be replaced, never
   printed again. `--revoke` only closes the door; demo accounts already
-  admitted stay. The script refuses a local `DATABASE_URL` unless
+  admitted stay. `--revoke --end-sessions` also deletes the sessions and
+  device tokens of every `isDemo` user, and of no one else, for a code that
+  leaked (Yoyo can't remove a demo account: it is out of her views and
+  removal refuses it). The accounts stay `ACTIVE`, so the same Apple ID can
+  sign in again; it signs out everyone who is in now. The script refuses a local `DATABASE_URL` unless
   `--allow-local` (the slip it catches is a forgotten inline production URL,
   which leaves `.env.local`'s local one in place), and a run against a remote
   database never uses the dev clock.
@@ -1102,13 +1105,11 @@ the script with stubbed `prisma` and `next`.
    newcomer until she signs out and signs back in, which promotes her.
 3. Leftover `TWILIO_*` and `SMS_PROVIDER` values in Vercel are not read and
    can be deleted; closing the Twilio account is the owner's call (§6.3).
-4. Set `SUPPORT_EMAIL` in `src/lib/contact.ts` once the owner has chosen a
-   support address, and give App Store Connect the same one. Until then it is
-   `null` and `/support` shows a marked placeholder. Nothing blocks a
-   production build over it on purpose: a refused build would also stop every
-   urgent server fix until an address is picked, and the placeholder is
-   visible on the page; `contact.test.ts` pins the `null` so setting it is a
-   deliberate change. The pages name the developer, Thomas Gooch
+4. The support email is set: `SUPPORT_EMAIL` in `src/lib/contact.ts` is
+   `myhumblecoder@gmail.com` (owner decision, 2026-12-05), and `/support`
+   links it. App Store Connect's support contact must use the same address.
+   `contact.test.ts` pins it, so changing it is a deliberate change made in
+   both places. The pages name the developer, Thomas Gooch
    (`DEVELOPER`), who must match the App Store seller name.
 
 ### 8.6 Moderation: reporting messages (App Store guideline 1.2)
@@ -1128,10 +1129,17 @@ it, a way to block abusive users, and timely action on reports. Here:
   unique on `(reporterId, messageId)`, so a repeat answers `200` and adds
   nothing. `reason` is a fixed list (`offensive`, `harassment`, `spam`,
   `other`), never free text: nothing a reporter types is kept or shown. The
-  row holds ids only and goes with its message (an account deletion wipes
-  the thread). Each new report is logged (`[reports] content report <id> on
-  message <id> by client|owner`, no text or names), so the developer sees it in the
-  Vercel logs without querying the table.
+  row holds ids only and goes with its message. **The table is the lasting
+  record**: the developer reads reports from `ContentReport` (by
+  `createdAt`, e.g. the last week's rows), not from logs. Each new report is
+  also logged (`[reports] content report <id> on message <id> by
+  client|owner`, no text or names), but Vercel keeps logs only briefly, so
+  the log line is a nudge, never the trail.
+- **Account deletion takes the reports with it.** Deleting a client's account
+  wipes her thread (§10.5), and every report on a message in it cascades
+  away with the message: hers about Yoyo's messages and Yoyo's about hers.
+  Nothing about that thread is left to look up afterwards. Removal (below)
+  keeps the thread, and so its reports.
 - **Who moderates, and how fast.** Yoyo. A client's report pushes her at once
   ("Message reported", "Kara reported one of your messages. Tap to see it.",
   route `/owner/threads/<clientId>`); it never carries the message text and
@@ -1425,13 +1433,14 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   ```
 
   It prints the code and the link once; the link goes in the review notes.
-  `pnpm demo:invite --revoke`, run the same way after the review, closes it.
+  `pnpm demo:invite --revoke`, run the same way after the review, closes it;
+  add `--end-sessions` to also sign every demo account out (§5.3).
   Until `ios/REVIEW-NOTES.md` exists, the draft for its fenced block: "This
   app is invite-only. To reach every client feature: 1. Sign in with Apple.
   2. Accept the terms (enter a name if asked). 3. Open this invite link on
   the device: `<link>`. Your account becomes a demo account: its bookings
   never take a real client's day, and it shows a sample address. Deleting the
-  account ends demo access until we make a new link."  The demo account is exempt from the
+  account removes it; the link still works until it expires."  The demo account is exempt from the
   address window: it sees the fixed placeholder `DEMO_ADDRESS` on any
   upcoming `BOOKED` visit at any time, and never the real address (§3). Demo bookings never hold a day and are
   hidden from Yoyo's calendar (`dayHold` stays null), so a reviewer booking on
