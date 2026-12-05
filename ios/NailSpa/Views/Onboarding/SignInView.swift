@@ -27,6 +27,11 @@ struct SignInView: View {
                     .padding(.top, 48)
                     .padding(.bottom, 16)
 
+                    // After a deletion the server confirmed (ux-design §4.8).
+                    if let notice = appState.signedOutNotice {
+                        OnboardingBanner(text: notice, identifier: "signIn.notice")
+                    }
+
                     SignInButtons(appState: appState)
                 }
                 .padding(Theme.gutter)

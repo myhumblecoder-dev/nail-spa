@@ -87,6 +87,17 @@ final class DevLaunchTests: XCTestCase {
         XCTAssertEqual(credential.fullName?.familyName, "Park")
     }
 
+    /// Deleting asks Apple again for a fresh code (ADR 0041). A launch that
+    /// stood in for Apple's sheet at sign-in stands in for it there too, so
+    /// the delete UI test sends a code without an Apple ID.
+    @MainActor
+    func testATestkitLaunchStandsInForTheReauthorizationSheet() async throws {
+        let reauth = try XCTUnwrap(DevLaunch.appleReauthorizer(in: ["NailSpa", "-DevAppleIdentityToken", "a.b.c"]))
+        let code = try await reauth.authorizationCode()
+        XCTAssertEqual(code, "dev-authorization-code")
+        XCTAssertNil(DevLaunch.appleReauthorizer(in: ["NailSpa", "-UITestPersona", "persona_l1"]))
+    }
+
     func testNoDevAppleTokenIsNoCredential() {
         XCTAssertNil(DevLaunch.appleCredential(in: ["NailSpa"]))
         XCTAssertNil(DevLaunch.appleCredential(in: ["NailSpa", "-DevAppleIdentityToken"]))

@@ -71,6 +71,9 @@ struct OwnerThreadSummary: Decodable, Equatable, Identifiable {
     /// A 100-character preview of the latest message.
     let lastMessage: String
     let lastFromOwner: Bool
+    /// The preview is a system line (the studio's record of a notice, ADR
+    /// 0110), stored `fromOwner` but written by nobody (issue #161).
+    let lastSystem: Bool
     let lastAt: String
     /// Messages from the client she hasn't opened: a count, not a flag.
     var unread: Int
@@ -80,18 +83,45 @@ struct OwnerThreadSummary: Decodable, Equatable, Identifiable {
     var id: String { clientId }
 
     init(clientId: String, clientName: String, lastMessage: String, lastFromOwner: Bool,
-         lastAt: String, unread: Int, canReply: Bool) {
+         lastSystem: Bool = false, lastAt: String, unread: Int, canReply: Bool) {
         self.clientId = clientId
         self.clientName = clientName
         self.lastMessage = lastMessage
         self.lastFromOwner = lastFromOwner
+        self.lastSystem = lastSystem
         self.lastAt = lastAt
         self.unread = unread
         self.canReply = canReply
     }
 
+    /// How the row words its preview. A notice is not "You: …": Yoyo never
+    /// typed it, and reading it as hers would misreport her own thread.
+    enum Preview: Equatable {
+        case notice(String)
+        case mine(String)
+        case theirs(String)
+
+        var text: String {
+            switch self {
+            case .notice(let line), .theirs(let line): line
+            case .mine(let line): "You: \(line)"
+            }
+        }
+
+        /// What VoiceOver reads, which can't see the row's notice styling.
+        var spoken: String {
+            if case .notice(let line) = self { return "Notice: \(line)" }
+            return text
+        }
+    }
+
+    var preview: Preview {
+        if lastSystem { return .notice(lastMessage) }
+        return lastFromOwner ? .mine(lastMessage) : .theirs(lastMessage)
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply
+        case clientId, clientName, lastMessage, lastFromOwner, lastSystem, lastAt, unread, canReply
     }
 
     init(from decoder: Decoder) throws {
@@ -101,6 +131,8 @@ struct OwnerThreadSummary: Decodable, Equatable, Identifiable {
         clientName = try c.decodeIfPresent(String.self, forKey: .clientName) ?? "Former client"
         lastMessage = try c.decodeIfPresent(String.self, forKey: .lastMessage) ?? ""
         lastFromOwner = try c.decodeIfPresent(Bool.self, forKey: .lastFromOwner) ?? false
+        // Added in #166; a server without it sends only lines people wrote.
+        lastSystem = (try? c.decodeIfPresent(Bool.self, forKey: .lastSystem)) ?? false
         lastAt = try c.decodeIfPresent(String.self, forKey: .lastAt) ?? ""
         unread = try c.decodeIfPresent(Int.self, forKey: .unread) ?? 0
         // The thread opens either way; its own `client.canReply` decides

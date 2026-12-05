@@ -15,6 +15,7 @@ struct RequestSentView: View {
             message: "Your request is in. If it can go ahead, you'll get a text from Yoyo within a few days."
         ) {
             SignOutButton()
+            DeleteAccountLink()
         }
     }
 }
