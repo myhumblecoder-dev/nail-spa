@@ -166,9 +166,38 @@ describe('GET /api/v1/invites', () => {
         { id: 'inv_2', name: 'Lee Wong', state: 'sent', expiresAt: EXPIRES.toISOString() },
         { id: 'inv_1', name: 'Nina', state: 'joined', expiresAt: EXPIRES.toISOString() },
       ],
+      inviteTtlDays: 7,
     })
     expect(db.invite.findMany.mock.calls[0][0]).toMatchObject({ where: { inviterId: kara.id } })
     expect(res.headers.get('cache-control')).toBe('private, no-store')
+  })
+
+  // The Invite tab shows "expires in {inviteTtlDays} days" before the first
+  // link exists, so it reads the studio setting here rather than working it
+  // out from the phone's clock (ux-design §4.1a).
+  it('carries the studio inviteTtlDays, and follows the setting when Yoyo changes it', async () => {
+    db.invite.findMany.mockResolvedValue([])
+    db.settings.upsert.mockResolvedValue({
+      termsVersion: 1,
+      inviteTtlDays: 14,
+      timezone: 'America/New_York',
+      secretPhrase: 'blue heron',
+      address: '1 Studio Lane',
+    } as never)
+
+    const res = await GET(req('GET'))
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body).toEqual({ invites: [], inviteTtlDays: 14 })
+    // Only the one setting: the row's owner-only fields never ride along.
+    expect(JSON.stringify(body)).not.toMatch(/blue heron|Studio Lane/)
+  })
+
+  it('gives the setting to a level-2 member too: harmless, it is not owner-only', async () => {
+    as(mia)
+    db.invite.findMany.mockResolvedValue([])
+    const res = await GET(req('GET'))
+    expect(await res.json()).toEqual({ invites: [], inviteTtlDays: 7 })
   })
 
   it('is 401 signed out', async () => {
