@@ -305,6 +305,25 @@ code `fail` makes it fail instead. Either way the outcome is the `Notice` row
 `apple-revoke:<userId>`. Yoyo gets `400 owner_cannot_delete`. Re-seed to bring
 Kara back; until then `/api/dev/signin` answers 404 for her persona.
 
+**The website** (ADR 0110: `/`, the legal pages, `/i/<code>` and the AASA
+file, nothing else)
+
+```bash
+open http://localhost:3000/                                   # App Store landing
+open http://localhost:3000/i/DEVINVITE0000000000000           # "Kara invited you to book with Yoyo." + badge
+open http://localhost:3000/i/DEVEXPIRED000000000000           # the one neutral message
+open http://localhost:3000/i/not-a-real-code                  # the same neutral message
+curl -si localhost:3000/m/anything | head -1                  # 404: there is no /m/ page
+curl -si localhost:3000/.well-known/apple-app-site-association | head -1   # 404 while APNS_TEAM_ID is unset
+```
+
+The AASA file needs a team ID; with `APNS_TEAM_ID` blank (the default
+locally) the route answers `404` rather than a file naming the wrong app.
+To see the file, start the server with a made-up ten-character ID:
+`APNS_TEAM_ID=ABCDE12345 pnpm dev`, then the same `curl` returns
+`{"applinks":{"details":[{"appIDs":["ABCDE12345.dev.myhumblecoder.nailspa"],"components":[{"/":"/i/*",…}]}]}}`.
+Universal links themselves only work on a real domain (architecture §14.6).
+
 ## 4. Time travel and cron jobs
 
 Scheduled work runs from one route. Call it like Vercel Cron does:

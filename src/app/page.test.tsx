@@ -73,4 +73,17 @@ describe('/ — the landing page (ADR 0091)', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Book with Yoyo — by invitation.')
     expect(screen.getAllByText('Nail Spa').length).toBeGreaterThan(0)
   })
+
+  // ADR 0110 and ADR 0111: the steps also show on /i/<code>.
+  it('says Sign in with Apple and a shared link, never Google, a phone number, a text or AI', async () => {
+    const { container } = render(await Home())
+    const steps = within(screen.getByRole('region', { name: 'How it works' })).getAllByRole('listitem')
+    expect(steps[0]).toHaveTextContent('When someone invites you, they send you a personal link.')
+    expect(steps[1]).toHaveTextContent('Download Nail Spa for iPhone and sign in with Apple.')
+    const text = container.textContent ?? ''
+    expect(text).not.toMatch(/google|android/i)
+    expect(text).not.toMatch(/phone number|mobile|your number/i)
+    expect(text).not.toMatch(/\bSMS\b|by text|a text\b|texts\b|text message/i)
+    expect(text).not.toMatch(/\bAI\b|artificial intelligence/i)
+  })
 })

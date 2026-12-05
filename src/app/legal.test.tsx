@@ -42,4 +42,32 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     const { container } = render(await PrivacyPage())
     expect(container.textContent).not.toMatch(/\bAI\b|artificial intelligence/i)
   })
+
+  // ADR 0110: iPhone and Sign in with Apple only, no phone numbers, no texts.
+  // ADR 0111: no AI.
+  it.each([
+    ['Privacy', PrivacyPage],
+    ['Terms', TermsPage],
+    ['Support', SupportPage],
+  ] as const)('%s never mentions Google, Android, phone numbers, texts or AI', async (_, Page) => {
+    const { container } = render(await Page())
+    const text = container.textContent ?? ''
+    expect(text).not.toMatch(/google|android/i)
+    expect(text).not.toMatch(/\bphone|mobile|\bnumber/i)
+    expect(text).not.toMatch(/\bSMS\b|by text|a text\b|texts\b|text message/i)
+    expect(text).not.toMatch(/\bAI\b|artificial intelligence/i)
+  })
+
+  it('/privacy names Sign in with Apple as the only account', async () => {
+    const { container } = render(await PrivacyPage())
+    expect(container.textContent).toMatch(/Apple account you sign in with/)
+  })
+
+  it('/privacy says the address is shown in the app from 5pm the day before, never in a notification (ADR 0110)', async () => {
+    const { container } = render(await PrivacyPage())
+    const text = container.textContent ?? ''
+    expect(text).toMatch(/address is shown only in the app/)
+    expect(text).toMatch(/from 5pm the day before/)
+    expect(text).toMatch(/never put in a notification/)
+  })
 })
