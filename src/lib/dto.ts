@@ -492,18 +492,18 @@ export type OwnerThreadDto = {
 }
 
 /**
- * What the inbox reads per client: the latest message and the unread count.
- * Both skip system lines (ADR 0110): the inbox is the conversation, and the
- * record lines are seen inside the thread.
+ * What the inbox reads per client: one line to preview and the unread count.
+ * The preview is the latest line a person wrote; `system` sorts false first,
+ * so a system line (ADR 0110) is previewed only in a thread that has nothing
+ * else. System lines never count unread.
  */
 export const OWNER_THREAD_SELECT = {
   id: true,
   name: true,
   status: true,
   messages: {
-    where: { system: false },
     select: { body: true, fromOwner: true, createdAt: true },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    orderBy: [{ system: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
     take: 1,
   },
   _count: { select: { messages: { where: { fromOwner: false, readAt: null, system: false } } } },

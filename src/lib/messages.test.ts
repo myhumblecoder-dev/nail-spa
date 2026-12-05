@@ -248,13 +248,37 @@ describe('ownerThreads', () => {
       },
     ])
     const args = db.user.findMany.mock.calls[0][0]!
-    // A row is a conversation: a client whose thread has only system lines
-    // has none, and the preview and unread count skip them (ADR 0110).
-    expect(args.where).toEqual({ role: 'CLIENT', isDemo: false, messages: { some: { system: false } } })
+    // Every thread with any message gets a row, system lines included: the
+    // inbox is Yoyo's only way into a thread. The preview is the latest line a
+    // person wrote (system sorts after), falling back to the latest system
+    // line; system lines never count unread (ADR 0110).
+    expect(args.where).toEqual({ role: 'CLIENT', isDemo: false, messages: { some: {} } })
     expect(args.select).toMatchObject({
-      messages: { where: { system: false } },
+      messages: { orderBy: [{ system: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }], take: 1 },
       _count: { select: { messages: { where: { fromOwner: false, readAt: null, system: false } } } },
     })
+    expect(args.select!.messages).not.toHaveProperty('where')
+  })
+
+  it('a thread with only system lines still gets a row, previewing its latest line, with nothing unread', async () => {
+    db.user.findMany.mockResolvedValue([
+      threadRow({
+        messages: [{ body: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.", fromOwner: true, createdAt: AT }],
+        _count: { messages: 0 },
+      }),
+    ] as never)
+
+    expect(await ownerThreads()).toEqual([
+      {
+        clientId: 'persona_l1',
+        clientName: 'Kara Lee',
+        lastMessage: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.",
+        lastFromOwner: true,
+        lastAt: AT.toISOString(),
+        unread: 0,
+        canReply: true,
+      },
+    ])
   })
 
   it('a removed client’s thread is read-only; a long last message is cut to a preview', async () => {

@@ -146,7 +146,6 @@ export function memberAskPush(v: { requesterName: string }): PushCopy {
   return { title: 'Quick question', body: `Does ${v.requesterName} know you? Tap to answer.` }
 }
 
-
 export function cancelledByOwnerPush(studio: StudioNames, v: { date: string }): PushCopy {
   return {
     title: 'Visit cancelled',

@@ -228,6 +228,16 @@ function errorText(error: unknown): string {
 const CHANNEL_ORDER: Channel[] = ['record', 'push']
 
 /**
+ * What a claimed Notice row owes, record first. A row written before ADR 0110
+ * may owe `sms`: the client's record line is what replaces the text. Anything
+ * else unknown is kept, so it is reported unreachable rather than dropped.
+ */
+function owedChannels(stored: string): string[] {
+  const owed = new Set(stored.split('+').map((c) => (c === 'sms' ? 'record' : c)))
+  return [...CHANNEL_ORDER.filter((c) => owed.delete(c)), ...owed].filter((c) => c !== '')
+}
+
+/**
  * Sends `event` to `to` at most once per channel per `key`. Keys name the
  * event, not the attempt (`noticeKey` in notices.ts): calling again with a key
  * that failed earlier sends only the channels it still owes.
@@ -267,13 +277,13 @@ export async function notify<E extends NotifyEvent>(
   // A fresh claim owes every channel above. A re-claimed failed row owes only
   // the channels that did not get through last time (ADR 0075), so a retry
   // never repeats the one that worked.
-  const owed = CHANNEL_ORDER.filter((c) => notice.channel.split('+').includes(c))
+  const owed = owedChannels(notice.channel)
   const errors: string[] = []
   const delivered: Channel[] = []
-  const undelivered: Channel[] = []
+  const undelivered: string[] = []
 
   for (const channel of owed) {
-    if (!channels.includes(channel)) {
+    if (!channels.includes(channel as Channel)) {
       // Owed, but no longer possible (device gone, no longer a client): never
       // send a different channel instead.
       errors.push(`${channel}: no longer reachable`)
@@ -284,16 +294,19 @@ export async function notify<E extends NotifyEvent>(
       channel === 'record'
         ? await writeRecord(target.userId, key, line!, errors)
         : await sendPushes(target, message, errors)
-    ;(ok ? delivered : undelivered).push(channel)
+    if (ok) delivered.push(channel as Channel)
+    else undelivered.push(channel)
   }
 
-  if (undelivered.length === 0) {
+  // Never `sent` with nothing delivered: a row that owed nothing we can send
+  // stays failed and visible in the ledger.
+  if (undelivered.length === 0 && delivered.length > 0) {
     await markSent(notice.id)
     return { status: 'sent', channels: delivered }
   }
-  const error = errors.join('; ')
-  await markFailed(notice.id, error, undelivered.join('+') as NoticeChannel)
-  return { status: 'failed', channels: owed, delivered, error }
+  const error = errors.join('; ') || 'nothing owed'
+  await markFailed(notice.id, error, (undelivered.join('+') || undefined) as NoticeChannel | undefined)
+  return { status: 'failed', channels: owed as Channel[], delivered, error }
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -303,13 +316,18 @@ function isUniqueViolation(error: unknown): boolean {
 /**
  * The in-app record: one system line in the client's thread, keyed by the
  * notice. Under a share lock on the user (lockLiveUser), so a line cannot land
- * after an account deletion's wipe. A line already under this key (P2002) was
+ * after an account deletion's wipe or a removal: whether they are still an
+ * ACTIVE client is read again under that lock. A line already under this key (P2002) was
  * written by an earlier attempt: delivered, never a second line.
  */
 async function writeRecord(clientId: string, key: string, body: string, errors: string[]): Promise<boolean> {
   try {
     const written = await prisma.$transaction(async (tx) => {
       if (!(await lockLiveUser(tx, clientId))) return false
+      // Read again under the lock: a removal holds the row FOR NO KEY UPDATE,
+      // so once it commits this sees REMOVED and writes nothing.
+      const user = await tx.user.findUnique({ where: { id: clientId }, select: { role: true, status: true } })
+      if (user?.role !== 'CLIENT' || user.status !== 'ACTIVE') return false
       await tx.message.create({
         data: { clientId, fromOwner: true, system: true, noticeKey: key, body, createdAt: now() },
       })

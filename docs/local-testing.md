@@ -278,7 +278,9 @@ pause lifts, and the client gets no notice.
 **Messages** — as Kara send a message; as Yoyo reply. Both sides update on open
 (and on push, §5). Each client notice also leaves a system line in the thread
 (`"system": true` in `GET /api/v1/messages` and in Yoyo's thread); those lines
-never count as unread, and Yoyo's inbox row ignores them.
+never count as unread. Yoyo's inbox lists every thread with any line (it is
+her way in); its preview is the latest line a person wrote, or the latest
+system line when there is none.
 
 **Removal** — as Yoyo: People › Clients → Mia → Remove client. Mia's bookings are cancelled, her
 sessions end, and signing in as Mia shows the removed screen. The block list

@@ -13,8 +13,8 @@ const ERROR_CHARS = 500
 
 /**
  * What a notice owes (ADR 0110): the client's in-app record line and/or a
- * push. Old rows may say `sms`; nothing sends that any more, so a failed one
- * is simply never delivered again.
+ * push. A row from before may say `sms`: re-claimed, notify() owes the record
+ * line in its place (notify.ts, owedChannels).
  */
 export type NoticeChannel = 'record' | 'push' | 'record+push'
 

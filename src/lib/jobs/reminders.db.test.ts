@@ -176,7 +176,7 @@ describe('day-before reminders (Postgres)', () => {
     expect(await lines(KARA)).toHaveLength(1)
   })
 
-  it('moved after its reminder: reminded again, with the address, for the new date', async () => {
+  it('moved after its reminder: reminded again for the new date, still without the address', async () => {
     const moved = addDays(day, 5)
     touchedDates.push(moved)
     await prisma.booking.update({ where: { id: bookingId }, data: { date: moved, dayHold: dayHoldFor('BOOKED', moved, { demo: false }) } })

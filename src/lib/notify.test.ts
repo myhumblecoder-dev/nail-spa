@@ -142,6 +142,18 @@ describe('notify: the in-app record (ADR 0110, Q7)', () => {
     expect(result).toMatchObject({ status: 'failed', error: 'record: no longer reachable' })
   })
 
+  it('re-checks ACTIVE under the lock: a removal that commits after the first read gets no line', async () => {
+    // The first read (resolve) sees her active; the read under the lock sees the removal.
+    db.user.findUnique
+      .mockResolvedValueOnce({ ...kara } as never)
+      .mockResolvedValueOnce({ role: 'CLIENT', status: 'REMOVED' } as never)
+
+    const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(db.message.create).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ status: 'failed', error: 'record: no longer reachable' })
+  })
+
   it('a line already written under this key (P2002) counts as delivered, never a second line', async () => {
     db.message.create.mockRejectedValue(
       new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' })
@@ -317,6 +329,53 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
     expect(result.status).toBe('failed')
     expect(db.message.create).not.toHaveBeenCalled()
     expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: no longer reachable', 'push')
+  })
+
+  // A Notice row from before ADR 0110 may still owe `sms`. Re-claimed, the
+  // text it owed becomes the record line, the client's equivalent now.
+  it('a re-claimed old row owing "sms" writes the record line instead and is sent', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'sms'), attempts: 1 } as never)
+
+    const result = await cancel()
+
+    expect(result).toEqual({ status: 'sent', channels: ['record'] })
+    expect(records()).toHaveLength(1)
+    expect(sendText).not.toHaveBeenCalled()
+  })
+
+  it('a re-claimed old row owing "sms+push" sends the record and the push', async () => {
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'sms+push'), attempts: 1 } as never)
+
+    const result = await cancel()
+
+    expect(result).toEqual({ status: 'sent', channels: ['record', 'push'] })
+    expect(records()).toHaveLength(1)
+    expect(sendPush).toHaveBeenCalledTimes(1)
+  })
+
+  it('an old owner-alert row owing only "sms" (a text fallback) fails rather than being marked sent with nothing delivered', async () => {
+    db.user.findUnique.mockResolvedValue({ ...owner, deviceTokens: [device] } as never)
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('request-card:r1', 'sms'), attempts: 1 } as never)
+
+    const result = await notify('persona_owner', 'owner_request_card', {
+      key: 'request-card:r1',
+      data: { requestId: 'r1', requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 },
+    })
+
+    expect(result).toMatchObject({ status: 'failed', delivered: [] })
+    expect(markSent).not.toHaveBeenCalled()
+    expect(sendPush).not.toHaveBeenCalled()
+  })
+
+  it('a re-claimed row owing a channel notify does not know is never marked sent', async () => {
+    vi.mocked(claim).mockResolvedValueOnce({ ...claimed('booking-cancel:b1', 'fax'), attempts: 1 } as never)
+
+    const result = await cancel()
+
+    expect(result).toMatchObject({ status: 'failed', delivered: [] })
+    expect(markSent).not.toHaveBeenCalled()
+    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'fax: no longer reachable', 'fax')
   })
 
   it('a provider that throws is a failed send, not a crash that strands the claim', async () => {

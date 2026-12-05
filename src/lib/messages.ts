@@ -1,7 +1,8 @@
 // One thread per client, between them and Yoyo (ADR 0012); the API's rules
 // are in ADR 0093. The thread also holds system lines, the in-app record of
 // each notice (`system`, written only by notify(), ADR 0110): both sides see
-// them, they never count as unread, and the inbox row skips them. Every query is scoped by the thread's client id, which a
+// them and they never count as unread. Any thread with a line, system or not,
+// has an inbox row: it is Yoyo's only way into the thread. Every query is scoped by the thread's client id, which a
 // client route takes from the session and never from the request.
 //
 // Reading a thread marks the other side's messages read: the client's GET
@@ -171,9 +172,8 @@ export function sortThreads(threads: OwnerThreadDto[]): OwnerThreadDto[] {
 }
 
 export async function ownerThreads(): Promise<OwnerThreadDto[]> {
-  // A client with only system lines has no conversation to list.
   const rows = await prisma.user.findMany({
-    where: { ...inboxClient, messages: { some: { system: false } } },
+    where: { ...inboxClient, messages: { some: {} } },
     select: OWNER_THREAD_SELECT,
   })
   return sortThreads(rows.map(ownerThreadDto).filter((t): t is OwnerThreadDto => t !== null))

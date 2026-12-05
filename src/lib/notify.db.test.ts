@@ -23,7 +23,7 @@ const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const notices = await import('@/lib/notices')
 const { notify } = await import('@/lib/notify')
-const { clientThread, countUnreadThreads, ownerThread } = await import('@/lib/messages')
+const { clientThread, countUnreadThreads, ownerThread, ownerThreads, postClientMessage } = await import('@/lib/messages')
 const outbox = await import('@/lib/outbox')
 
 const RUN = `dbtest-${process.pid}-${Date.now()}`
@@ -158,5 +158,41 @@ describe('notify (Postgres + fake push): every notice is a push plus an in-app r
     const owner = await ownerThread(KARA)
     if (!owner.ok) throw new Error('owner thread refused')
     expect(owner.thread.messages.find((m) => m.id === line.id)).toMatchObject({ system: true, fromOwner: true })
+  })
+})
+
+describe("Yoyo's inbox with system lines (Postgres, ADR 0110)", () => {
+  // Made for this test alone, so its thread holds nothing but what it adds.
+  const LEE = `${RUN}-inbox`
+  const row = async () => (await ownerThreads()).find((t) => t.clientId === LEE)
+
+  beforeAll(async () => {
+    await prisma.user.create({ data: { id: LEE, role: 'CLIENT', status: 'ACTIVE', name: 'DB Lee', depth: 1 } })
+  })
+  afterAll(async () => {
+    await prisma.user.deleteMany({ where: { id: LEE } })
+  })
+
+  it('a thread with only system lines has a row (her only way in), previewing the latest line, nothing unread', async () => {
+    await notify(LEE, 'request_approved', { key: key('inbox-approved'), data: {} })
+    await notify(LEE, 'booking_paused', { key: key('inbox-paused'), data: {} })
+    const paused = (await lines(key('inbox-paused')))[0]
+
+    expect(await row()).toEqual({
+      clientId: LEE,
+      clientName: 'DB Lee',
+      lastMessage: 'We missed you today. Booking is paused for now — message Yoyo to sort it out.',
+      lastFromOwner: true,
+      lastAt: paused.createdAt.toISOString(),
+      unread: 0,
+      canReply: true,
+    })
+  })
+
+  it('once the client writes, the preview is her line even when a system line is newer, and only hers is unread', async () => {
+    const mine = await postClientMessage({ id: LEE, name: 'DB Lee' }, 'Sorry, can we sort it?')
+    await notify(LEE, 'booking_cancelled_by_owner', { key: key('inbox-later'), data: { bookingId: 'bk_y', date: '2026-12-04' } })
+
+    expect(await row()).toMatchObject({ lastMessage: 'Sorry, can we sort it?', lastFromOwner: false, lastAt: mine!.createdAt, unread: 1 })
   })
 })
