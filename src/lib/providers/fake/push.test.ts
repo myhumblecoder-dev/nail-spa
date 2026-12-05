@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 vi.mock('./simctl', () => ({ simctlPush: vi.fn(async () => {}) }))
 
-import { fakePush } from './push'
+import { FAKE_PUSH_UNREGISTERED_TOKEN, fakePush } from './push'
 import { simctlPush } from './simctl'
 import { clear, list } from '@/lib/outbox'
 
@@ -31,6 +31,17 @@ describe('fake push', () => {
     expect(list({ to: 'devtoken-abc' })).toEqual([
       expect.objectContaining({ kind: 'push', to: 'devtoken-abc', body: 'Nail Spa: New message', route: '/messages' }),
     ])
+  })
+
+  it(`answers 410 Unregistered for the token "${'dead'.repeat(2)}…", so the dead-token path runs locally (S11.1)`, async () => {
+    const result = await fakePush.sendPush(
+      { token: FAKE_PUSH_UNREGISTERED_TOKEN, apnsEnv: 'sandbox' },
+      { title: 'Nail Spa', body: 'x', route: '/messages' }
+    )
+
+    expect(FAKE_PUSH_UNREGISTERED_TOKEN).toBe('dead'.repeat(16))
+    expect(result).toEqual({ ok: false, unregistered: true, error: 'Unregistered' })
+    expect(list()).toEqual([])
   })
 
   it('does not touch the Simulator unless SIM_PUSH=1', async () => {

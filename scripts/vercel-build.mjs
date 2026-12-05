@@ -29,9 +29,9 @@ const run = (command) => execSync(command, { stdio: 'inherit' })
 // fails here, before the schema push, so it is never promoted; a running
 // server never refuses to start over it, because that would take down every
 // route the live app calls.
-// - Every notice is a push (ADR 0110): the four variables src/lib/push.ts
-//   reads (readConfig). Scripts may not import from src/lib, so the list is
-//   repeated here.
+// - Every notice is a push (ADR 0110, ADR 0112): the four variables
+//   src/lib/push.ts reads (APNS_ENV_VARS). Scripts may not import from
+//   src/lib, so the list is repeated here; push.test.ts fails if it drifts.
 // - Someone has to be able to become the owner: the bootstrap matches
 //   OWNER_EMAIL or OWNER_APPLE_SUB at sign-in, and with both blank it matches
 //   nobody (src/lib/ownerBootstrap.ts).

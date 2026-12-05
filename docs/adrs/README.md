@@ -120,3 +120,4 @@ link to it.
 | [0109](0109-ios-invite-code-held-by-appstate-redeemed-after-terms.md) | iOS invites: AppState holds the link's code and redeems it at the first stage after terms; the Invite tab creates a link and opens the share sheet | Accepted | Integrations |
 | [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | iPhone only, Sign in with Apple only, no phone numbers, no SMS, and an address window | Accepted | Product |
 | [0111](0111-deterministic-only-no-ai.md) | Deterministic only: no AI or model anywhere; the request card and briefing are templates | Accepted | Product |
+| [0112](0112-apns-host-per-token-payload-contract-and-build-check.md) | APNs: the host per token, one payload contract, a provider that never throws, and a production build that refuses without its key | Accepted | Integrations |

@@ -1,6 +1,12 @@
 import { createSign, createPrivateKey } from 'node:crypto'
-import { connect } from 'node:http2'
+import { connect as http2Connect, type ClientHttp2Session } from 'node:http2'
+import { apnsPayload } from '@/lib/providers/apnsPayload'
+import type { PushDevice, PushMessage } from '@/lib/providers/types'
 
+// The real APNs sender (ADR 0050, ADR 0112). Only src/lib/providers/apns.ts
+// imports it (eslint.config.mjs); everything else sends through
+// getProviders().push.
+//
 // APNs is HTTP/2 only — Node's fetch cannot speak it, so this uses node:http2
 // directly. That confines the module to the Node runtime (not Edge), which is
 // where the cron route already runs.
@@ -8,42 +14,56 @@ import { connect } from 'node:http2'
 // Apple rejects provider tokens older than one hour and also rejects tokens
 // regenerated too often, so one token is minted and reused for 50 minutes.
 const TOKEN_TTL_MS = 50 * 60 * 1000
-const APNS_PROD_HOST = 'https://api.push.apple.com'
-const APNS_SANDBOX_HOST = 'https://api.sandbox.push.apple.com'
+// A send that hangs must not hold up the cron tick or a booking response.
+const DEFAULT_TIMEOUT_MS = 10_000
+// Apple refuses an `apns-collapse-id` over 64 bytes (400 BadCollapseId).
+const COLLAPSE_ID_MAX_BYTES = 64
 
-let cached: { token: string; mintedAt: number } | null = null
+const APNS_HOSTS = {
+  sandbox: 'https://api.sandbox.push.apple.com',
+  production: 'https://api.push.apple.com',
+} as const
 
-export function resetPushTokenCache() {
-  cached = null
-}
+/**
+ * The variables the real sender needs, and the ones `scripts/vercel-build.mjs`
+ * refuses a production build without (it can't import from src/lib, so it
+ * repeats the list; `vercel-build.test.ts` pins that copy).
+ */
+export const APNS_ENV_VARS = ['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_PRIVATE_KEY', 'APNS_BUNDLE_ID'] as const
 
-type ApnsConfig = {
+export type ApnsConfig = {
   keyId: string
   teamId: string
   privateKeyPem: string
   bundleId: string
-  host: string
 }
 
-function readConfig(): ApnsConfig {
-  const keyId = process.env.APNS_KEY_ID
-  const teamId = process.env.APNS_TEAM_ID
-  // The .p8 contents live in an env var, not a file: Vercel has no persistent
-  // filesystem to read a key from at request time.
-  const privateKeyPem = process.env.APNS_PRIVATE_KEY
-  const bundleId = process.env.APNS_BUNDLE_ID
-
-  if (!keyId || !teamId || !privateKeyPem || !bundleId) {
-    throw new Error('Push not configured')
-  }
-
+/**
+ * The APNs config from the environment, or null when any variable is blank.
+ * There is deliberately no host here: each token says which APNs it belongs
+ * to (`DeviceToken.apnsEnv`), so one server pushes to Debug and TestFlight
+ * builds alike, and the old global `APNS_ENVIRONMENT` is not read.
+ */
+export function readApnsConfig(env: Record<string, string | undefined>): ApnsConfig | null {
+  const [keyId, teamId, privateKey, bundleId] = APNS_ENV_VARS.map((name) => env[name]?.trim())
+  if (!keyId || !teamId || !privateKey || !bundleId) return null
   return {
     keyId,
     teamId,
-    privateKeyPem: privateKeyPem.replace(/\\n/g, '\n'),
+    // The .p8 contents live in an env var, not a file: Vercel has no
+    // persistent filesystem, and holds the key on one line, `\n`-escaped.
+    privateKeyPem: privateKey.replace(/\\n/g, '\n'),
     bundleId,
-    host: process.env.APNS_ENVIRONMENT === 'sandbox' ? APNS_SANDBOX_HOST : APNS_PROD_HOST,
   }
+}
+
+/**
+ * The APNs host for a token. A sandbox token is only valid on the sandbox
+ * host and a production token only on the production one; the wrong host
+ * rejects it. Anything but `sandbox` is production, the column's default.
+ */
+export function apnsHost(apnsEnv: string): string {
+  return apnsEnv === 'sandbox' ? APNS_HOSTS.sandbox : APNS_HOSTS.production
 }
 
 /**
@@ -70,40 +90,113 @@ export function buildProviderToken(config: Pick<ApnsConfig, 'keyId' | 'teamId' |
   return `${unsigned}.${Buffer.from(signature).toString('base64url')}`
 }
 
-function providerToken(config: ApnsConfig): string {
-  if (cached && Date.now() - cached.mintedAt < TOKEN_TTL_MS) return cached.token
+let cached: { token: string; mintedAt: number; key: string } | null = null
 
-  const token = buildProviderToken(config, Date.now())
-  cached = { token, mintedAt: Date.now() }
+export function resetPushTokenCache() {
+  cached = null
+}
+
+/** The provider token for `config`, reused for 50 minutes (TOKEN_TTL_MS). */
+export function providerToken(config: Pick<ApnsConfig, 'keyId' | 'teamId' | 'privateKeyPem'>, now: number): string {
+  const key = `${config.teamId}.${config.keyId}`
+  if (cached && cached.key === key && now - cached.mintedAt < TOKEN_TTL_MS) return cached.token
+
+  const token = buildProviderToken(config, now)
+  cached = { token, mintedAt: now, key }
   return token
 }
 
-export type PushResult = { ok: boolean; unregistered: boolean; status: number }
+/** Everything one send puts on the wire, built without any I/O. */
+export function buildApnsRequest(device: PushDevice, message: PushMessage, config: ApnsConfig, bearer: string) {
+  const collapse =
+    message.collapseId && Buffer.byteLength(message.collapseId) <= COLLAPSE_ID_MAX_BYTES ? message.collapseId : null
+  return {
+    origin: apnsHost(device.apnsEnv),
+    headers: {
+      ':method': 'POST',
+      ':path': `/3/device/${device.token}`,
+      authorization: `bearer ${bearer}`,
+      'apns-topic': config.bundleId,
+      'apns-push-type': 'alert',
+      ...(collapse ? { 'apns-collapse-id': collapse } : {}),
+    },
+    // `route` sits top level beside `aps` (ADR 0051): the app's notification
+    // delegate hands it to the Router.
+    body: JSON.stringify(apnsPayload(message)),
+  }
+}
 
 /**
- * Sends one alert notification.
+ * `reason` is Apple's one-word reason (`Unregistered`, `BadDeviceToken`),
+ * when the body had one; nothing else from the answer is kept.
+ */
+export type PushResult = { ok: boolean; unregistered: boolean; status: number; reason?: string }
+
+/** A send that got no answer. `code` is safe to store; the message names no token or key. */
+export class ApnsSendError extends Error {
+  constructor(readonly code: 'key_invalid' | 'timeout' | 'network') {
+    super(`APNs send failed: ${code}`)
+    this.name = 'ApnsSendError'
+  }
+}
+
+type SendDeps = {
+  config: ApnsConfig
+  /** Real milliseconds since the epoch; see providerToken. */
+  now?: number
+  connect?: (authority: string) => ClientHttp2Session
+  timeoutMs?: number
+}
+
+function reasonOf(body: string): string | undefined {
+  try {
+    const reason = JSON.parse(body)?.reason
+    return typeof reason === 'string' && /^[A-Za-z]{1,64}$/.test(reason) ? reason : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Sends one alert notification to one device, on the APNs host its token
+ * belongs to.
  *
  * `unregistered` is the signal that matters operationally: APNs answers 410
- * when the app has been deleted, and that token must be dropped or every
- * later send wastes a request on a device that no longer exists.
+ * when the app has been deleted, and that token must be dropped (notify.ts
+ * does) or every later send wastes a request on a device that no longer
+ * exists. Never logs the device token or the key.
  */
 export async function sendPushNotification(
-  deviceToken: string,
-  message: { title: string; body: string }
+  device: PushDevice,
+  message: PushMessage,
+  {
+    config,
+    // Apple checks `iat` against real time, so this is the wall clock, not
+    // clock.ts: a dev clock moved a day ahead would mint a token Apple refuses.
+    now = Date.now(),
+    connect = (authority) => http2Connect(authority),
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+  }: SendDeps
 ): Promise<PushResult> {
-  const config = readConfig()
-  const client = connect(config.host)
+  let bearer: string
+  try {
+    bearer = providerToken(config, now)
+  } catch {
+    throw new ApnsSendError('key_invalid')
+  }
+
+  const req = buildApnsRequest(device, message, config, bearer)
+  const client = connect(req.origin)
 
   try {
     return await new Promise<PushResult>((resolve, reject) => {
-      client.on('error', reject)
+      const fail = (code: 'timeout' | 'network') => () => reject(new ApnsSendError(code))
+      client.on('error', fail('network'))
 
-      const request = client.request({
-        ':method': 'POST',
-        ':path': `/3/device/${deviceToken}`,
-        authorization: `bearer ${providerToken(config)}`,
-        'apns-topic': config.bundleId,
-        'apns-push-type': 'alert',
+      const request = client.request(req.headers)
+      request.setTimeout(timeoutMs, () => {
+        request.close()
+        reject(new ApnsSendError('timeout'))
       })
 
       let status = 0
@@ -118,19 +211,16 @@ export async function sendPushNotification(
       })
 
       request.on('end', () => {
-        if (status !== 200) {
-          console.error(`APNs send failed (${status}): ${body}`)
-        }
-        resolve({ ok: status === 200, unregistered: status === 410, status })
+        const reason = reasonOf(body)
+        if (status !== 200) console.error(`APNs send failed (${status}${reason ? ` ${reason}` : ''})`)
+        // Apple refused the provider token itself: mint a fresh one next time
+        // rather than reuse it until the cache expires.
+        if (reason === 'ExpiredProviderToken' || reason === 'InvalidProviderToken') resetPushTokenCache()
+        resolve({ ok: status === 200, unregistered: status === 410, status, ...(reason ? { reason } : {}) })
       })
 
-      request.on('error', reject)
-
-      request.end(
-        JSON.stringify({
-          aps: { alert: { title: message.title, body: message.body }, sound: 'default' },
-        })
-      )
+      request.on('error', fail('network'))
+      request.end(req.body)
     })
   } finally {
     client.close()
