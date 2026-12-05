@@ -12,6 +12,7 @@ import { now } from '@/lib/clock'
 import { getSettings } from '@/lib/settings'
 import { todayInStudio } from '@/lib/studioTime'
 import { clearPause } from '@/lib/booking'
+import { cleanNote } from '@/lib/personName'
 import {
   FORMER_CLIENT,
   OWNER_BOOKING_SELECT,
@@ -149,7 +150,7 @@ export async function getClient(id: string): Promise<ClientDetail | null> {
             memberId: c.memberId,
             memberName: c.member?.name ?? null,
             answer: c.answer,
-            note: c.note,
+            note: cleanNote(c.note),
             respondedAt: c.respondedAt ? c.respondedAt.toISOString() : null,
           }))
         : null,

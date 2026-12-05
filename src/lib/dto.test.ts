@@ -710,6 +710,19 @@ describe('owner request cards (S7.4, ux §4.6, ADR 0095)', () => {
     expect(dto).not.toHaveProperty('requesterId')
   })
 
+  it('a card stored before notes were cleaned is shown clean: the note in its facts loses hidden characters (#166 review)', () => {
+    const stored = {
+      ...facts,
+      people: [
+        { ...facts.people[0], note: '\u202EGym\u200B friend.\u2069' },
+        { namedAs: 'Mia Chen', member: { id: 'persona_l2', name: 'Mia Chen' }, outcome: 'no' as const, note: '\u200B\u202E' },
+      ],
+    }
+    const dto = ownerRequestDto(row({ facts: stored }) as never, stored)
+    expect(dto.facts.people.map((p) => p.note)).toEqual(['Gym friend.', null])
+    expect(dto.summary).toContain('Kara Lee said yes: "Gym friend."')
+  })
+
   it('summaryIsAi is always false (kept for the app), and no card built yet means no summary', () => {
     expect(ownerRequestDto(row({ facts: { ...facts, summarySource: 'template' } }) as never, facts).summaryIsAi).toBe(false)
     expect(ownerRequestDto(row({ summary: null }) as never, facts)).toMatchObject({ summary: null, summaryIsAi: false })

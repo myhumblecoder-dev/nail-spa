@@ -6,6 +6,7 @@ import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
 import { preview } from '@/lib/copy'
 import { templateSummary, type CardFacts } from '@/lib/requestCard'
+import { cleanNote } from '@/lib/personName'
 
 // Every client response is built here from an explicit select, never a raw
 // row (ADR 0036). Each builder names its output fields one by one, so a field
@@ -610,7 +611,9 @@ export function ownerRequestDto(row: OwnerRequestRow, facts: CardFacts): OwnerRe
     facts: {
       version: facts.version,
       requesterName: facts.requesterName,
-      people: facts.people,
+      // Cleaned again on the way out: a card stored before notes were cleaned
+      // at build time keeps its facts as they were (#166 review).
+      people: facts.people.map((p) => ({ ...p, note: cleanNote(p.note) })),
       confirmedCount: facts.confirmedCount,
       namedCount: facts.namedCount,
       confirmedBy: facts.confirmedBy,

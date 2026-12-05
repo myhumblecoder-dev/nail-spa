@@ -58,6 +58,21 @@ describe('computeFacts', () => {
     })
   })
 
+  // The app shows facts.people[i].note as it is (RequestCardView), so the
+  // facts themselves carry the cleaned note, not only the summary (#166 review).
+  it("a member's note in the facts loses bidi and invisible characters; only-hidden is no note", () => {
+    const facts = computeFacts(
+      input({
+        confirmations: [
+          { id: 'c1', namedAs: 'Kara Lee', member: kara, answer: 'YES', note: ' \u202EGym\u200B friend,\nlovely.\u2066 ', respondedAt: NOW },
+          { id: 'c2', namedAs: 'Mia Chen', member: mia, answer: 'NO', note: '\u200B\u202E\u3164 ', respondedAt: NOW },
+        ],
+      }),
+      NOW,
+    )
+    expect(facts.people.map((p) => p.note)).toEqual(['Gym friend,\nlovely.', null])
+  })
+
   it('confirmedBy is the earliest YES, not the first named (ADR 0070)', () => {
     const facts = computeFacts(
       input({

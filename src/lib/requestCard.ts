@@ -3,7 +3,7 @@ import { prisma } from '@/lib/db'
 import { notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
 import { nameDistance, nameTokens, requestWarnings, type RequestWarning } from '@/lib/membership'
-import { stripHidden } from '@/lib/personName'
+import { cleanNote, stripHidden } from '@/lib/personName'
 
 // Yoyo's request card (architecture §5.4, ux §4.6 and §6.4, ADRs 0094,
 // 0111). Code computes every fact and stores it in JoinRequest.facts, and
@@ -113,7 +113,8 @@ export function computeFacts(input: CardInput, now: Date): CardFacts {
     // Only the id and name: a member row may carry more, and facts are shown to Yoyo.
     member: c.member ? { id: c.member.id, name: c.member.name?.trim() || c.namedAs } : null,
     outcome: outcome(c),
-    note: c.member ? c.note : null,
+    // The app shows this note as stored, so it is stored clean (#166 review).
+    note: c.member ? cleanNote(c.note) : null,
   }))
 
   const yeses = input.confirmations.filter((c) => c.member && c.answer === 'YES').sort(byFirstAnswer)

@@ -21,8 +21,17 @@ const INVISIBLE = /[͏ᅟᅠㅤﾠ]/u
 const INVISIBLE_ALL = /[͏ᅟᅠㅤﾠ]/gu
 // Format characters (Cf): bidi marks, embeddings, overrides and isolates,
 // zero-width spaces and joiners, the soft hyphen, the BOM, tag characters.
-// None is visible; each can reorder or hide what a reader sees.
-const FORMAT = /\p{Cf}/gu
+// None is visible; each can reorder or hide what a reader sees. The two
+// joiners are judged apart, by what is on either side of them.
+const FORMAT = /[^\P{Cf}\u200C\u200D]/gu
+// A ZWJ between two emoji builds one emoji (a family, a skin-toned
+// profession, a heart on fire); a ZWNJ after a letter (and its marks, such as
+// a virama) and before another is spelling in Persian and Indic scripts. Any
+// other joiner is hidden text and goes.
+// Sticky: tried exactly at the joiner, with the whole text around it.
+const EMOJI_ZWJ = /(?<=\p{Extended_Pictographic}[\u{FE0F}\p{Emoji_Modifier}]?)\u200D(?=\p{Extended_Pictographic})/uy
+const LETTER_ZWNJ = /(?<=\p{L}\p{M}*)\u200C(?=\p{L})/uy
+const JOINER = /[\u200C\u200D]/gu
 // Control characters other than the whitespace a caller folds itself.
 const CONTROL = /[^\P{Cc}\t\n\r\v\f]/gu
 
@@ -33,7 +42,24 @@ const CONTROL = /[^\P{Cc}\t\n\r\v\f]/gu
  * and tabs are left for the caller to fold.
  */
 export function stripHidden(text: string): string {
-  return text.replace(FORMAT, '').replace(INVISIBLE_ALL, '').replace(CONTROL, ' ')
+  const visible = text.replace(FORMAT, '').replace(INVISIBLE_ALL, '').replace(CONTROL, ' ')
+  // Judged after the rest is gone, so a hidden character between an emoji
+  // and its joiner can't make a wanted joiner look stray.
+  return visible.replace(JOINER, (joiner, at: number) => {
+    const keep = joiner === '\u200D' ? EMOJI_ZWJ : LETTER_ZWNJ
+    keep.lastIndex = at
+    return keep.test(visible) ? joiner : ''
+  })
+}
+
+/**
+ * A note a person wrote, as Yoyo reads it in full (a member's answer on a
+ * request card, a voucher on a client's page): hidden characters stripped,
+ * ends trimmed, line breaks inside kept. Null when nothing visible is left.
+ */
+export function cleanNote(note: string | null): string | null {
+  if (note === null) return null
+  return stripHidden(note).trim() || null
 }
 
 /** The cleaned name, or null. Spaces and tabs collapse to one space; NFC form. */

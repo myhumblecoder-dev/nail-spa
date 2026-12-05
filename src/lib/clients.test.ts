@@ -291,6 +291,25 @@ describe('getClient', () => {
       { namedAs: 'Jen S.', memberId: null, memberName: null, answer: null, note: null, respondedAt: null },
     ])
   })
+
+  it("a voucher's note loses bidi and invisible characters; only-hidden is no note (#166 review)", async () => {
+    const vouch = (note: string) => ({
+      namedAs: 'Kara Lee',
+      memberId: 'persona_l1',
+      member: { name: 'Kara Lee' },
+      answer: 'YES',
+      note,
+      respondedAt: new Date('2026-11-28T12:00:00Z'),
+    })
+    db.user.findFirst.mockResolvedValue({
+      ...detailRow,
+      joinedVia: 'REQUEST',
+      joinRequest: { confirmations: [vouch('\u202EGym\u200B friend.'), vouch('\u200B\u3164')] },
+    } as never)
+    db.booking.findMany.mockResolvedValue([] as never)
+    const detail = await getClient('persona_l2')
+    expect(detail?.vouchers?.map((v) => v.note)).toEqual(['Gym friend.', null])
+  })
 })
 
 describe('clearClientPause (ADR 0006, 0088)', () => {
