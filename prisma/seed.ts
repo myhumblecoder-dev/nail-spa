@@ -3,9 +3,8 @@
  * to a known world, from docs/architecture.md §14.4.
  *
  * Localhost only (ADR 0059): the guard runs before anything is imported that
- * could open a connection. There are no phone numbers (ADR 0110), except
- * Kara's, kept in the fictional 555-01xx range only while the text channel
- * lives (S5a removes both).
+ * could open a connection. There are no phone numbers (ADR 0110): every
+ * persona's phone is written null, which also clears one an older seed left.
  *
  * Re-runnable without a reset. Every row has a fixed id; the seed upserts the
  * personas and the studio settings, and deletes and recreates everything the
@@ -124,13 +123,16 @@ async function main() {
         await tx.booking.deleteMany({ where: { clientId: owned } })
         await tx.message.deleteMany({ where: { clientId: owned } })
         await tx.clientNote.deleteMany({ where: { clientId: owned } })
-        // A persona removed by hand is put back below; without this its next
-        // removal's neutral text would be skipped as a duplicate.
-        await tx.notice.deleteMany({ where: { key: { in: SEEDED_USERS.map((id) => `removed:${id}`) } } })
         // The seeded requests keep their ids too: without this, Yoyo's card push
-        // for a re-seeded req_priya would be skipped as last session's duplicate.
+        // for a re-seeded req_priya would be skipped as last session's duplicate,
+        // and so would approving her again, leaving no welcome line in the
+        // thread the messages wipe above just emptied (ADR 0110).
         await tx.notice.deleteMany({
-          where: { key: { in: SEEDED_REQUESTS.map((id) => `request-card:${id}`) } },
+          where: {
+            key: {
+              in: SEEDED_REQUESTS.flatMap((id) => [`request-card:${id}`, `request-approved:${id}`, `request-declined:${id}`]),
+            },
+          },
         })
         await tx.closedDay.deleteMany({})
         // Every limit starts from zero. Windows outlive a seed otherwise, so a
@@ -156,9 +158,7 @@ async function main() {
         const mia = applyNoShow(applyNoShow({ noShowCount: 0, bookingPaused: false }, studio.noShowLimit), studio.noShowLimit)
         const users = [
           { id: P.owner, role: 'OWNER', status: 'ACTIVE', name: 'Yoyo', depth: 0, joinedVia: 'OWNER_BOOTSTRAP', invitedById: null, ...admitted(400) },
-          // Kara's number is the one left (ADR 0110): notify.db.test.ts still
-          // proves a text goes out once, until S5a removes the text channel.
-          { id: P.kara, name: 'Kara Lee', email: 'kara@example.com', phone: '+15555550101', depth: 1, joinedVia: 'INVITE', invitedById: P.owner, ...admitted(200) },
+          { id: P.kara, name: 'Kara Lee', email: 'kara@example.com', depth: 1, joinedVia: 'INVITE', invitedById: P.owner, ...admitted(200) },
           { id: P.mia, name: 'Mia Chen', email: 'mia@example.com', depth: 2, joinedVia: 'INVITE', invitedById: P.kara, ...admitted(90), ...mia },
           // Depth 2 (as an approved request): the App Review account must never be
           // able to make an invite link, which would let a reviewer bring anyone in.
@@ -232,7 +232,7 @@ async function main() {
         }
         // Seeded bookings keep their ids across seeds, but the Notice ledger
         // outlives them: without this, a re-seeded bk_kara_tomorrow's change or
-        // cancel text would be skipped as a duplicate of last session's. Keys
+        // cancel notice would be skipped as a duplicate of last session's. Keys
         // put the booking id between colons (`booking-change:<id>:<n>`,
         // `reminder:<id>:<date>`) or at the end (`booking-cancel:<id>`).
         await tx.notice.deleteMany({

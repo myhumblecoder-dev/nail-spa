@@ -1,6 +1,7 @@
-// The send ledger (architecture §6.2, ADRs 0055 and 0075). Every text and push has a key
-// naming the *event*; a send first claims that key by inserting a Notice row,
-// and the unique index on `key` is what stops two runs texting anyone twice.
+// The send ledger (architecture §6.2, ADRs 0055 and 0075). Every notice has a
+// key naming the *event*; a send first claims that key by inserting a Notice
+// row, and the unique index on `key` is what stops two runs sending anything
+// twice. The same key is the in-app record line's `Message.noticeKey`.
 
 import { Prisma, type Notice } from '@prisma/client'
 import { prisma } from '@/lib/db'
@@ -10,12 +11,17 @@ import { now } from '@/lib/clock'
 export const MAX_ATTEMPTS = 3
 const ERROR_CHARS = 500
 
-export type NoticeChannel = 'sms' | 'push' | 'sms+push'
+/**
+ * What a notice owes (ADR 0110): the client's in-app record line and/or a
+ * push. Old rows may say `sms`; nothing sends that any more, so a failed one
+ * is simply never delivered again.
+ */
+export type NoticeChannel = 'record' | 'push' | 'record+push'
 
 /** Keys name the event, never the attempt. */
 export const noticeKey = {
   bookingConfirm: (bookingId: string) => `booking-confirm:${bookingId}`,
-  /** `n` is the booking's change count after this change: every change earns one text. */
+  /** `n` is the booking's change count after this change: every change earns one notice. */
   bookingChange: (bookingId: string, n: number) => `booking-change:${bookingId}:${n}`,
   /** A booking is cancelled at most once, so the id alone names the event. */
   bookingCancel: (bookingId: string) => `booking-cancel:${bookingId}`,
@@ -31,8 +37,6 @@ export const noticeKey = {
   requestCard: (requestId: string) => `request-card:${requestId}`,
   /** An invite admits at most once, so its id alone names the event (ADR 0110, Q5). */
   ownerNewMember: (inviteId: string) => `owner-new-member:${inviteId}`,
-  /** A member is removed at most once. */
-  removed: (userId: string) => `removed:${userId}`,
   /** A request is decided at most once (ADR 0097), so the id alone names the event. */
   requestApproved: (requestId: string) => `request-approved:${requestId}`,
   requestDeclined: (requestId: string) => `request-declined:${requestId}`,
@@ -69,7 +73,7 @@ function isUniqueViolation(error: unknown): boolean {
  * one conditional update, so re-running the same notify is how a retry
  * happens, and two retries racing for one failed row cannot both win it. A
  * `claimed` row is never taken back: that send may have gone out before its
- * run crashed, and a missing text beats a duplicate (ADR 0055).
+ * run crashed, and a missing notice beats a duplicate (ADR 0055).
  */
 export async function claim(key: string, channel: NoticeChannel): Promise<Notice | null> {
   try {
@@ -87,15 +91,10 @@ export async function claim(key: string, channel: NoticeChannel): Promise<Notice
   return prisma.notice.findUnique({ where: { key } })
 }
 
-/**
- * `note`: why a channel was settled without being delivered (`opted_out`
- * when Twilio says the number replied STOP, ADR 0104). Kept in `lastError` so
- * the ledger still shows it; otherwise cleared.
- */
-export async function markSent(id: string, note?: string): Promise<void> {
+export async function markSent(id: string): Promise<void> {
   await prisma.notice.update({
     where: { id },
-    data: { status: 'sent', attempts: { increment: 1 }, sentAt: now(), lastError: note?.slice(0, ERROR_CHARS) ?? null },
+    data: { status: 'sent', attempts: { increment: 1 }, sentAt: now(), lastError: null },
   })
 }
 

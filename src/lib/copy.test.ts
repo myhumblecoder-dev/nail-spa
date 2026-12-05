@@ -12,35 +12,21 @@ const studio = {
 }
 const ADDRESS = studio.address
 
-const link = 'nailspa://bookings/bk_1'
-
-// Every SMS in ux-design §6.1 that the studio sends (the code text is Twilio
-// Verify's own template, ADR 0049), built with sample variables.
-const sms: Record<string, string> = {
-  bookingConfirmation: copy.bookingConfirmationText(studio, {
+// Every in-app record line in ux-design §6.1 (ADR 0110), built with sample
+// variables. There are no texts.
+const records: Record<string, string> = {
+  bookingConfirmed: copy.bookingConfirmedRecord({
     date: '2026-12-04',
     startMinute: 630,
     serviceName: 'Gel manicure',
     priceCents: 4500,
-    link,
   }),
-  bookingChanged: copy.bookingChangedText(studio, { date: '2026-12-05', startMinute: 660 }),
-  reminder: copy.reminderText(studio, { startMinute: 630, serviceName: 'Gel manicure', link }),
-  cancelledByClient: copy.cancelledByClientText(studio, { date: '2026-12-04', link: 'nailspa://book' }),
-  cancelledByOwner: copy.cancelledByOwnerText(studio, { date: '2026-12-04', link: 'nailspa://book' }),
-  memberConfirmationAsk: copy.memberConfirmationAskText(studio, { requesterName: 'Kara Lee', link: 'nailspa://m/c1' }),
-  requestApproved: copy.requestApprovedText(studio, { link: 'nailspa://book' }),
-  requestDeclined: copy.requestDeclinedText(studio),
-  removed: copy.removedText(studio),
-  bookingPaused: copy.bookingPausedText(studio),
-  messageReply: copy.messageReplyText(studio, { link: 'nailspa://messages' }),
-  unpaidNudge: copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 1 }),
-  briefing: copy.briefingText(studio, {
-    visit: { clientName: 'Jamie Ortiz', startMinute: 630, serviceName: 'Gel manicure' },
-    notes: 1,
-  }),
-  briefingNobody: copy.briefingText(studio, { visit: null, notes: 0 }),
-  requestCard: copy.requestCardText(studio, { requesterName: 'Jamie Ortiz', confirmed: 1, asked: 2 }),
+  bookingChanged: copy.bookingChangedRecord({ date: '2026-12-05', startMinute: 660 }),
+  reminder: copy.reminderRecord({ startMinute: 630, serviceName: 'Gel manicure' }),
+  cancelledByClient: copy.cancelledByClientRecord({ date: '2026-12-04' }),
+  cancelledByOwner: copy.cancelledByOwnerRecord(studio, { date: '2026-12-04' }),
+  requestApproved: copy.requestApprovedRecord(),
+  bookingPaused: copy.bookingPausedRecord(studio),
 }
 
 const push: Record<string, copy.PushCopy> = {
@@ -56,114 +42,52 @@ const push: Record<string, copy.PushCopy> = {
   memberAsk: copy.memberAskPush({ requesterName: 'Kara Lee' }),
   cancelledByOwner: copy.cancelledByOwnerPush(studio, { date: '2026-12-04' }),
   newMember: copy.newMemberPush({ memberName: 'Lee', inviterName: 'Kara' }),
+  bookingConfirmed: copy.bookingConfirmedPush({ date: '2026-12-04', startMinute: 630, serviceName: 'Gel manicure' }),
+  bookingChanged: copy.bookingChangedPush({ date: '2026-12-05', startMinute: 660 }),
+  cancelledByClient: copy.cancelledByClientPush({ date: '2026-12-04' }),
+  bookingPaused: copy.bookingPausedPush(studio),
+  requestApproved: copy.requestApprovedPush(),
+  requestDeclined: copy.requestDeclinedPush(studio),
 }
 
-describe('SMS copy (ux-design §6.1)', () => {
-  it.each(Object.entries(sms))('%s starts with the studio name', (_name, text) => {
-    expect(text.startsWith(`${studio.studioName}: `)).toBe(true)
-  })
-
-  it.each(Object.entries(sms).filter(([name]) => name !== 'reminder'))(
-    '%s never contains the address',
-    (_name, text) => {
-      expect(text).not.toContain(ADDRESS)
-      expect(text).not.toContain(studio.addressNote)
-    }
-  )
-
-  it('never leaks the secret phrase', () => {
-    for (const text of Object.values(sms)) expect(text).not.toContain(studio.secretPhrase)
-  })
-
+describe('in-app record lines (ux-design §6.1, ADR 0110)', () => {
   it('reads exactly as agreed', () => {
-    expect(sms.bookingConfirmation).toBe(
-      "Yoyo's: you're booked for Fri 4 Dec at 10:30am — Gel manicure, $45. We'll text the address the day before. Change or cancel: nailspa://bookings/bk_1"
-    )
-    expect(sms.bookingChanged).toBe("Yoyo's: your visit is now Sat 5 Dec at 11:00am. See you then!")
-    expect(sms.reminder).toBe(
-      "Yoyo's: see you tomorrow at 10:30am for Gel manicure. Address: 123 Example Lane, Springfield. Side door, ring twice. Need to change? nailspa://bookings/bk_1"
-    )
-    expect(sms.cancelledByClient).toBe("Yoyo's: your visit on Fri 4 Dec is cancelled. Book again anytime: nailspa://book")
-    expect(sms.cancelledByOwner).toBe(
-      "Yoyo's: sorry, Yoyo has had to cancel your visit on Fri 4 Dec. Pick another day here: nailspa://book"
-    )
-    expect(sms.memberConfirmationAsk).toBe(
-      "Yoyo's: Kara Lee has asked to join and says you know each other. Is that right? nailspa://m/c1"
-    )
-    expect(sms.requestApproved).toBe("Yoyo's: welcome! You can book your first visit here: nailspa://book")
-    expect(sms.requestDeclined).toBe("Yoyo's: thanks for your interest. Yoyo isn't able to take new clients right now.")
-    expect(sms.removed).toBe(
-      "Yoyo's: your account has been closed and upcoming visits cancelled. Thanks for coming in."
-    )
-    expect(sms.messageReply).toBe("Yoyo's: Yoyo replied to your message. nailspa://messages")
-    expect(sms.bookingPaused).toBe(
-      "Yoyo's: we missed you today. Booking is paused for now — message Yoyo in the app to sort it out."
-    )
+    expect(records.bookingConfirmed).toBe("You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.")
+    expect(records.bookingChanged).toBe('Your visit is now Sat 5 Dec at 11:00am.')
+    expect(records.reminder).toBe('See you tomorrow at 10:30am for Gel manicure. The address is in the app.')
+    expect(records.cancelledByClient).toBe('Your visit on Fri 4 Dec is cancelled.')
+    expect(records.cancelledByOwner).toBe('Yoyo has had to cancel your visit on Fri 4 Dec.')
+    expect(records.requestApproved).toBe('Welcome! You can book your first visit now.')
+    expect(records.bookingPaused).toBe('We missed you today. Booking is paused for now — message Yoyo to sort it out.')
   })
 
-  it("the owner's unpaid-nudge text is worded for a text, not a push: nothing to tap (ADR 0100)", () => {
-    expect(sms.unpaidNudge).toBe("Yoyo's: did Jamie pay today? If so, mark it paid in the app.")
-    expect(copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 2 })).toBe(
-      "Yoyo's: did Jamie and 1 other pay today? If so, mark them paid in the app."
-    )
-    expect(copy.unpaidNudgeText(studio, { clientName: 'Jamie Ortiz', count: 3 })).toBe(
-      "Yoyo's: did Jamie and 2 others pay today? If so, mark them paid in the app."
-    )
+  it('never contains the address, the arrival note, the secret phrase or a link', () => {
+    for (const line of Object.values(records)) {
+      expect(line).not.toContain(ADDRESS)
+      expect(line).not.toContain(studio.addressNote)
+      expect(line).not.toContain(studio.secretPhrase)
+      expect(line).not.toMatch(/https?:|nailspa:\/\//)
+    }
   })
 
-  it("the owner's briefing text is worded for a text: where to read it, never the notes themselves (ADR 0102)", () => {
-    expect(sms.briefing).toBe("Yoyo's: tomorrow, Jamie at 10:30am — Gel manicure. Your briefing and 1 note are in the app.")
-    expect(sms.briefingNobody).toBe("Yoyo's: no one booked tomorrow.")
-    const visit = { clientName: 'Jamie', startMinute: 600, serviceName: 'Spa pedicure' }
-    expect(copy.briefingText(studio, { visit, notes: 0 })).toBe(
-      "Yoyo's: tomorrow, Jamie at 10:00am — Spa pedicure. Your briefing is in the app."
-    )
-    expect(copy.briefingText(studio, { visit, notes: 3 })).toBe(
-      "Yoyo's: tomorrow, Jamie at 10:00am — Spa pedicure. Your briefing and 3 notes are in the app."
-    )
+  it('never tells the reader to tap: a line in the thread is not a button', () => {
+    for (const line of Object.values(records)) expect(line).not.toMatch(/\btap\b/i)
   })
 
-  it("the owner's request-card text is worded for a text: where to decide, nothing to tap (ADR 0108)", () => {
-    expect(sms.requestCard).toBe("Yoyo's: new request from Jamie Ortiz — 1 of 2 confirmed. Decide in the app.")
-    expect(copy.requestCardText(studio, { requesterName: 'Kara Lee', confirmed: 0, asked: 1 })).toBe(
-      "Yoyo's: new request from Kara Lee — 0 of 1 confirmed. Decide in the app."
-    )
-  })
-
-  it('no text tells the reader to tap: a text has nothing to tap but a link', () => {
-    for (const text of Object.values(sms)) expect(text).not.toMatch(/\btap\b/i)
-  })
-
-  it('uses the studio and owner names from Settings, not hard-coded ones', () => {
+  it('uses the owner name from Settings, not a hard-coded one', () => {
     const other = { studioName: 'Nail Spa', ownerName: 'Mai' }
-    expect(copy.requestDeclinedText(other)).toBe(
-      "Nail Spa: thanks for your interest. Mai isn't able to take new clients right now."
-    )
+    expect(copy.cancelledByOwnerRecord(other, { date: '2026-12-04' })).toBe('Mai has had to cancel your visit on Fri 4 Dec.')
+    expect(copy.bookingPausedRecord(other)).toContain('message Mai')
   })
 
   it('shows cents only when the price has them', () => {
-    const text = copy.bookingConfirmationText(studio, {
-      date: '2026-12-04',
-      startMinute: 630,
-      serviceName: 'Gel manicure',
-      priceCents: 4550,
-      link,
-    })
-    expect(text).toContain('$45.50.')
+    expect(
+      copy.bookingConfirmedRecord({ date: '2026-12-04', startMinute: 630, serviceName: 'Gel manicure', priceCents: 4550 })
+    ).toContain('$45.50.')
   })
 
-  it('reminder without an address on file or arrival notes still reads cleanly', () => {
-    expect(
-      copy.reminderText(
-        { studioName: "Yoyo's", ownerName: 'Yoyo', address: null, addressNote: null },
-        { startMinute: 630, serviceName: 'Gel manicure', link }
-      )
-    ).toBe("Yoyo's: see you tomorrow at 10:30am for Gel manicure. Need to change? nailspa://bookings/bk_1")
-    expect(
-      copy.reminderText({ ...studio, addressNote: '' }, { startMinute: 630, serviceName: 'Gel manicure', link })
-    ).toBe(
-      "Yoyo's: see you tomorrow at 10:30am for Gel manicure. Address: 123 Example Lane, Springfield. Need to change? nailspa://bookings/bk_1"
-    )
+  it('there are no text builders left (ADR 0110)', () => {
+    expect(Object.keys(copy).filter((name) => /Text$/.test(name))).toEqual([])
   })
 })
 
@@ -197,6 +121,18 @@ describe('push copy (ux-design §6.2)', () => {
     expect(push.cancelledByOwner).toEqual({
       title: 'Visit cancelled',
       body: 'Yoyo has had to cancel your visit on Fri 4 Dec. Tap to pick another day.',
+    })
+    expect(push.bookingConfirmed).toEqual({ title: "You're booked", body: 'Fri 4 Dec, 10:30am · Gel manicure' })
+    expect(push.bookingChanged).toEqual({ title: 'Visit moved', body: 'Now Sat 5 Dec, 11:00am. See you then!' })
+    expect(push.cancelledByClient).toEqual({
+      title: 'Visit cancelled',
+      body: 'Your visit on Fri 4 Dec is cancelled. Book again anytime.',
+    })
+    expect(push.bookingPaused).toEqual({ title: 'Booking paused', body: 'We missed you today. Message Yoyo to sort it out.' })
+    expect(push.requestApproved).toEqual({ title: 'Welcome!', body: 'You can book your first visit now.' })
+    expect(push.requestDeclined).toEqual({
+      title: "Yoyo's",
+      body: "Thanks for your interest. Yoyo isn't able to take new clients right now.",
     })
   })
 

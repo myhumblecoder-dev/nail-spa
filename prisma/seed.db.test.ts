@@ -124,14 +124,11 @@ describe('seed', () => {
     expect(byId.persona_demo).toMatchObject({ status: 'ACTIVE', isDemo: true })
   })
 
-  // No phone numbers (ADR 0110). Kara alone keeps one, in the fictional range
-  // (ADR 0059), until S5a takes the text channel out: notify.db.test.ts still
-  // proves a text is sent once against her.
-  it('writes no phone and no phoneVerifiedAt on anyone but Kara (until S5a)', async () => {
+  // No phone numbers at all (ADR 0110): with the text channel gone, Kara's
+  // was the last. Re-seeding clears one an older seed left on her.
+  it('writes no phone and no phoneVerifiedAt on anyone', async () => {
     const users = await prisma.user.findMany({ where: { id: { in: [...PERSONAS, 'seed_requester_jamie'] } } })
-    const withPhone = users.filter((u) => u.phone !== null).map((u) => u.id)
-    expect(withPhone).toEqual(['persona_l1'])
-    expect(users.find((u) => u.id === 'persona_l1')?.phone).toBe('+15555550101')
+    expect(users.filter((u) => u.phone !== null).map((u) => u.id)).toEqual([])
     expect(users.filter((u) => u.phoneVerifiedAt !== null).map((u) => u.id)).toEqual([])
   })
 
@@ -265,7 +262,7 @@ describe('seed', () => {
     )
   })
 
-  it('forgets the Notice rows that name seeded bookings, so their texts send again after a re-seed', async () => {
+  it('forgets the Notice rows that name seeded bookings, so their notices send again after a re-seed', async () => {
     const stale = [
       'booking-change:bk_kara_tomorrow:1',
       'owner-booking-moved:bk_kara_tomorrow:1',
@@ -274,11 +271,28 @@ describe('seed', () => {
       'booking-confirm:bk_mia_last_week',
     ]
     const keep = [`test-keep:${process.pid}`, 'booking-cancel:bk_kara_tomorrow_not_seeded']
-    await prisma.notice.createMany({ data: [...stale, ...keep].map((key) => ({ key, channel: 'sms', status: 'sent' })) })
+    await prisma.notice.createMany({ data: [...stale, ...keep].map((key) => ({ key, channel: 'record+push', status: 'sent' })) })
     try {
       seed(NOW)
       const left = (await prisma.notice.findMany({ where: { key: { in: [...stale, ...keep] } } })).map((n) => n.key)
       expect(left.sort()).toEqual([...keep].sort())
+    } finally {
+      await prisma.notice.deleteMany({ where: { key: { in: [...stale, ...keep] } } })
+    }
+  }, 60_000)
+
+  // The seed deletes the personas' messages, record lines included, so a
+  // decision notice that outlived it would be skipped as a duplicate and
+  // re-approved Priya would get no welcome line (ADR 0110).
+  it('forgets the decision notices of the seeded requests, so approving Priya again welcomes her again', async () => {
+    const stale = ['request-approved:req_priya', 'request-declined:req_priya', 'request-declined:req_jamie']
+    const keep = ['request-approved:req_not_seeded']
+    await prisma.notice.deleteMany({ where: { key: { in: [...stale, ...keep] } } })
+    await prisma.notice.createMany({ data: [...stale, ...keep].map((key) => ({ key, channel: 'record+push', status: 'sent' })) })
+    try {
+      seed(NOW)
+      const left = (await prisma.notice.findMany({ where: { key: { in: [...stale, ...keep] } } })).map((n) => n.key)
+      expect(left).toEqual(keep)
     } finally {
       await prisma.notice.deleteMany({ where: { key: { in: [...stale, ...keep] } } })
     }

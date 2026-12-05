@@ -17,7 +17,7 @@ const p2002 = () =>
     clientVersion: 'test',
   })
 
-const row = { id: 'n1', key: 'booking-confirm:b1', channel: 'sms', status: 'claimed', attempts: 0 }
+const row = { id: 'n1', key: 'booking-confirm:b1', channel: 'record', status: 'claimed', attempts: 0 }
 
 beforeEach(() => vi.resetAllMocks())
 
@@ -25,9 +25,9 @@ describe('claim', () => {
   it('inserts a claimed row and returns it', async () => {
     db.notice.create.mockResolvedValue(row as never)
 
-    await expect(claim('booking-confirm:b1', 'sms')).resolves.toEqual(row)
+    await expect(claim('booking-confirm:b1', 'record')).resolves.toEqual(row)
     expect(db.notice.create).toHaveBeenCalledWith({
-      data: { key: 'booking-confirm:b1', channel: 'sms', status: 'claimed' },
+      data: { key: 'booking-confirm:b1', channel: 'record', status: 'claimed' },
     })
   })
 
@@ -35,7 +35,7 @@ describe('claim', () => {
     db.notice.create.mockRejectedValue(p2002())
     db.notice.updateMany.mockResolvedValue({ count: 0 })
 
-    await expect(claim('booking-confirm:b1', 'sms')).resolves.toBeNull()
+    await expect(claim('booking-confirm:b1', 'record')).resolves.toBeNull()
   })
 
   it('takes back a failed row that still has attempts left, atomically', async () => {
@@ -43,7 +43,7 @@ describe('claim', () => {
     db.notice.updateMany.mockResolvedValue({ count: 1 })
     db.notice.findUnique.mockResolvedValue({ ...row, attempts: 1 } as never)
 
-    await expect(claim('booking-confirm:b1', 'sms+push')).resolves.toEqual({ ...row, attempts: 1 })
+    await expect(claim('booking-confirm:b1', 'record+push')).resolves.toEqual({ ...row, attempts: 1 })
     // Conditional on status and attempts in one statement: two retries racing
     // for the same failed row cannot both win it. The stored channel is kept:
     // it is what is still owed, and the caller sends only that.
@@ -56,7 +56,7 @@ describe('claim', () => {
   it('rethrows anything that is not a unique violation', async () => {
     db.notice.create.mockRejectedValue(new Error('connection refused'))
 
-    await expect(claim('k', 'sms')).rejects.toThrow('connection refused')
+    await expect(claim('k', 'push')).rejects.toThrow('connection refused')
   })
 })
 
@@ -70,15 +70,6 @@ describe('markSent / markFailed', () => {
     })
   })
 
-  it('markSent can keep a note on a send that is settled without delivery (STOP, ADR 0104)', async () => {
-    await markSent('n1', 'opted_out')
-
-    expect(db.notice.update).toHaveBeenCalledWith({
-      where: { id: 'n1' },
-      data: { status: 'sent', attempts: { increment: 1 }, sentAt: expect.any(Date), lastError: 'opted_out' },
-    })
-  })
-
   it('markFailed records the attempt and the error, trimmed to fit a log line', async () => {
     await markFailed('n1', 'x'.repeat(2000))
 
@@ -89,11 +80,11 @@ describe('markSent / markFailed', () => {
   })
 
   it('markFailed narrows the channel to what is still owed after a partial delivery', async () => {
-    await markFailed('n1', 'sms: boom', 'sms')
+    await markFailed('n1', 'push: boom', 'push')
 
     expect(db.notice.update).toHaveBeenCalledWith({
       where: { id: 'n1' },
-      data: { status: 'failed', attempts: { increment: 1 }, lastError: 'sms: boom', channel: 'sms' },
+      data: { status: 'failed', attempts: { increment: 1 }, lastError: 'push: boom', channel: 'push' },
     })
   })
 })
@@ -134,6 +125,10 @@ describe('noticeKey', () => {
     expect(noticeKey.bookingChange('b1', 1)).toBe('booking-change:b1:1')
     expect(noticeKey.bookingChange('b1', 2)).not.toBe(noticeKey.bookingChange('b1', 1))
     expect(noticeKey.bookingCancel('b1')).toBe('booking-cancel:b1')
+  })
+
+  it('has no removed key: removal sends nothing (ADR 0110)', () => {
+    expect(Object.hasOwn(noticeKey, 'removed')).toBe(false)
   })
 
   it("owner alerts have their own keys, so they never collide with the client's", () => {

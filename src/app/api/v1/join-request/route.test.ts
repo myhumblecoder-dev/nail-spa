@@ -75,7 +75,7 @@ beforeEach(() => {
     id: 'jr_1',
     confirmations: args.data.confirmations.create.map((c) => ({ id: `jc_${++seq}`, memberId: c.memberId })),
   })) as never)
-  mockNotify.mockResolvedValue({ status: 'sent', channels: ['sms'] })
+  mockNotify.mockResolvedValue({ status: 'sent', channels: ['push'] })
 })
 
 const RIGHT = { phrase: ' BabyCakes ', name: 'Nina Park', knownMembers: ['Kara Lee', 'Jen S.'] }

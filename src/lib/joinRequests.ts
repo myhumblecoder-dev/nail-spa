@@ -51,7 +51,7 @@ export type JoinRequestBody = { phrase: string; name: string; knownMembers: [str
 const text = (min: number) => z.string().trim().min(min).max(60)
 const Body = z.object({
   phrase: text(1),
-  // The requester's name is quoted in the member's text in the studio's
+  // The requester's name is quoted in the member's push in the studio's
   // voice, so it gets the strict person-name rule (no links, digits or line
   // breaks). Refused names are the same missing_fields as any bad body.
   name: z.string().transform((s, ctx) => {
@@ -507,7 +507,7 @@ class NotDecided extends Error {
 /**
  * Yoyo's decision (ADRs 0003, 0070, 0090, 0097). Only from WITH_OWNER, by a
  * conditional update, so a double tap or two devices give one decision and
- * one text.
+ * one notice.
  *
  * Approve is one transaction that admits the requester only while they are
  * still PENDING, then moves the request WITH_OWNER → APPROVED; if either
@@ -519,7 +519,7 @@ class NotDecided extends Error {
  * themselves, not the stored card, which can miss an answer that committed as
  * the card was built (ADR 0095).
  *
- * The text goes after the commit, under `request-approved:<id>` /
+ * The notice goes after the commit, under `request-approved:<id>` /
  * `request-declined:<id>`; a failure stays in the Notice ledger (ADR 0075).
  */
 export async function decideRequest(id: string, decision: Decision, now: Date): Promise<DecisionResult> {
@@ -527,7 +527,7 @@ export async function decideRequest(id: string, decision: Decision, now: Date): 
   const refused = refusalFor(head)
   if (refused || !head) return refused ?? NOT_FOUND
 
-  let textRequester = true
+  let notifyRequester = true
   if (decision === 'approve') {
     try {
       await prisma.$transaction(async (tx) => {
@@ -565,10 +565,10 @@ export async function decideRequest(id: string, decision: Decision, now: Date): 
     }
     // "Not taking new clients" is only true for someone still outside.
     const requester = await prisma.user.findUnique({ where: { id: head.requesterId }, select: { status: true } })
-    textRequester = requester?.status === 'PENDING'
+    notifyRequester = requester?.status === 'PENDING'
   }
 
-  if (textRequester) {
+  if (notifyRequester) {
     try {
       if (decision === 'approve') {
         await notify(head.requesterId, 'request_approved', { key: noticeKey.requestApproved(id), data: {} })
@@ -576,7 +576,7 @@ export async function decideRequest(id: string, decision: Decision, now: Date): 
         await notify(head.requesterId, 'request_declined', { key: noticeKey.requestDeclined(id), data: {} })
       }
     } catch (error) {
-      console.error('request decision: text failed', id, error)
+      console.error('request decision: notice failed', id, error)
     }
   }
 
@@ -594,7 +594,7 @@ export async function decideRequest(id: string, decision: Decision, now: Date): 
 
 /** Requests moved per step per tick: a backlog drains over a few ticks, never in one long one. */
 const DEADLINE_BATCH = 50
-/** Cron declines whose text is still retried; ample for 3 attempts on a daily-only schedule. */
+/** Cron declines whose notice is still retried; ample for 3 attempts on a daily-only schedule. */
 const DECLINE_RETRY_MS = 7 * DAY
 /** Open asks re-checked per tick. */
 const ASK_BATCH = 100
@@ -608,22 +608,22 @@ async function send(t: NoticeTally, what: string, id: string, sendIt: () => Prom
   }
 }
 
-const declineText = (requesterId: string, requestId: string) =>
+const declineNotice = (requesterId: string, requestId: string) =>
   notify(requesterId, 'request_declined', { key: noticeKey.requestDeclined(requestId), data: {} })
 
 /**
  * The `requestDeadlines` job:
- * 1. re-sends a cron decline's text still owed (failed with attempts left, or
+ * 1. re-sends a cron decline's notice still owed (failed with attempts left, or
  *    never claimed because a tick died between the decline and the send);
  * 2. hands over a CONFIRMING request whose matched members have all answered,
  *    when the answer's `after()` hand-over was lost (ADR 0094);
  * 3. moves CONFIRMING past `deadlineAt` to WITH_OWNER, whoever did or did not
  *    answer: no matched member, a lost hand-over, a member since removed;
  * 4. declines FILTERED past `deadlineAt`, leaving `decidedAt` null (ADR 0097),
- *    and sends the neutral decline text to a requester still PENDING;
+ *    and sends the neutral decline notice to a requester still PENDING;
  * 5. builds and sends every card still owed (`buildMissingCards`, ADR 0095),
  *    including the ones moved in 2 and 3.
- * Step 1 runs before 4 so a text sent this tick is not counted twice.
+ * Step 1 runs before 4 so a notice sent this tick is not counted twice.
  */
 export async function runRequestDeadlines(
   now: Date,
@@ -645,7 +645,7 @@ export async function runRequestDeadlines(
   const owed = await owedKeys(declined.map((r) => noticeKey.requestDeclined(r.id)))
   for (const r of declined) {
     if (!owed.has(noticeKey.requestDeclined(r.id))) t.skipped += 1
-    else await send(t, 'decline text', r.id, () => declineText(r.requesterId, r.id))
+    else await send(t, 'decline notice', r.id, () => declineNotice(r.requesterId, r.id))
   }
 
   // 2. Fully answered, but still CONFIRMING. createdAt ≤ now keeps a request
@@ -697,7 +697,7 @@ export async function runRequestDeadlines(
     })
     // "Not taking new clients" is only true for someone still outside (ADR 0097).
     if (count === 0 || r.requester.status !== 'PENDING') t.skipped += 1
-    else await send(t, 'decline text', r.id, () => declineText(r.requesterId, r.id))
+    else await send(t, 'decline notice', r.id, () => declineNotice(r.requesterId, r.id))
   }
 
   // 5. Every card still owed, this tick's and any earlier build that failed.

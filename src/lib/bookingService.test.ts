@@ -105,7 +105,7 @@ beforeEach(() => {
   })) as never)
   const record = (async () => {
     if (!committed) sentBeforeCommit = true
-    return { status: 'sent', channels: ['sms'] }
+    return { status: 'sent', channels: ['record'] }
   }) as never
   vi.mocked(notify).mockImplementation(record)
   vi.mocked(notifyOwner).mockImplementation(record)
@@ -426,11 +426,12 @@ describe('changeBooking', () => {
     expect(await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: PLUS5 })).toMatchObject({ error: 'booking_paused' })
   })
 
-  it('sends one "changed" text and one owner push, keyed by the change count, after the commit', async () => {
+  it('sends one "changed" notice and one owner push, keyed by the change count, after the commit', async () => {
     await changeBooking('persona_l1', 'bk_kara_tomorrow', { date: PLUS5, startMinute: 630 })
     expect(notify).toHaveBeenCalledWith('persona_l1', 'booking_changed', {
       key: 'booking-change:bk_kara_tomorrow:1',
-      data: { date: PLUS5, startMinute: 630 },
+      // The push routes to the booking (architecture §9).
+      data: { bookingId: 'bk_kara_tomorrow', date: PLUS5, startMinute: 630 },
     })
     expect(notifyOwner).toHaveBeenCalledWith('owner_booking_moved', {
       key: 'owner-booking-moved:bk_kara_tomorrow:1',
@@ -483,11 +484,11 @@ describe('cancelBooking', () => {
     })
   })
 
-  it('texts the client and pushes Yoyo "Cancelled", after the commit', async () => {
+  it('notifies the client and pushes Yoyo "Cancelled", after the commit', async () => {
     await cancelBooking('persona_l1', 'bk_kara_tomorrow')
     expect(notify).toHaveBeenCalledWith('persona_l1', 'booking_cancelled_by_client', {
       key: 'booking-cancel:bk_kara_tomorrow',
-      data: { date: TOMORROW },
+      data: { bookingId: 'bk_kara_tomorrow', date: TOMORROW },
     })
     expect(notifyOwner).toHaveBeenCalledWith('owner_booking_cancelled', {
       key: 'owner-booking-cancelled:bk_kara_tomorrow',
@@ -837,7 +838,7 @@ describe('cancelForRemoval', () => {
     })
   })
 
-  it('sends nothing itself: the removal sends one neutral text after its commit', async () => {
+  it('sends nothing: a removal sends no notice at all (ADR 0110)', async () => {
     await cancelForRemoval(prisma as never, { id: 'persona_l2', isDemo: false }, at, 'America/New_York')
     expect(notify).not.toHaveBeenCalled()
     expect(notifyOwner).not.toHaveBeenCalled()
@@ -872,7 +873,7 @@ describe('the day-before reminder for a visit booked or moved onto tomorrow afte
   const changeDuring = (event: string, change: () => void) =>
     vi.mocked(notify).mockImplementation((async (_to: string, e: string) => {
       if (e === event) change()
-      return { status: 'sent', channels: ['sms'] }
+      return { status: 'sent', channels: ['record'] }
     }) as never)
 
   it.each([
@@ -941,7 +942,7 @@ describe('the day-before reminder for a visit booked or moved onto tomorrow afte
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.mocked(notify).mockImplementation((async (_to: string, event: string) => {
       if (event === 'reminder') throw new Error('db down')
-      return { status: 'sent', channels: ['sms'] }
+      return { status: 'sent', channels: ['record'] }
     }) as never)
 
     expect(await book({ date: TOMORROW })).toMatchObject({ ok: true })

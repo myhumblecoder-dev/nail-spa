@@ -444,6 +444,7 @@ export const MESSAGE_SELECT = {
   id: true,
   body: true,
   fromOwner: true,
+  system: true,
   createdAt: true,
   readAt: true,
 } satisfies Prisma.MessageSelect
@@ -453,14 +454,18 @@ export type MessageRow = Prisma.MessageGetPayload<{ select: typeof MESSAGE_SELEC
 /**
  * `GET/POST /api/v1/messages`: the client's own thread. No `readAt`: clients
  * get no read receipts in v1 (ADR 0093); adding one later is additive.
+ * `system`: an in-app record line written by notify() (ADR 0110), shown as a
+ * caption rather than a bubble; always with `fromOwner: true`. Its notice key
+ * stays on the server.
  */
-export type MessageDto = { id: string; body: string; fromOwner: boolean; createdAt: string }
+export type MessageDto = { id: string; body: string; fromOwner: boolean; system: boolean; createdAt: string }
 
 export function messageDto(message: MessageRow): MessageDto {
   return {
     id: message.id,
     body: message.body,
     fromOwner: message.fromOwner,
+    system: message.system,
     createdAt: message.createdAt.toISOString(),
   }
 }
@@ -486,17 +491,22 @@ export type OwnerThreadDto = {
   canReply: boolean
 }
 
-/** What the inbox reads per client: the latest message and the unread count. */
+/**
+ * What the inbox reads per client: the latest message and the unread count.
+ * Both skip system lines (ADR 0110): the inbox is the conversation, and the
+ * record lines are seen inside the thread.
+ */
 export const OWNER_THREAD_SELECT = {
   id: true,
   name: true,
   status: true,
   messages: {
+    where: { system: false },
     select: { body: true, fromOwner: true, createdAt: true },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: 1,
   },
-  _count: { select: { messages: { where: { fromOwner: false, readAt: null } } } },
+  _count: { select: { messages: { where: { fromOwner: false, readAt: null, system: false } } } },
 } satisfies Prisma.UserSelect
 
 export type OwnerThreadRow = Prisma.UserGetPayload<{ select: typeof OWNER_THREAD_SELECT }>

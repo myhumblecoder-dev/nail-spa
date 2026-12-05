@@ -22,7 +22,7 @@ export async function POST(request: Request) {
 
   const { stage, asks, needsName } = await submitJoinRequest(user, parsed.body, now(), clientIp(request))
   if (needsName) return Response.json({ error: 'needs_name' }, { status: 409, headers: NO_STORE })
-  // Every path schedules the same callback; texting a member only after the
+  // Every path schedules the same callback; asking a member only after the
   // response keeps a send's latency from telling a right phrase from a wrong one.
   after(() => sendMemberAsks(asks))
   return Response.json({ stage }, { status: 202, headers: NO_STORE })

@@ -19,7 +19,7 @@ const admitted = { status: 'ACTIVE', termsVersion: 1 }
 const kara = { id: 'persona_l1', name: 'Kara Lee', role: 'CLIENT', ...admitted }
 const yoyo = { id: 'persona_owner', name: 'Yoyo', role: 'OWNER', ...admitted }
 
-const message = { id: 'msg_new', body: 'Can I do almond shape?', fromOwner: false, createdAt: '2026-12-01T15:00:00.000Z' }
+const message = { id: 'msg_new', body: 'Can I do almond shape?', fromOwner: false, system: false, createdAt: '2026-12-01T15:00:00.000Z' }
 const page = { messages: [message], hasMore: false }
 
 const get = (query = '') =>

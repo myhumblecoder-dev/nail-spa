@@ -101,7 +101,7 @@ beforeEach(() => {
     id: 'jr_1',
     confirmations: args.data.confirmations.create.map((c) => ({ id: `jc_${++confirmationSeq}`, memberId: c.memberId })),
   })) as never)
-  mockNotify.mockResolvedValue({ status: 'sent', channels: ['sms'] })
+  mockNotify.mockResolvedValue({ status: 'sent', channels: ['push'] })
 })
 
 const created = () => mockPrisma.joinRequest.create.mock.calls[0][0] as unknown as {
@@ -1306,7 +1306,7 @@ describe('resendMemberAsks (an ask lost with its after() is sent by the cron)', 
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     mockPrisma.notice.findMany.mockResolvedValue([] as never)
     mockNotify
-      .mockResolvedValueOnce({ status: 'failed', channels: ['sms'], delivered: [], error: 'x' })
+      .mockResolvedValueOnce({ status: 'failed', channels: ['push'], delivered: [], error: 'x' })
       .mockRejectedValueOnce(new Error('boom'))
     expect(await resendMemberAsks(NOW)).toEqual({ sent: 0, skipped: 0, failed: 2 })
     error.mockRestore()

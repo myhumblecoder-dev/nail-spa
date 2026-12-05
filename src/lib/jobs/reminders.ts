@@ -1,17 +1,16 @@
 // The day-before reminder (architecture §6.2, ADRs 0071, 0100 and 0110): from
-// 17:00 studio time, each client with a BOOKED visit tomorrow gets a text and a
-// push saying the address is in the app, where the address window opens at the
-// same hour (src/lib/addressWindow.ts). The reminder text still carries the
-// address until SMS is removed (ADR 0110); the push never does. Registered in
+// 17:00 studio time, each client with a BOOKED visit tomorrow gets a push and a
+// line in their thread saying the address is in the app, where the address
+// window opens at the same hour (src/lib/addressWindow.ts). Neither carries
+// the address (ADR 0110). Registered in
 // src/lib/jobs.ts with fromHour(17), so a late tick still sends it that
 // evening and a visit booked for tomorrow after 17:00 is reminded on the next
 // tick. A visit booked or moved onto tomorrow after 17:00 is also reminded
 // inline by the booking service (reminderDueNow), since the evening's last
 // tick may already have run.
 //
-// This job never reads the address: notify() hands Settings to reminderText,
-// the only message builder that prints it. Nothing here logs or returns
-// message words.
+// This job never reads the address, and no message builder can (copy.ts takes
+// only the studio's names). Nothing here logs or returns message words.
 
 import { prisma } from '@/lib/db'
 import { addDays } from '@/lib/booking'

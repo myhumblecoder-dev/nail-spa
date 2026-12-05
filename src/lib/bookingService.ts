@@ -18,7 +18,7 @@
 //
 // status and dayHold are only ever written as booking.holdState() gives them
 // (or, for an undone no-show only, booking.undoneNoShowState()).
-// Texts and pushes go out after the commit, never inside the transaction: a
+// Notices go out after the commit, never inside the transaction: a
 // rolled-back booking must not have been announced, and a slow provider must
 // not hold the client's lock.
 
@@ -241,8 +241,8 @@ const clientName = (client: Client) => client.name ?? 'A client'
 
 /**
  * A visit booked or moved onto tomorrow once the reminder hour has passed
- * gets its day-before reminder now, after the confirmation or "changed" text
- * so the address arrives second. The evening's last tick may already have run
+ * gets its day-before reminder now, after the confirmation or "changed"
+ * notice, so the reminder's line follows it in the thread. The evening's last tick may already have run
  * (a 23:30 booking), and from 17:00 tomorrow the tick asks about the day
  * after, so waiting would mean no reminder at all (ADR 0100). Same key as the
  * tick's, so whichever claims it first sends and the other is `skipped`.
@@ -294,8 +294,8 @@ export async function createBooking(clientId: string, input: BookingInput): Prom
 
   const { client, booking } = result
   // The sends run after the commit, so a removal (or a cancel) can commit in
-  // between: its own text tells the story, and "you're booked" must not follow
-  // "your account has been closed" (ADR 0088). Same check as isLatestChange.
+  // between: a removed client gets no "you're booked" after the fact
+  // (ADR 0088), and a cancel's own notice tells the story. Same check as isLatestChange.
   await afterCommit(async () => {
     if (!(await stillBooked(booking.id))) return
     await announce([
@@ -390,7 +390,7 @@ export async function changeBooking(
         () =>
           notify(client.id, 'booking_changed', {
             key: noticeKey.bookingChange(booking.id, n),
-            data: { date: booking.date, startMinute: booking.startMinute },
+            data: { bookingId: booking.id, date: booking.date, startMinute: booking.startMinute },
           }),
         () =>
           notifyOwner('owner_booking_moved', {
@@ -407,9 +407,9 @@ export async function changeBooking(
 /**
  * A client's two quick changes commit in order (the client lock), but their
  * sends run after the commits and can overtake each other: change 1's
- * "moved to Friday" text could land after change 2's "moved to Monday". Only
+ * "moved to Friday" could land after change 2's "moved to Monday". Only
  * the change that is still the booking's latest announces itself, so the last
- * text a client and Yoyo get always matches the booking. Likewise a visit
+ * notice a client and Yoyo get always matches the booking. Likewise a visit
  * cancelled (by either side) before this change's sends ran: its cancel
  * notices tell the story, and "moved" must never follow "cancelled" (ADR 0083).
  */
@@ -455,7 +455,7 @@ export async function cancelBooking(clientId: string, bookingId: string): Promis
     () =>
       notify(client.id, 'booking_cancelled_by_client', {
         key: noticeKey.bookingCancel(booking.id),
-        data: { date: booking.date },
+        data: { bookingId: booking.id, date: booking.date },
       }),
     () =>
       notifyOwner('owner_booking_cancelled', {
@@ -483,7 +483,7 @@ const badTransition = (action: OwnerAction) => refuse(409, 'bad_transition', BAD
  * PATCH owner/bookings/[id]: cancel, complete, no_show, paid, unpaid
  * (ownerTransition decides what is legal). A no-show frees the day and counts
  * against the client (applyNoShow, ADR 0006); the miss that pauses them sends
- * the "we missed you" text. Cancelling texts and pushes the client. Sends go
+ * the "we missed you" notice. Cancelling notifies the client. Sends go
  * after the commit; asking for an outcome the visit already has changes and
  * sends nothing.
  */
@@ -581,8 +581,8 @@ export async function ownerUpdateBooking(bookingId: string, action: OwnerAction)
  * Removal's cancellations (architecture §5.5), inside the removal's own
  * transaction, which already holds the client's row lock: every BOOKED visit
  * not yet started becomes CANCELLED by SYSTEM, its day freed through
- * holdState like any other cancel. Sends nothing: the removal sends the one
- * neutral text after it commits ("…upcoming visits cancelled").
+ * holdState like any other cancel. Sends nothing, and neither does the
+ * removal (ADR 0110): the removed person's stage screen is their record.
  */
 export async function cancelForRemoval(
   tx: Tx,

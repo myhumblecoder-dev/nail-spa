@@ -38,6 +38,8 @@ const row = (id: string, over: Record<string, unknown> = {}) => ({
   body: `body ${id}`,
   createdAt: new Date('2026-12-01T10:00:00Z'),
   readAt: null as Date | null,
+  system: false,
+  noticeKey: null as string | null,
   client: { phone: '+15555550101', notes: [{ body: 'private' }] },
   ...over,
 })
@@ -64,8 +66,8 @@ describe('clientThread', () => {
       ok: true,
       page: {
         messages: [
-          { id: 'm1', body: 'body m1', fromOwner: false, createdAt: '2026-12-01T10:00:00.000Z' },
-          { id: 'm2', body: 'body m2', fromOwner: true, createdAt: '2026-12-01T11:00:00.000Z' },
+          { id: 'm1', body: 'body m1', fromOwner: false, system: false, createdAt: '2026-12-01T10:00:00.000Z' },
+          { id: 'm2', body: 'body m2', fromOwner: true, system: false, createdAt: '2026-12-01T11:00:00.000Z' },
         ],
         hasMore: false,
       },
@@ -77,6 +79,31 @@ describe('clientThread', () => {
         take: MESSAGE_PAGE + 1,
       })
     )
+  })
+
+  it('a system line (the in-app record, ADR 0110) says system: true, and never shows its notice key', async () => {
+    db.message.findMany.mockResolvedValue([
+      row('m3', { fromOwner: true, system: true, noticeKey: 'booking-confirm:b1', body: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45." }),
+    ] as never)
+
+    const result = await clientThread('persona_l1')
+
+    expect(result).toEqual({
+      ok: true,
+      page: {
+        messages: [
+          {
+            id: 'm3',
+            body: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.",
+            fromOwner: true,
+            system: true,
+            createdAt: '2026-12-01T10:00:00.000Z',
+          },
+        ],
+        hasMore: false,
+      },
+    })
+    expect(JSON.stringify(result)).not.toContain('booking-confirm')
   })
 
   it('marks owner→client messages read, only in the caller’s own thread', async () => {
@@ -155,6 +182,7 @@ describe('postClientMessage', () => {
       id: 'msg_new',
       body: 'Can I do almond shape?',
       fromOwner: false,
+      system: false,
       createdAt: '2026-12-01T10:00:00.000Z',
     })
     expect(db.message.create).toHaveBeenCalledWith(
@@ -220,7 +248,13 @@ describe('ownerThreads', () => {
       },
     ])
     const args = db.user.findMany.mock.calls[0][0]!
-    expect(args.where).toEqual({ role: 'CLIENT', isDemo: false, messages: { some: {} } })
+    // A row is a conversation: a client whose thread has only system lines
+    // has none, and the preview and unread count skip them (ADR 0110).
+    expect(args.where).toEqual({ role: 'CLIENT', isDemo: false, messages: { some: { system: false } } })
+    expect(args.select).toMatchObject({
+      messages: { where: { system: false } },
+      _count: { select: { messages: { where: { fromOwner: false, readAt: null, system: false } } } },
+    })
   })
 
   it('a removed client’s thread is read-only; a long last message is cut to a preview', async () => {
@@ -274,8 +308,8 @@ describe('ownerThread', () => {
       thread: {
         client: { id: 'persona_l1', name: 'Kara Lee', canReply: true },
         messages: [
-          { id: 'm1', body: 'body m1', fromOwner: false, createdAt: '2026-12-01T10:00:00.000Z', readAt: AT.toISOString() },
-          { id: 'm2', body: 'body m2', fromOwner: true, createdAt: '2026-12-01T10:00:00.000Z', readAt: AT.toISOString() },
+          { id: 'm1', body: 'body m1', fromOwner: false, system: false, createdAt: '2026-12-01T10:00:00.000Z', readAt: AT.toISOString() },
+          { id: 'm2', body: 'body m2', fromOwner: true, system: false, createdAt: '2026-12-01T10:00:00.000Z', readAt: AT.toISOString() },
         ],
         hasMore: false,
       },
@@ -324,7 +358,7 @@ describe('ownerReply', () => {
 
     expect(result).toEqual({
       ok: true,
-      message: { id: 'msg_reply', body: 'Of course!', fromOwner: true, createdAt: '2026-12-01T10:00:00.000Z', readAt: null },
+      message: { id: 'msg_reply', body: 'Of course!', fromOwner: true, system: false, createdAt: '2026-12-01T10:00:00.000Z', readAt: null },
     })
     expect(db.message.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: { clientId: 'persona_l1', fromOwner: true, body: 'Of course!', createdAt: AT } })
@@ -361,7 +395,7 @@ describe('countUnreadThreads', () => {
 
     expect(await countUnreadThreads()).toBe(2)
     expect(db.user.count).toHaveBeenCalledWith({
-      where: { role: 'CLIENT', isDemo: false, messages: { some: { fromOwner: false, readAt: null } } },
+      where: { role: 'CLIENT', isDemo: false, messages: { some: { fromOwner: false, readAt: null, system: false } } },
     })
   })
 })
