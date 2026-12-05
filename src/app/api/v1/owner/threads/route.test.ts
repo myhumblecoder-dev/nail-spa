@@ -21,6 +21,7 @@ const threads = [
     clientName: 'Kara Lee',
     lastMessage: 'Can I do almond shape?',
     lastFromOwner: false,
+    lastSystem: false,
     lastAt: '2026-12-01T15:00:00.000Z',
     unread: 1,
     canReply: true,

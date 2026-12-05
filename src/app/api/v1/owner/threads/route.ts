@@ -3,7 +3,8 @@ import { ownerThreads } from '@/lib/messages'
 
 /**
  * Yoyo's inbox → `{threads: [{clientId, clientName, lastMessage,
- * lastFromOwner, lastAt, unread, canReply}]}`, unread first, then the latest.
+ * lastFromOwner, lastSystem, lastAt, unread, canReply}]}`, unread first, then
+ * the latest.
  */
 export async function GET(request: Request) {
   const user = await requireOwner(request)

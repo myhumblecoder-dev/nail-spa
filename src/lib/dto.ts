@@ -484,6 +484,12 @@ export type OwnerThreadDto = {
   /** The latest message, cut to a 100-character preview. */
   lastMessage: string
   lastFromOwner: boolean
+  /**
+   * True when the preview is a system line (the studio's record of a notice,
+   * ADR 0110), not something Yoyo or the client wrote, so the inbox doesn't
+   * label it "You: …" (issue #161). Additive: older builds ignore it.
+   */
+  lastSystem: boolean
   lastAt: string
   /** Messages from the client she hasn't opened yet. */
   unread: number
@@ -502,7 +508,7 @@ export const OWNER_THREAD_SELECT = {
   name: true,
   status: true,
   messages: {
-    select: { body: true, fromOwner: true, createdAt: true },
+    select: { body: true, fromOwner: true, system: true, createdAt: true },
     orderBy: [{ system: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
     take: 1,
   },
@@ -520,6 +526,7 @@ export function ownerThreadDto(row: OwnerThreadRow): OwnerThreadDto | null {
     clientName: row.name ?? FORMER_CLIENT,
     lastMessage: preview(last.body),
     lastFromOwner: last.fromOwner,
+    lastSystem: last.system,
     lastAt: last.createdAt.toISOString(),
     unread: row._count.messages,
     canReply: row.status === 'ACTIVE',

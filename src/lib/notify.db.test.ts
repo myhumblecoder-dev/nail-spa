@@ -183,6 +183,7 @@ describe("Yoyo's inbox with system lines (Postgres, ADR 0110)", () => {
       clientName: 'DB Lee',
       lastMessage: 'We missed you today. Booking is paused for now — message Yoyo to sort it out.',
       lastFromOwner: true,
+      lastSystem: true,
       lastAt: paused.createdAt.toISOString(),
       unread: 0,
       canReply: true,
@@ -193,6 +194,6 @@ describe("Yoyo's inbox with system lines (Postgres, ADR 0110)", () => {
     const mine = await postClientMessage({ id: LEE, name: 'DB Lee' }, 'Sorry, can we sort it?')
     await notify(LEE, 'booking_cancelled_by_owner', { key: key('inbox-later'), data: { bookingId: 'bk_y', date: '2026-12-04' } })
 
-    expect(await row()).toMatchObject({ lastMessage: 'Sorry, can we sort it?', lastFromOwner: false, lastAt: mine!.createdAt, unread: 1 })
+    expect(await row()).toMatchObject({ lastMessage: 'Sorry, can we sort it?', lastFromOwner: false, lastSystem: false, lastAt: mine!.createdAt, unread: 1 })
   })
 })
