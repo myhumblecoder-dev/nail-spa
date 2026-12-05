@@ -242,20 +242,28 @@ member stay signed in).
 For a leaked code, `--remove-demo-accounts` (with `--revoke`; ADR 0115)
 removes every demo account, the seeded `persona_demo` included, and blocks
 its Apple ID. The local run uses `.env.local`'s `IDENTITY_HMAC_KEY`; against
-production it refuses unless the key is given inline.
+production it refuses unless the key is in the environment it was started
+with.
+
+A re-seed does not clear the block list, so try this with a throwaway
+identity, `001.leaker`, never `001.reviewer`: once blocked, an identity stays
+blocked on this database until `pnpm db:reset`, and the walkthrough above
+would stop working. Make a fresh code and redeem it as `001.leaker` the same
+way as above (`T` is its token), then:
 
 ```bash
 pnpm demo:invite --allow-local --revoke --remove-demo-accounts
 # Removed 2 demo account(s) and cancelled N upcoming demo visit(s); ended … session(s) …
+# Run the same command once more: a redeem that raced the run is removed, and it reports 0.
 curl -s localhost:3000/api/v1/me -H "authorization: Bearer $T" -w ' %{http_code}\n'   # 401: signed out
 SI=$(curl -s localhost:3000/api/v1/auth/apple -H 'content-type: application/json' \
-  -d "{\"identityToken\":\"$(kit apple 001.reviewer)\"}")
+  -d "{\"identityToken\":\"$(kit apple 001.leaker)\"}")
 echo "$SI" | jq .me.stage                                                     # "removed", like anyone removed
 ```
 
-A report from the reviewer before that is in `/dev/outbox` as one email
+A report from `001.leaker` before that is in `/dev/outbox` as one email
 marked "(App Review demo account)", and no push. Kara and Yoyo stay signed
-in. A later `pnpm demo:invite --allow-local` lifts no block: `001.reviewer`
+in. A later `pnpm demo:invite --allow-local` lifts no block: `001.leaker`
 still lands on the removed screen, and a different identity can redeem the
 new code. `pnpm db:seed` brings `persona_demo` back. A re-seed deletes
 Yoyo's invites, the demo one with them; it does not clear the block list.

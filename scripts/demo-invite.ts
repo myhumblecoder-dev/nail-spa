@@ -6,11 +6,13 @@
  * `--revoke --end-sessions` also signs every demo account out and drops its
  * push tokens (issue #160). `--revoke --remove-demo-accounts` removes every
  * demo account for good, blocking its Apple ID (issue #168, ADR 0115), for a
- * code that leaked; it needs production's IDENTITY_HMAC_KEY inline.
+ * code that leaked; it needs production's IDENTITY_HMAC_KEY in the
+ * environment (never read from .env.local). Run it twice: the second run
+ * removes a redeem that raced the first.
  *
  *   DATABASE_URL='<production url>' LINK_BASE='https://<domain>' pnpm demo:invite
- *   DATABASE_URL='<production url>' IDENTITY_HMAC_KEY='<production key>' \
- *     pnpm demo:invite --revoke --remove-demo-accounts
+ *   read -rs IDENTITY_HMAC_KEY; export IDENTITY_HMAC_KEY   # not echoed, not in history
+ *   DATABASE_URL='<production url>' pnpm demo:invite --revoke --remove-demo-accounts
  *
  * Refuses a local database unless `--allow-local` is given (see
  * src/lib/demoInvite.ts for why, and for why the code is new each run).
@@ -34,7 +36,7 @@ function fail(message: string): never {
 
 const args = parseDemoInviteArgs(process.argv.slice(2))
 if (!args.ok) {
-  fail(`${args.error}\nUsage: pnpm demo:invite [--days N] [--revoke [--end-sessions | --remove-demo-accounts]] [--allow-local]`)
+  fail(`${args.error}\nUsage: pnpm demo:invite [--days N] [--revoke [--end-sessions] [--remove-demo-accounts]] [--allow-local]`)
 }
 const target = demoInviteTarget(process.env.DATABASE_URL, args.allowLocal)
 if (!target.ok) fail(target.error)
@@ -72,6 +74,10 @@ async function main() {
           'Their Apple IDs are blocked for good: signing in shows the removed screen, and a later demo:invite does not lift it. ' +
             'The next review needs an Apple ID that was not one of these.'
         )
+        // A redeem that read the code before --revoke can commit after this
+        // run took its locks; a second run removes it, and reports 0 once
+        // none is left.
+        console.log('Run the same command once more: a demo redeem that raced this run is removed by the second, which reports 0 once none is left.')
       } else if (args.endSessions) {
         const ended = await endDemoSessions()
         console.log(

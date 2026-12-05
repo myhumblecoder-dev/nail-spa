@@ -120,7 +120,7 @@ export function demoBlockKey({
     ok: false,
     error: local
       ? 'Refusing: IDENTITY_HMAC_KEY is not set, so the demo accounts could not be blocked.'
-      : "Refusing: --remove-demo-accounts against a remote database needs IDENTITY_HMAC_KEY set inline to production's key (from Vercel). A key from .env.local would block nothing there.",
+      : "Refusing: --remove-demo-accounts against a remote database needs production's IDENTITY_HMAC_KEY (from Vercel) in the environment: `read -rs IDENTITY_HMAC_KEY; export IDENTITY_HMAC_KEY`. A key from .env.local would block nothing there.",
   }
 }
 
