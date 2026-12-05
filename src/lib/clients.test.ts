@@ -81,6 +81,19 @@ describe('sortClients', () => {
   it('last_visit: most recent first, never-visited last', () => {
     expect(sortClients([abby, kara, mia], 'last_visit').map((c) => c.id)).toEqual(['persona_l2', 'persona_l1', 'c_abby'])
   })
+
+  // Two clients can share a name (issue #151): the id decides, so a re-read
+  // never swaps them, whatever order the database returned them in.
+  it('same name: the id breaks the tie, whichever order they came in', () => {
+    const a = summary({ id: 'c_a', name: 'Sam Lee', lastVisit: '2026-11-01' })
+    const b = summary({ id: 'c_b', name: 'sam lee', lastVisit: '2026-11-01' })
+    for (const sort of ['name', 'last_visit'] as const) {
+      expect(sortClients([a, b], sort).map((c) => c.id)).toEqual(['c_a', 'c_b'])
+      expect(sortClients([b, a], sort).map((c) => c.id)).toEqual(['c_a', 'c_b'])
+    }
+    const never = [summary({ id: 'c_b', name: 'Sam Lee' }), summary({ id: 'c_a', name: 'Sam Lee' })]
+    expect(sortClients(never, 'last_visit').map((c) => c.id)).toEqual(['c_a', 'c_b'])
+  })
 })
 
 describe('listClients', () => {
@@ -167,6 +180,19 @@ describe('buildTree (ADR 0070)', () => {
     const tree = buildTree([m('owner', null, 0, 'OWNER_BOOTSTRAP'), m('zed', 'owner', 1), m('amy', 'owner', 1)])
     expect(tree[0].children.map((c) => c.id)).toEqual(['amy', 'zed'])
   })
+
+  it('children with the same name in id order, whichever order they came in (issue #151)', () => {
+    const twin = (id: string): TreeMember => ({ ...m(id, 'owner', 1), name: 'Sam Lee' })
+    const owner = m('owner', null, 0, 'OWNER_BOOTSTRAP')
+    expect(buildTree([owner, twin('c_b'), twin('c_a')])[0].children.map((c) => c.id)).toEqual(['c_a', 'c_b'])
+    expect(buildTree([owner, twin('c_a'), twin('c_b')])[0].children.map((c) => c.id)).toEqual(['c_a', 'c_b'])
+  })
+
+  it('roots after the owner with the same name in id order too', () => {
+    const root = (id: string): TreeMember => ({ ...m(id, null, 2, 'REQUEST'), name: 'Pat' })
+    const owner = m('owner', null, 0, 'OWNER_BOOTSTRAP')
+    expect(buildTree([root('c_b'), owner, root('c_a')]).map((n) => n.id)).toEqual(['owner', 'c_a', 'c_b'])
+  })
 })
 
 describe('getClient', () => {
@@ -234,6 +260,9 @@ describe('getClient', () => {
     expect(db.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { clientId: 'persona_l2' }, orderBy: [{ date: 'desc' }, { startMinute: 'desc' }] }),
     )
+    // Two invitees with the same name keep their places between reads (issue #151).
+    const select = db.user.findFirst.mock.calls[0][0]!.select as { invitees: { orderBy: unknown } }
+    expect(select.invitees.orderBy).toEqual([{ name: 'asc' }, { id: 'asc' }])
   })
 
   it('an approved requester shows who vouched (ADR 0070)', async () => {

@@ -185,6 +185,23 @@ describe('templateSummary: the whole summary, in plain words (ADR 0111)', () => 
     )
   })
 
+  // Only Yoyo reads the card, but a member typed the note: a direction
+  // override or an invisible character could make it read as something else,
+  // so they go, the way personName refuses them in names (issue #151).
+  it("a member's note loses bidi controls and invisible characters; the words stay", () => {
+    const hidden =
+      '\u202EGym\u200B friend\u2066,\u2069 lov\u00ADely\uFEFF\u2060.\u200E\u200F\u061C\u3164\u115F\u034F\u0007'
+    expect(summary({ confirmations: [yes('c1', kara, hidden), yes('c2', mia)] })).toBe(
+      'Priya Shah named 2 people; both confirmed. Kara Lee said yes: "Gym friend, lovely." Mia Chen said yes.',
+    )
+  })
+
+  it('a note that is only invisible characters reads as no note', () => {
+    expect(summary({ confirmations: [yes('c1', kara, '\u200B\u202E\u3164'), yes('c2', mia)] })).toBe(
+      'Priya Shah named 2 people; both confirmed. Kara Lee said yes. Mia Chen said yes.',
+    )
+  })
+
   it('deterministic: the same facts give the same words on every run (ADR 0111)', () => {
     const inputs = [
       input({ removedNames: ['Priya Shaw'] }),

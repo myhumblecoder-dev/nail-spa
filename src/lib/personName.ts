@@ -18,6 +18,23 @@ const DOMAIN_LIKE = /\p{L}{2}\.\p{L}|\.\p{L}{2}/u
 // combining grapheme joiner), so ALLOWED alone lets them through: a "name"
 // that looks blank or hides text. Every other script stays allowed.
 const INVISIBLE = /[͏ᅟᅠㅤﾠ]/u
+const INVISIBLE_ALL = /[͏ᅟᅠㅤﾠ]/gu
+// Format characters (Cf): bidi marks, embeddings, overrides and isolates,
+// zero-width spaces and joiners, the soft hyphen, the BOM, tag characters.
+// None is visible; each can reorder or hide what a reader sees.
+const FORMAT = /\p{Cf}/gu
+// Control characters other than the whitespace a caller folds itself.
+const CONTROL = /[^\P{Cc}\t\n\r\v\f]/gu
+
+/**
+ * Free text a person typed that Yoyo reads as written (a member's note on a
+ * request card, issue #151): unlike a name it is not refused, only cleaned of
+ * what can't be seen or changes the direction of what follows. Line breaks
+ * and tabs are left for the caller to fold.
+ */
+export function stripHidden(text: string): string {
+  return text.replace(FORMAT, '').replace(INVISIBLE_ALL, '').replace(CONTROL, ' ')
+}
 
 /** The cleaned name, or null. Spaces and tabs collapse to one space; NFC form. */
 export function personName(input: unknown, { min = 2 }: { min?: number } = {}): string | null {

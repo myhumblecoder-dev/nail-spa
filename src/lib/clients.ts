@@ -43,7 +43,11 @@ export function filterClients(clients: OwnerClientDto[], q: string): OwnerClient
   return clients.filter((c) => c.name.toLowerCase().includes(query))
 }
 
-const byName = (a: OwnerClientDto, b: OwnerClientDto) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })
+// Names can tie (two clients called the same, or differing only in case); the
+// id then decides, so a re-read never swaps two rows (issue #151).
+const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+const byName = (a: { id: string; name: string }, b: { id: string; name: string }) =>
+  a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || byId(a, b)
 
 export function sortClients(clients: OwnerClientDto[], sort: ClientSort): OwnerClientDto[] {
   const sorted = [...clients]
@@ -100,7 +104,7 @@ export async function getClient(id: string): Promise<ClientDetail | null> {
       pauseClearedAt: true,
       invitees: {
         select: { id: true, name: true, status: true, depth: true, joinedVia: true },
-        orderBy: { name: 'asc' },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
       },
       notes: { select: { id: true, body: true, createdAt: true, updatedAt: true }, orderBy: { createdAt: 'desc' } },
       joinRequest: {
@@ -182,7 +186,6 @@ export function buildTree(members: TreeMember[]): TreeNode[] {
     if (parent) parent.children.push(node)
     else roots.push(node)
   }
-  const byName = (a: TreeNode, b: TreeNode) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })
   const sortDeep = (list: TreeNode[]) => {
     list.sort(byName)
     for (const n of list) sortDeep(n.children)

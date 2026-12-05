@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { personName, PERSON_NAME_MAX } from './personName'
+import { personName, PERSON_NAME_MAX, stripHidden } from './personName'
 
 describe('personName', () => {
   it('trims and collapses spaces and tabs', () => {
@@ -72,5 +72,22 @@ describe('personName', () => {
     ['null', null],
   ])('refuses %s', (_label, bad) => {
     expect(personName(bad)).toBeNull()
+  })
+})
+
+describe('stripHidden (free text Yoyo reads, issue #151)', () => {
+  it('drops bidi controls, zero-width and other format characters, and the invisible fillers personName refuses', () => {
+    expect(stripHidden('\u202Eab\u200Bc\u2066d\u2069e\u00ADf\uFEFFg\u2060h\u200E\u200F\u061C\u3164\u115F\u1160\uFFA0\u034F\u{E0041}')).toBe(
+      'abcdefgh',
+    )
+  })
+
+  it('turns other control characters into a space and keeps line breaks for the caller to fold', () => {
+    expect(stripHidden('a\u0007b\nc\td')).toBe('a b\nc\td')
+  })
+
+  it('leaves every script, accents and punctuation as typed', () => {
+    const text = "Siobhán O’Neil, 李小龙 — Zoë: \"lovely\" (2x!) نور"
+    expect(stripHidden(text)).toBe(text)
   })
 })
