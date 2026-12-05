@@ -2,10 +2,11 @@ import Foundation
 
 /// What a link or a push asks the app to open (architecture §9, §10.4).
 ///
-/// The cases mirror `appRoute` and `webPath` in `src/lib/links.ts`. Route
-/// strings are a contract with every shipped build: the server may add
-/// routes, never rename them, and a route this build does not know is
-/// `.unknown`, which opens the landing tab.
+/// The push routes are `appRoute` in `src/lib/links.ts`; the one link is
+/// the invite, `webPath.invite` there (ADR 0110: no texts, so no other web
+/// paths). Route strings are a contract with every shipped build: the server
+/// may add routes, never rename them, and a route this build does not know
+/// is `.unknown`, which opens the landing tab.
 enum AppRoute: Hashable {
     /// `/owner/requests/<id>`: People › Requests › that card.
     case ownerRequest(id: String)
@@ -21,8 +22,7 @@ enum AppRoute: Hashable {
     case booking(id: String)
     /// `/messages`
     case messages
-    /// `/confirmations/<id>` (push) and `/m/<id>` (text link): "Does Kara
-    /// know you?".
+    /// `/confirmations/<id>` (the push): "Does Kara know you?".
     case confirmation(id: String)
     /// `/i/<code>`: an invite, held through sign-in and onboarding (ADR 0024).
     case invite(code: String)

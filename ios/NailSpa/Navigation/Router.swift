@@ -94,7 +94,7 @@ final class Router {
             guard isSafeID(value) else { return .unknown }
             switch head {
             case "bookings": return .booking(id: value)
-            case "confirmations", "m": return .confirmation(id: value)
+            case "confirmations": return .confirmation(id: value)
             case "i": return .invite(code: value)
             default: break
             }

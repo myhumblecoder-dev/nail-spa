@@ -38,6 +38,15 @@ enum ErrorCopy {
         return generic
     }
 
+    // MARK: - Show address (ux-design §4.11, §6.3)
+
+    /// Every `404` from the address route: the window closed meanwhile, the
+    /// visit was cancelled, the address was removed. One line for all of
+    /// them, so it never says why (ADR 0110).
+    static func addressUnavailable(ownerName: String) -> String {
+        "The address isn't available right now. Message \(ownerName) if you need it."
+    }
+
     // MARK: - Invites (S6.3)
 
     /// Every unusable link, on the landing (`{valid:false}`) and at the redeem

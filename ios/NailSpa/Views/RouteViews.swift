@@ -31,8 +31,8 @@ struct RouteDestinationView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("route.\(identifier)")
         case .confirmation(let id):
-            // S7.6: "Does Priya know you?", from a Visit card, the push
-            // (`/confirmations/<id>`) or the text's link (`/m/<id>`).
+            // S7.6: "Does Priya know you?", from a Visit card or the push
+            // (`/confirmations/<id>`).
             ConfirmationView(id: id)
                 .id(destination)
                 // A container, so the form's own identifiers survive.

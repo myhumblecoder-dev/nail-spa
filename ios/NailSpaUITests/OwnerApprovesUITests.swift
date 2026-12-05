@@ -53,7 +53,7 @@ final class OwnerApprovesUITests: XCTestCase {
 
         // Decline asks first; Cancel changes nothing.
         app.buttons["request.decline"].tap()
-        let declineAlert = app.alerts["Decline Jamie Ortiz? They'll get a polite text. They won't be told why."]
+        let declineAlert = app.alerts["Decline Jamie Ortiz? They'll see a polite message in the app. They won't be told why."]
         XCTAssertTrue(declineAlert.waitForExistence(timeout: timeout), "no decline confirmation")
         attachScreenshot("decline-confirmation")
         declineAlert.buttons["Cancel"].tap()

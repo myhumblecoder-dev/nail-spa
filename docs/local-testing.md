@@ -391,6 +391,15 @@ she has none set. Book one as the demo persona and `curl` its id the same way.
 For everyone else, clearing the address in Yoyo's Settings makes every call a
 404 and `canShowAddress` false.
 
+In the app: with the clock at `${EVE}T17:00:00${OFF}`, launch as Kara and My
+appointment shows **Show address** under her card (pull to refresh if the
+app was already open; coming back from the background reloads it too). Tap
+it for the address and the arrival note. Send the app to the background
+(Home) and back: the address is gone and the button is back. Set the clock to
+16:59 and tap it again: the neutral "The address isn't available right now.
+Message Yoyo if you need it." `ShowAddressUITests` runs the same steps, and
+the demo persona's placeholder.
+
 The clock also drives booking rules (the window and "today"), so you can test
 "28 days ahead" or "today is never bookable" the same way. There is no
 minimum-notice rule in v1.

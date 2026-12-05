@@ -87,7 +87,8 @@ extension JSONDecoder {
 
 // MARK: - Booking (architecture §4, S9.1/S9.2)
 
-/// `studioDto`. Never the address (ADR 0068): there is no field for it.
+/// `studioDto`. Never the address: that comes only from the booking's own
+/// address route, inside its window (ADR 0110).
 struct Studio: Decodable, Equatable {
     let studioName: String
     let ownerName: String
@@ -161,7 +162,8 @@ enum BookingStatus: String, Decodable, Equatable {
 }
 
 /// `bookingDto`: one of the caller's own visits, with the service as it was
-/// when booked (ADR 0046). No address, ever (ADR 0068).
+/// when booked (ADR 0046). Never the address itself, only whether the
+/// server would hand it over now (ADR 0110).
 struct Booking: Decodable, Equatable, Identifiable {
     let id: String
     let date: String
@@ -173,6 +175,42 @@ struct Booking: Decodable, Equatable, Identifiable {
     let paid: Bool
     let canPay: Bool
     let canChange: Bool
+    /// Show address on this visit (ux-design §4.11). The server decides the
+    /// window, the status and the demo account; the app only follows it.
+    var canShowAddress: Bool = false
+}
+
+extension Booking {
+    private enum CodingKeys: String, CodingKey {
+        case id, date, startMinute, serviceName, durationMinutes, priceCents, status, paid, canPay, canChange, canShowAddress
+    }
+
+    // Written out (in an extension, so the memberwise init stays) only so a
+    // missing `canShowAddress` reads as no: the button must never appear
+    // because a field was absent.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        date = try c.decode(String.self, forKey: .date)
+        startMinute = try c.decode(Int.self, forKey: .startMinute)
+        serviceName = try c.decode(String.self, forKey: .serviceName)
+        durationMinutes = try c.decode(Int.self, forKey: .durationMinutes)
+        priceCents = try c.decode(Int.self, forKey: .priceCents)
+        status = try c.decode(BookingStatus.self, forKey: .status)
+        paid = try c.decode(Bool.self, forKey: .paid)
+        canPay = try c.decode(Bool.self, forKey: .canPay)
+        canChange = try c.decode(Bool.self, forKey: .canChange)
+        canShowAddress = try c.decodeIfPresent(Bool.self, forKey: .canShowAddress) ?? false
+    }
+}
+
+/// `GET /api/v1/bookings/<id>/address` (`addressDto`). Held in memory only
+/// (AddressReveal), never written anywhere: not to disk, a log, the
+/// calendar or a notification (ADR 0110).
+struct StudioAddress: Decodable, Equatable {
+    let address: String
+    /// Yoyo's arrival notes, if she wrote any.
+    let addressNote: String?
 }
 
 struct BookingList: Decodable, Equatable {

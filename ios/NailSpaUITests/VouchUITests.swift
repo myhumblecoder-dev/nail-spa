@@ -49,8 +49,8 @@ final class VouchUITests: XCTestCase {
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: card)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: UITestApp.timeout), .completed, "the answered card is still on Visit")
 
-        // The text's link again: the first answer stands, and no form is offered.
-        UITestApp.open("nailspa://m/\(ask)", in: app)
+        // The route again: the first answer stands, and no form is offered.
+        UITestApp.open("nailspa://confirmations/\(ask)", in: app)
         assertShows(app, identifier: "route.confirmation.\(ask)")
         XCTAssertTrue(app.staticTexts["You've already answered this one."].waitForExistence(timeout: UITestApp.timeout))
         XCTAssertFalse(app.buttons["vouch.send"].exists)

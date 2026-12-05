@@ -11,6 +11,7 @@ struct VisitView: View {
     @Environment(Router.self) private var router
     @Environment(AppState.self) private var appState
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var scenePhase
     let onMessageYoyo: () -> Void
 
     init(api: APIClient, onMessageYoyo: @escaping () -> Void) {
@@ -68,7 +69,10 @@ struct VisitView: View {
                 }
                 content
                 if case .loaded(let list) = store.load {
-                    PastVisitsView(visits: PastVisitWord.listed(list.past), calendar: store.calendar)
+                    PastVisitsView(
+                        visits: PastVisitWord.listed(list.past), calendar: store.calendar,
+                        ownerName: store.ownerName, onMessageOwner: onMessageYoyo
+                    )
                 }
             }
             .padding(Theme.gutter)
@@ -109,6 +113,18 @@ struct VisitView: View {
         .onChange(of: router.visitReloads) { Task { await store.refresh() } }
         // A vouch ask arrived or was answered (S7.6; no polling, ADR 0012).
         .onChange(of: router.vouchPings) { Task { await vouches.refresh() } }
+        // Back from the background, the address window may have opened or
+        // closed meanwhile (17:00 the day before, ADR 0110); the server says.
+        .onChange(of: scenePhase) { old, new in
+            if old == .background, new != .background { Task { await store.refresh() } }
+        }
+        // An address shown for a visit the server no longer offers it for
+        // (the window closed, the visit was cancelled) is forgotten.
+        .onChange(of: store.load) {
+            guard case .loaded(let list) = store.load else { return }
+            let offered = (list.upcoming + list.past).filter(\.canShowAddress).map(\.id)
+            appState.addresses.keep(only: Set(offered))
+        }
     }
 
     private func refresh() async {
@@ -140,6 +156,11 @@ struct VisitView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     AppointmentCard(booking: next, calendar: store.calendar)
                     actions(for: next)
+                    // The server's yes/no only: absent, not disabled, outside
+                    // the window (ux-design §4.11).
+                    if next.canShowAddress {
+                        ShowAddressView(booking: next, ownerName: store.ownerName, onMessageOwner: onMessageYoyo)
+                    }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 16) {

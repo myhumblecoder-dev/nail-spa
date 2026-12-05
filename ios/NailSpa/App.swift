@@ -6,6 +6,7 @@ struct NailSpaApp: App {
     /// finishes, so a tap that launches the app is not lost.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var appState = AppState(baseURL: AppConfig.apiBaseURL, tokenStore: KeychainTokenStore())
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,10 @@ struct NailSpaApp: App {
                 // not ours is left alone.
                 .onOpenURL { url in appDelegate.router.open(url: url) }
                 .task { await launch() }
+        }
+        // The studio address is held only while the app is in front (ADR 0110).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { appState.wentToBackground() }
         }
     }
 
