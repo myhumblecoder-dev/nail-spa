@@ -1,6 +1,6 @@
 # 0113. Reporting covers messages only; Yoyo moderates within 24 hours, and removal is the block
 
-- Status: Accepted; a client's report is also emailed to the developer, extended by [0114](0114-client-reports-emailed-to-the-developer.md)
+- Status: Accepted; a client's report is also emailed to the developer, extended by [0114](0114-client-reports-emailed-to-the-developer.md); a client's report no longer pushes Yoyo, and the demo account's is emailed, amended by [0115](0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)
 - Date: 2026-12-05
 - Deciders: Owner (BotGuild AI LLC; said yes to a Report action on 2026-12-04, for App Store guideline 1.2), orchestrator
 - Related: [architecture §8.6](../architecture.md#86-moderation-reporting-messages-app-store-guideline-12), [§4](../architecture.md#4-api-surface), [§5.5](../architecture.md#55-removal-and-the-block-list), [§9](../architecture.md#9-notifications), [0012](0012-one-message-thread-per-client-polling.md), [0017](0017-db-push-guarded-to-production-additive-only.md), [0037](0037-no-enumeration.md), [0055](0055-idempotent-sends-via-notice.md), [0093](0093-messages-api-reply-text-and-read-state.md), [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md), [0111](0111-deterministic-only-no-ai.md)

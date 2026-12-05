@@ -499,7 +499,7 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `DELETE /api/v1/bookings/[id]` | C | Cancel (by `CLIENT`, day freed) → `200 {booking}`; same 404/409s as `PATCH` |
 | `GET /api/v1/messages?before=<id>` | C | My thread with Yoyo → `{messages: [{id, body, fromOwner, system, createdAt}], hasMore}` (`messageDto`, no `readAt`), 50 a page, newest last; `system` (additive) marks an in-app record line (§9); `before` not in my thread → `400 invalid_before`. Marks Yoyo's messages read. The owner → `403 forbidden` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `POST /api/v1/messages` | C | `{body}` (1–2000 characters, trimmed) → `201 {message}`; pushes Yoyo (`message:<id>`). `400 invalid_body`; the owner → `403 forbidden`; an account deleted while the post was in flight → `401 signed_out` |
-| `POST /api/v1/reports` | C, O | Report a message (§8.6, [ADR 0113](adrs/0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md)): `{messageId, reason?}`, `reason` one of `offensive`, `harassment`, `spam`, `other` → `200 {ok: true}`, also for a repeat (one row per reporter and message). A client may report Yoyo's messages in her own thread; Yoyo any client's message. Missing, in another thread, your own, or a system line → one identical `404 {error: "not_found"}`. `400 invalid_report`; over 20 a day → `429 too_many_reports`, counted before any lookup. A client's report pushes Yoyo (`owner_message_reported`, `message-report:<messageId>:<reporterId>`); hers is a record. `private, no-store` |
+| `POST /api/v1/reports` | C, O | Report a message (§8.6, [ADR 0113](adrs/0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md)): `{messageId, reason?}`, `reason` one of `offensive`, `harassment`, `spam`, `other` → `200 {ok: true}`, also for a repeat (one row per reporter and message). A client may report Yoyo's messages in her own thread; Yoyo any client's message. Missing, in another thread, your own, or a system line → one identical `404 {error: "not_found"}`. `400 invalid_report`; over 20 a day → `429 too_many_reports`, counted before any lookup. A client's report is emailed to the developer only (`report-email:<reportId>`; the demo account's is marked), and never pushes Yoyo ([ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)); hers is a record. `private, no-store` |
 | `POST /api/v1/devices` | S | `{token, apnsEnv: "sandbox" \| "production"}` → `200 {ok: true}`. `token` is 32–200 hex characters, stored lower-cased. The token is bound to the caller, never to a user in the body, and moves off whoever had it ("phone wins"); `apnsEnv` picks the APNs host for every send to it ([ADR 0112](adrs/0112-apns-host-per-token-payload-contract-and-build-check.md)). `400 invalid_device`; an account deleted mid-request → `401 signed_out`. Not for removed members |
 | `DELETE /api/v1/devices` | S | `{token}` → `200 {ok: true}` whether or not a row went: deletes only the caller's own token. `400 invalid_device` |
 
@@ -704,7 +704,20 @@ The invariants that matter:
   device tokens of every `isDemo` user, and of no one else, for a code that
   leaked (Yoyo can't remove a demo account: it is out of her views and
   removal refuses it). The accounts stay `ACTIVE`, so the same Apple ID can
-  sign in again; it signs out everyone who is in now. The script refuses a local `DATABASE_URL` unless
+  sign in again; it signs out everyone who is in now. `--revoke
+  --remove-demo-accounts` ([ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)) shuts them out for good,
+  in one transaction under every demo account's row lock: each live `isDemo`
+  user has its upcoming visits cancelled by `SYSTEM`, becomes `REMOVED`, and
+  has its Apple `sub` and verified emails blocked (`blockEntriesFor`, HMACs,
+  with no `name`, so a reviewer's name never flags Yoyo's request cards);
+  every demo account's sessions and device tokens go. `isDemo` is in every
+  filter, so no real member and never the owner is touched; Yoyo's removal
+  still refuses demo accounts. A removed demo account signs in to the removed
+  stage like anyone removed, and once deleted the block refuses its Apple ID.
+  A later `demo:invite` lifts no block, so it is for a leak, not routine
+  clean-up: the next reviewer must use an Apple ID that was not removed.
+  Against a remote database it needs `IDENTITY_HMAC_KEY` inline (read before
+  `.env.local` loads), or the blocks would be hashed under the local key. The script refuses a local `DATABASE_URL` unless
   `--allow-local` (the slip it catches is a forgotten inline production URL,
   which leaves `.env.local`'s local one in place), and a run against a remote
   database never uses the dev clock.
@@ -1163,30 +1176,31 @@ it, a way to block abusive users, and timely action on reports. Here:
   away with the message: hers about Yoyo's messages and Yoyo's about hers.
   Nothing about that thread is left to look up afterwards. Removal (below)
   keeps the thread, and so its reports.
-- **The developer hears of a client's report by email**
-  ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)). A
-  client can only report Yoyo's own words, so the report is also emailed to
-  `SUPPORT_EMAIL` (`src/lib/contact.ts`), once per report: the Notice key
-  `report-email:<reportId>` (channel `email`), so a repeat retries a failed
-  send and never repeats a sent one, and a failure never fails the report.
-  The email is a fixed template of ids and facts: report id, message id,
-  reporter role and first name (after `personName`, else "name withheld"),
-  reason, time in studio time and UTC, and the thread route; never the
-  message text, the address, a phone or an email address. Yoyo's own report
-  sends none; nor does the demo account's. Sent with
+- **A client's report goes to the developer by email, and only there**
+  ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md),
+  [ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)). A client can only report Yoyo's own words, so the
+  report is emailed to `SUPPORT_EMAIL` (`src/lib/contact.ts`) and Yoyo is not
+  pushed. Once per report: the Notice key `report-email:<reportId>` (channel
+  `email`), so a repeat retries a failed send and never repeats a sent one,
+  and a failure never fails the report. The email is a fixed template of ids
+  and facts: report id, message id, reporter role and first name (after
+  `personName`, else "name withheld"), reason, time in studio time and UTC,
+  and the thread route; never the message text, the address, a phone or an
+  email address. Yoyo's own report sends none. Sent with
   `getProviders().email` (§14.5).
-- **Who moderates, and how fast.** Yoyo. A client's report pushes her at once
-  ("Message reported", "Kara reported one of your messages. Tap to see it.",
-  route `/owner/threads/<clientId>`); it never carries the message text and
-  the name passes `personName` (else "A client"). Her own report is a record
-  and nothing more: the action open to her is removal. Reports are acted on
-  within 24 hours.
+- **Who moderates, and how fast.** The developer reads a client's report in
+  the email and acts within 24 hours (the app says "We look at every report
+  within a day"). Yoyo moderates what clients write: her own report is a
+  record and nothing more, because the action open to her is removal. The
+  `owner_message_reported` push is no longer sent; the event stays defined
+  so old Notice rows for it stay valid.
 - **Blocking is removal.** `POST owner/clients/[id]/remove` (§5.5) ends the
   person's sessions, cancels their visits and blocks their Apple `sub` and
   email. A client who wants no more of the studio deletes their account.
-- **The App Review demo account** can report like anyone; like every owner
-  alert about it, its report does not push Yoyo or email the developer (it
-  is still recorded and logged).
+- **The App Review demo account** can report like anyone. Its report is
+  emailed to the developer too, with "(App Review demo account)" in the
+  subject and the first line ([ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)), so a reviewer's test of
+  Report reaches a person.
 
 ---
 
@@ -1237,16 +1251,17 @@ it, a way to block abusive users, and timely action on reports. Here:
 | `owner_booking_moved` | owner | yes | — | `/owner/calendar/<date>` |
 | `owner_booking_cancelled` | owner | yes | — | `/owner/calendar/<date>` |
 | `owner_new_message` | owner | yes | — | `/owner/threads/<clientId>` |
-| `owner_message_reported` | owner | yes ("Kara reported one of your messages. Tap to see it."; never the text) | — | `/owner/threads/<clientId>` |
+| `owner_message_reported` | owner | not sent since [ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md) (defined, so old Notice rows stay valid) | — | `/owner/threads/<clientId>` |
 | `owner_briefing` | owner | yes | — | `/owner/briefing/<date>` |
 | `owner_unpaid_nudge` | owner | yes | — | `/owner/today` |
 
 One send is not a `notify()` event because its recipient isn't a user: a
-client's report is emailed to the developer at `SUPPORT_EMAIL`, under the
+client's report (the demo account's too, marked) is emailed to the
+developer at `SUPPORT_EMAIL`, and to nobody else, under the
 Notice key `report-email:<reportId>` with channel `email`
 (`sendEmailOnce` in `src/lib/email.ts`; §8.6,
-[ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)). No user
-is ever emailed.
+[ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md),
+[ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)). No user is ever emailed.
 
 Gone with ADR 0110: `invite` (the inviter shares the link), `removed` (the
 removed person's devices are deleted; the stage screen is the record),
@@ -1491,7 +1506,22 @@ whichever comes first) and shows a "Notifications are off" banner while they are
 
   It prints the code and the link once; the link goes in the review notes.
   `pnpm demo:invite --revoke`, run the same way after the review, closes it;
-  add `--end-sessions` to also sign every demo account out (§5.3).
+  add `--end-sessions` to also sign every demo account out (§5.3). If a
+  code leaked, `--revoke --remove-demo-accounts` removes every demo account
+  and blocks its Apple ID for good ([ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)); it needs
+  production's key inline, and a later run lifts no block:
+
+  ```bash
+  read -rs IDENTITY_HMAC_KEY; export IDENTITY_HMAC_KEY   # paste the key: not echoed, not in history
+  DATABASE_URL='<production url>' pnpm demo:invite --revoke --remove-demo-accounts
+  unset IDENTITY_HMAC_KEY
+  ```
+
+  Run the same command once more before the `unset`: a demo redeem that
+  raced the first run is removed by the second, which reports `Removed 0`
+  once none is left. After that, the next review notes ask for an Apple ID not used with this
+  app before. A report from the demo account is emailed to the developer,
+  marked "(App Review demo account)" (§8.6).
   Until `ios/REVIEW-NOTES.md` exists, the draft for its fenced block: "This
   app is invite-only. To reach every client feature: 1. Sign in with Apple.
   2. Accept the terms (enter a name if asked). 3. Open this invite link on
@@ -1505,8 +1535,10 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   the review notes with a screen recording; it is restricted to one person by
   design. Reviewer notes live in `ios/REVIEW-NOTES.md`, with the Roughly rule
   that only the fenced block is sent to Apple.
-- **User-generated content (guideline 1.2):** Report on a message, Yoyo as
-  the moderator, removal as the block (§8.6). Age rating: Messaging and
+- **User-generated content (guideline 1.2):** Report on a message. The
+  developer moderates a client's report, which reaches them by email and is
+  acted on within a day; Yoyo moderates what clients write through removal,
+  which is the block (§8.6, [ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)). Age rating: Messaging and
   Chat = Yes.
 - **Recommend Unlisted App distribution** (request after the first approval):
   the app is reachable only by direct link, never in search — the natural fit

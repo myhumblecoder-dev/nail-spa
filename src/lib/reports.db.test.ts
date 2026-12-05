@@ -5,9 +5,9 @@
  * account deletion wipes the thread.
  *
  * Shares the database with other work: it makes its own clients and
- * messages and removes exactly what it made. The client's report pushes the
- * seeded owner and emails the developer through the fake providers (ADR
- * 0114). Needs `pnpm db:seed`.
+ * messages and removes exactly what it made. The client's report emails the
+ * developer through the fake provider (ADR 0114) and pushes nobody (ADR
+ * 0115). Needs `pnpm db:seed`.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { dirname, join } from 'node:path'
@@ -29,7 +29,8 @@ const { reportMessage } = await import('@/lib/reports')
 const RUN = `dbtest-rep-${process.pid}-${Date.now()}`
 const ann = `${RUN}-ann`
 const bea = `${RUN}-bea`
-const ids = [ann, bea]
+const demo = `${RUN}-demo`
+const ids = [ann, bea, demo]
 const m = (name: string) => `${RUN}-${name}`
 
 let owner: { id: string; role: 'OWNER'; name: string | null }
@@ -44,6 +45,7 @@ beforeAll(async () => {
     data: [
       { id: ann, name: 'DB Rep Ann', role: 'CLIENT', status: 'ACTIVE' },
       { id: bea, name: 'DB Rep Bea', role: 'CLIENT', status: 'ACTIVE' },
+      { id: demo, name: 'Avery Reviewer', role: 'CLIENT', status: 'ACTIVE', isDemo: true, depth: 2 },
     ],
   })
   await prisma.message.createMany({
@@ -51,6 +53,7 @@ beforeAll(async () => {
       { id: m('yoyo-to-ann'), clientId: ann, fromOwner: true, body: 'from Yoyo' },
       { id: m('ann-to-yoyo'), clientId: ann, fromOwner: false, body: 'from Ann' },
       { id: m('yoyo-to-bea'), clientId: bea, fromOwner: true, body: 'from Yoyo to Bea' },
+      { id: m('yoyo-to-demo'), clientId: demo, fromOwner: true, body: 'from Yoyo to the reviewer' },
       { id: m('system'), clientId: ann, fromOwner: true, system: true, noticeKey: m('notice'), body: 'record line' },
     ],
   })
@@ -68,7 +71,7 @@ const reportsOn = (messageId: string) => prisma.contentReport.findMany({ where: 
 const reportIds: string[] = []
 
 describe('content reports (Postgres)', () => {
-  it("a client's report is one row, one push to Yoyo and one email to the developer, however many times she sends it", async () => {
+  it("a client's report is one row and one email to the developer, and no push, however many times she sends it", async () => {
     outbox.clear()
     expect(await reportMessage(annAsReporter, { messageId: m('yoyo-to-ann'), reason: 'offensive' })).toEqual({ ok: true })
     expect(await reportMessage(annAsReporter, { messageId: m('yoyo-to-ann') })).toEqual({ ok: true })
@@ -77,9 +80,9 @@ describe('content reports (Postgres)', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ reporterId: ann, reason: 'offensive' })
     reportIds.push(rows[0].id)
-    // One push notice for the pair, sent to the seeded owner's fake device.
-    const notice = await prisma.notice.findUnique({ where: { key: `message-report:${m('yoyo-to-ann')}:${ann}` } })
-    expect(notice?.status).toBe('sent')
+    // No push to Yoyo (ADR 0115): no notice for the pair, nothing pushed.
+    expect(await prisma.notice.findUnique({ where: { key: `message-report:${m('yoyo-to-ann')}:${ann}` } })).toBeNull()
+    expect(outbox.list().filter((e) => e.kind === 'push')).toEqual([])
 
     // One email for the report row (ADR 0114), through the fake into the outbox.
     const email = await prisma.notice.findUnique({ where: { key: `report-email:${rows[0].id}` } })
@@ -88,6 +91,20 @@ describe('content reports (Postgres)', () => {
     expect(sent).toEqual([expect.objectContaining({ to: 'support@example.com', key: `report-email:${rows[0].id}` })])
     expect(sent[0].body).toContain(`Message: ${m('yoyo-to-ann')}`)
     expect(sent[0].body).not.toContain('from Yoyo')
+  })
+
+  it("the demo account's report emails the developer, marked as App Review's, and pushes nobody (ADR 0115)", async () => {
+    outbox.clear()
+    const reviewer = { id: demo, role: 'CLIENT' as const, name: 'Avery Reviewer' }
+    expect(await reportMessage(reviewer, { messageId: m('yoyo-to-demo'), reason: 'spam' })).toEqual({ ok: true })
+
+    const [row] = await reportsOn(m('yoyo-to-demo'))
+    reportIds.push(row.id)
+    const sent = outbox.list().filter((e) => e.kind === 'email')
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ to: 'support@example.com', key: `report-email:${row.id}` })
+    expect(sent[0].body).toContain('(App Review demo account)')
+    expect(outbox.list().filter((e) => e.kind === 'push')).toEqual([])
   })
 
   it('the database itself refuses a second row for the same reporter and message', async () => {

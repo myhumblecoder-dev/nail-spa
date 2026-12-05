@@ -109,7 +109,7 @@ describe('reportMessage', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
-  it("Kara reports Yoyo's message: one report row at the clock's now, and Yoyo gets a push about Kara, keyed by reporter and message", async () => {
+  it("Kara reports Yoyo's message: one report row at the clock's now", async () => {
     db.message.findUnique.mockResolvedValue(yoyoToKara as never)
 
     expect(await reportMessage(kara, { messageId: 'msg_kara_2', reason: 'offensive' })).toEqual({ ok: true })
@@ -122,10 +122,19 @@ describe('reportMessage', () => {
       data: { reporterId: 'persona_l1', messageId: 'msg_kara_2', reason: 'offensive', createdAt: AT },
       select: { id: true, createdAt: true, reason: true },
     })
-    expect(notifyOwner).toHaveBeenCalledWith('owner_message_reported', {
-      key: 'message-report:msg_kara_2:persona_l1',
-      data: { clientId: 'persona_l1', clientName: 'Kara' },
-    })
+  })
+
+  // ADR 0115 (owner, 2026-12-05): a client can only report Yoyo's own words,
+  // so the report goes to the developer by email and Yoyo is not pushed.
+  it("a client's report pushes nobody: not Yoyo, new or repeated", async () => {
+    db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+    await reportMessage(kara, { messageId: 'msg_kara_2', reason: 'offensive' })
+    db.contentReport.create.mockRejectedValue(uniqueViolation())
+    db.contentReport.findUnique.mockResolvedValue({ id: 'rep_1', createdAt: AT, reason: 'offensive' } as never)
+    await reportMessage(kara, { messageId: 'msg_kara_2', reason: 'offensive' })
+
+    expect(notifyOwner).not.toHaveBeenCalled()
+    expect(sendEmailOnce).toHaveBeenCalledTimes(2)
   })
 
   it('stores no reason when none is given', async () => {
@@ -136,34 +145,13 @@ describe('reportMessage', () => {
     )
   })
 
-  it('the push never carries the message text', async () => {
-    db.message.findUnique.mockResolvedValue({ ...yoyoToKara, body: 'Side door, 12 Example Lane' } as never)
-    await reportMessage(kara, { messageId: 'msg_kara_2' })
-    expect(JSON.stringify(vi.mocked(notifyOwner).mock.calls)).not.toContain('Example Lane')
-  })
-
-  it.each([
-    ['a name with a link in it', 'Kara visit evil.example'],
-    ['a name with digits', 'Kara 555 0100'],
-    ['no name', null],
-  ])('a reporter with %s is "A client" in the push', async (_label, name) => {
-    db.message.findUnique.mockResolvedValue(yoyoToKara as never)
-    await reportMessage({ ...kara, name }, { messageId: 'msg_kara_2' })
-    expect(notifyOwner).toHaveBeenCalledWith(
-      'owner_message_reported',
-      expect.objectContaining({ data: { clientId: 'persona_l1', clientName: 'A client' } })
-    )
-  })
-
-  it('a repeat report is ok, writes nothing new, and re-asks notify under the same key (a sent push is skipped as a duplicate)', async () => {
+  it('a repeat report is ok and writes nothing new', async () => {
     db.message.findUnique.mockResolvedValue(yoyoToKara as never)
     db.contentReport.create.mockRejectedValue(uniqueViolation())
+    db.contentReport.findUnique.mockResolvedValue({ id: 'rep_1', createdAt: AT, reason: null } as never)
 
     expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
-    expect(notifyOwner).toHaveBeenCalledWith(
-      'owner_message_reported',
-      expect.objectContaining({ key: 'message-report:msg_kara_2:persona_l1' })
-    )
+    expect(db.contentReport.create).toHaveBeenCalledOnce()
   })
 
   it("Yoyo reports Kara's message: recorded, and nobody is notified", async () => {
@@ -204,13 +192,6 @@ describe('reportMessage', () => {
     expect(sendEmailOnce).not.toHaveBeenCalled()
   })
 
-  it('a failed push never turns a stored report into an error', async () => {
-    db.message.findUnique.mockResolvedValue(yoyoToKara as never)
-    vi.mocked(notifyOwner).mockRejectedValue(new Error('apns down'))
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
-  })
-
   it('logs each new report without the text or any name, so it is seen without querying the table', async () => {
     db.message.findUnique.mockResolvedValue(yoyoToKara as never)
     await reportMessage(kara, { messageId: 'msg_kara_2' })
@@ -220,13 +201,12 @@ describe('reportMessage', () => {
     expect(line).not.toContain('Kara')
   })
 
-  describe("emailing the developer about a client's report (ADR 0114)", () => {
-    it("a new client report is emailed once to the support address, keyed by the report, besides Yoyo's push", async () => {
+  describe("emailing the developer about a client's report (ADR 0114, ADR 0115)", () => {
+    it('a new client report is emailed once to the support address, keyed by the report', async () => {
       db.message.findUnique.mockResolvedValue(yoyoToKara as never)
 
       expect(await reportMessage(kara, { messageId: 'msg_kara_2', reason: 'offensive' })).toEqual({ ok: true })
 
-      expect(notifyOwner).toHaveBeenCalledTimes(1)
       expect(sendEmailOnce).toHaveBeenCalledTimes(1)
       const [key, email] = vi.mocked(sendEmailOnce).mock.calls[0]
       expect(key).toBe('report-email:rep_1')
@@ -241,6 +221,7 @@ describe('reportMessage', () => {
           reason: 'offensive',
           createdAt: AT,
           timezone: 'America/New_York',
+          demo: false,
         }),
       })
     })
@@ -271,43 +252,55 @@ describe('reportMessage', () => {
       expect(sent).not.toContain('Side door')
     })
 
-    it("the demo account's report sends no email, like every owner alert about it", async () => {
+    // ADR 0115 (issue #171): if App Review tries Report from the demo account,
+    // the email is the proof that a report reaches someone. The email says
+    // what it is, so the developer doesn't act on a reviewer's test.
+    it("the demo account's report is still emailed, marked as the App Review demo account", async () => {
       db.message.findUnique.mockResolvedValue(yoyoToKara as never)
       db.user.findUnique.mockResolvedValue({ isDemo: true } as never)
+      db.contentReport.create.mockResolvedValue({ id: 'rep_1', createdAt: AT, reason: 'spam' } as never)
 
-      expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
+      expect(await reportMessage(kara, { messageId: 'msg_kara_2', reason: 'spam' })).toEqual({ ok: true })
+
       expect(db.user.findUnique).toHaveBeenCalledWith({ where: { id: 'persona_l1' }, select: { isDemo: true } })
-      expect(sendEmailOnce).not.toHaveBeenCalled()
+      expect(notifyOwner).not.toHaveBeenCalled()
+      expect(sendEmailOnce).toHaveBeenCalledExactlyOnceWith('report-email:rep_1', {
+        to: 'myhumblecoder@gmail.com',
+        ...reportEmail({
+          reportId: 'rep_1',
+          messageId: 'msg_kara_2',
+          clientId: 'persona_l1',
+          reporterRole: 'CLIENT',
+          reporterName: 'Kara Lee',
+          reason: 'spam',
+          createdAt: AT,
+          timezone: 'America/New_York',
+          demo: true,
+        }),
+      })
+      const [, email] = vi.mocked(sendEmailOnce).mock.calls[0]
+      expect(email.subject).toContain('(App Review demo account)')
+      expect(email.text).toContain('(App Review demo account)')
     })
 
-    it('with no support address set, nothing is emailed or claimed and the report still stands', async () => {
+    it('with no support address set, nothing is emailed or claimed, a warning is logged, and the report still stands', async () => {
       contact.email = null
       db.message.findUnique.mockResolvedValue(yoyoToKara as never)
 
       expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
       expect(sendEmailOnce).not.toHaveBeenCalled()
-      expect(notifyOwner).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(console.warn).mock.calls.flat().join(' ')).toContain('not emailed')
     })
 
     it.each([
       ['fails', () => vi.mocked(sendEmailOnce).mockResolvedValue({ status: 'failed', error: 'validation_error' })],
       ['throws', () => vi.mocked(sendEmailOnce).mockRejectedValue(new Error('db down'))],
-    ])('a send that %s never turns a stored report into an error, and Yoyo is still pushed', async (_label, arrange) => {
+    ])('a send that %s never turns a stored report into an error', async (_label, arrange) => {
       arrange()
       vi.spyOn(console, 'error').mockImplementation(() => {})
       db.message.findUnique.mockResolvedValue(yoyoToKara as never)
 
       expect(await reportMessage(kara, { messageId: 'msg_kara_2' })).toEqual({ ok: true })
-      expect(notifyOwner).toHaveBeenCalledTimes(1)
-    })
-
-    it('a failed push does not stop the email', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {})
-      vi.mocked(notifyOwner).mockRejectedValue(new Error('apns down'))
-      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
-
-      await reportMessage(kara, { messageId: 'msg_kara_2' })
-      expect(sendEmailOnce).toHaveBeenCalledTimes(1)
     })
   })
 })
@@ -323,6 +316,7 @@ describe('reportEmail: a fixed template of ids and facts (ADR 0111, ADR 0114)', 
     // 10:00 in New York on a December day (UTC-5).
     createdAt: AT,
     timezone: 'America/New_York',
+    demo: false,
   }
 
   it('names the report, the message, who reported, why, when in studio time, and where to look', () => {
@@ -341,6 +335,14 @@ describe('reportEmail: a fixed template of ids and facts (ADR 0111, ADR 0114)', 
         'The message itself is not in this email. Read it in the ContentReport and Message tables.',
       ].join('\n'),
     })
+  })
+
+  it('marks a report from the App Review demo account in the subject and the first line (ADR 0115)', () => {
+    const { subject, text } = reportEmail({ ...facts, demo: true })
+    expect(subject).toBe('Nail Spa: a client reported a message (App Review demo account) (report rep_1)')
+    expect(text.split('\n')[0]).toBe("A client reported one of Yoyo's messages (App Review demo account). Look within 24 hours.")
+    // Otherwise the same template: the same ids and facts, and nothing more.
+    expect(text.split('\n').slice(1)).toEqual(reportEmail(facts).text.split('\n').slice(1))
   })
 
   it('says "none given" for no reason', () => {
