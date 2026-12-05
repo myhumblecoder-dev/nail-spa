@@ -81,4 +81,37 @@ enum ErrorCopy {
         if case .server(_, "terms_changed", _)? = error as? APIError { return termsChanged }
         return generic
     }
+
+    // MARK: - Invites (S6.3)
+
+    /// Every unusable link, on the landing (`{valid:false}`) and at the redeem
+    /// (`403 invite_not_valid`: expired, revoked, unknown, or used by someone
+    /// else first): one line, so none can be told apart (ux-design §4.1,
+    /// §6.3; ADR 0037, 0110).
+    static let inviteNotValid = "This invite link isn't working. Ask your friend to send you a new one."
+
+    static let tooManyInvites = "That's a lot of invites for one day. Try again tomorrow."
+
+    /// "Who's this for?" refused (`400 bad_name`, the person-name rule):
+    /// the server's own words, shown inline under the field (ux-design §5).
+    static let inviteBadName = "Enter your friend's name in letters, up to 60 characters."
+
+    /// `POST /invites` refusals: `bad_name`, `cannot_invite`,
+    /// `too_many_invites` (ADR 0110; there is no phone to refuse).
+    /// `cannot_invite` never shows in practice (the tab is absent for anyone
+    /// who can't invite, ADR 0066); if `/me` was stale it reads as generic,
+    /// and the tab goes on the next reload.
+    static func invite(_ error: Error) -> String {
+        guard case .server(let status, let code, _)? = error as? APIError else { return generic }
+        switch code {
+        case "bad_name": return inviteBadName
+        case "too_many_invites", "too_many_attempts": return tooManyInvites
+        case "cannot_invite": return generic
+        default:
+            if status == 429 { return tooManyInvites }
+            // A code this build doesn't know: the app's own words, never
+            // the server's (ADR 0107).
+            return generic
+        }
+    }
 }

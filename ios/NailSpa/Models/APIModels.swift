@@ -327,3 +327,103 @@ struct ConfirmationAnswer: Encodable, Equatable {
 
     private enum CodingKeys: String, CodingKey { case answer, note }
 }
+
+// MARK: - Invites (architecture §4, §5.3, S6.3)
+
+/// `POST /api/v1/invites/preview`: whether the link can be used and, when it
+/// can, the inviter's first name. Nothing else, so every unusable code looks
+/// the same (ADR 0037).
+struct InvitePreview: Decodable, Equatable {
+    let valid: Bool
+    let inviterFirstName: String?
+
+    init(valid: Bool, inviterFirstName: String?) {
+        self.valid = valid
+        self.inviterFirstName = inviterFirstName
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // No `valid`: treated as unusable, never as an invitation.
+        valid = try c.decodeIfPresent(Bool.self, forKey: .valid) ?? false
+        inviterFirstName = valid ? try c.decodeIfPresent(String.self, forKey: .inviterFirstName) : nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case valid, inviterFirstName }
+}
+
+/// An invite as its inviter sees it. `unknown` for a state the server adds
+/// later: listed with no label rather than failing the list.
+enum InviteState: String, Decodable, Equatable {
+    case sent, joined, expired, revoked, unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = InviteState(rawValue: raw) ?? .unknown
+    }
+}
+
+/// `inviteDto`. Never the friend's number.
+struct Invite: Decodable, Equatable, Identifiable {
+    let id: String
+    let name: String
+    let state: InviteState
+    /// An ISO instant. Not shown: the list says only the state.
+    let expiresAt: String
+
+    init(id: String, name: String, state: InviteState, expiresAt: String) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.expiresAt = expiresAt
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, state, expiresAt }
+
+    // Without an id there is nothing to revoke: such a row is skipped
+    // (`Lossy`), not the list.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        state = try c.decodeIfPresent(InviteState.self, forKey: .state) ?? .unknown
+        expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt) ?? ""
+    }
+}
+
+struct InviteList: Decodable {
+    let invites: [Invite]
+    /// The setting's `inviteTtlDays`, for the footnote under Create link
+    /// (ux-design §4.1a). Additive on the server, so optional: nil from a
+    /// server that doesn't send it, or sends something that isn't a
+    /// positive whole number, and the footnote then names no day count.
+    let inviteTtlDays: Int?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        invites = try c.decodeIfPresent(Lossy<Invite>.self, forKey: .invites)?.items ?? []
+        let days = try? c.decodeIfPresent(Int.self, forKey: .inviteTtlDays)
+        inviteTtlDays = days.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    private enum CodingKeys: String, CodingKey { case invites, inviteTtlDays }
+}
+
+/// `POST /api/v1/invites`. Built only by `InviteForm.validated()`.
+struct NewInvite: Encodable, Equatable {
+    /// The inviter's label for the link ("Who's this for?"). No phone: the
+    /// server takes `{name}` only (ADR 0110).
+    let name: String
+}
+
+/// The `201`: the invite, and the link, returned this once for the share
+/// sheet (only its hash is stored, ADR 0047).
+struct CreatedInvite: Decodable, Equatable {
+    let invite: Invite
+    let link: String
+}
+
+/// `DELETE /api/v1/invites/<id>`.
+struct InviteReply: Decodable {
+    let invite: Invite
+}

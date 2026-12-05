@@ -5,11 +5,10 @@ import SwiftUI
 /// (ADR 0110); in Debug the persona picker below it reaches every stage
 /// without an Apple ID.
 struct SignInView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var model: AppleSignInModel
+    let appState: AppState
 
     init(appState: AppState) {
-        _model = State(initialValue: AppleSignInModel(appState: appState))
+        self.appState = appState
     }
 
     var body: some View {
@@ -28,42 +27,59 @@ struct SignInView: View {
                     .padding(.top, 48)
                     .padding(.bottom, 16)
 
-                    // Apple's own button, as the Human Interface Guidelines
-                    // ask: its wording, logo and contrast are Apple's to set.
-                    SignInWithAppleButton(.signIn) { request in
-                        model.begin()
-                        // The email is used only when Apple marks it verified,
-                        // for the block list (ADR 0078); the name is offered
-                        // as the person's name in the studio.
-                        request.requestedScopes = [.fullName, .email]
-                    } onCompletion: { result in
-                        let credential = result.flatMap(AppleCredential.from)
-                        Task { await model.finish(credential) }
-                    }
-                    .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
-                    .frame(height: 50)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius))
-                    .disabled(model.isWorking)
-                    .opacity(model.isWorking ? 0.6 : 1)
-                    .accessibilityIdentifier("signIn.apple")
-
-                    if model.isWorking {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
-                            .accessibilityLabel("Signing in")
-                    }
-
-                    if case .failed(let message) = model.status {
-                        OnboardingBanner(text: message, identifier: "signIn.problem")
-                    }
-
-                    #if DEBUG
-                    PersonaPickerView()
-                        .padding(.top, 24)
-                    #endif
+                    SignInButtons(appState: appState)
                 }
                 .padding(Theme.gutter)
             }
+        }
+    }
+}
+
+/// The sign-in choice, on the sign-in screen and under an invite's landing
+/// (ux-design §4.1: "Kara invited you…" → **Sign in with Apple**).
+struct SignInButtons: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var model: AppleSignInModel
+
+    init(appState: AppState) {
+        _model = State(initialValue: AppleSignInModel(appState: appState))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Apple's own button, as the Human Interface Guidelines
+            // ask: its wording, logo and contrast are Apple's to set.
+            SignInWithAppleButton(.signIn) { request in
+                model.begin()
+                // The email is used only when Apple marks it verified,
+                // for the block list (ADR 0078); the name is offered
+                // as the person's name in the studio.
+                request.requestedScopes = [.fullName, .email]
+            } onCompletion: { result in
+                let credential = result.flatMap(AppleCredential.from)
+                Task { await model.finish(credential) }
+            }
+            .signInWithAppleButtonStyle(colorScheme == .dark ? .white : .black)
+            .frame(height: 50)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.controlRadius))
+            .disabled(model.isWorking)
+            .opacity(model.isWorking ? 0.6 : 1)
+            .accessibilityIdentifier("signIn.apple")
+
+            if model.isWorking {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("Signing in")
+            }
+
+            if case .failed(let message) = model.status {
+                OnboardingBanner(text: message, identifier: "signIn.problem")
+            }
+
+            #if DEBUG
+            PersonaPickerView()
+                .padding(.top, 24)
+            #endif
         }
     }
 }
