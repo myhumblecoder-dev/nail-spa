@@ -2,7 +2,9 @@
  * `pnpm demo:invite`: the App Review demo invite (ADR 0110, Q10), run by the
  * owner against production before each submission. Revokes the old demo
  * invite, creates a fresh one, and prints its code and link once, for the
- * review notes. `--revoke` only closes the door, for after the review.
+ * review notes. `--revoke` only closes the door, for after the review;
+ * `--revoke --end-sessions` also signs every demo account out and drops its
+ * push tokens (issue #160), for a code that leaked.
  *
  *   DATABASE_URL='<production url>' LINK_BASE='https://<domain>' pnpm demo:invite
  *
@@ -23,7 +25,7 @@ function fail(message: string): never {
 }
 
 const args = parseDemoInviteArgs(process.argv.slice(2))
-if (!args.ok) fail(`${args.error}\nUsage: pnpm demo:invite [--days N] [--revoke] [--allow-local]`)
+if (!args.ok) fail(`${args.error}\nUsage: pnpm demo:invite [--days N] [--revoke [--end-sessions]] [--allow-local]`)
 const target = demoInviteTarget(process.env.DATABASE_URL, args.allowLocal)
 if (!target.ok) fail(target.error)
 
@@ -36,7 +38,7 @@ async function main() {
   // Imported only now, so the client reads the DATABASE_URL just checked.
   const { prisma } = await import('../src/lib/db')
   const { now } = await import('../src/lib/clock')
-  const { provisionDemoInvite, revokeDemoInvites } = await import('../src/lib/demoInvite')
+  const { endDemoSessions, provisionDemoInvite, revokeDemoInvites } = await import('../src/lib/demoInvite')
   const { link, webPath } = await import('../src/lib/links')
 
   try {
@@ -44,6 +46,13 @@ async function main() {
     if (args.revoke) {
       const revoked = await revokeDemoInvites(now())
       console.log(`Revoked ${revoked} demo invite(s). The demo code no longer works; accounts already admitted stay.`)
+      if (args.endSessions) {
+        const ended = await endDemoSessions()
+        console.log(
+          `Ended ${ended.sessions} session(s) and removed ${ended.devices} device token(s) of demo accounts only. ` +
+            'They are signed out now; the same Apple ID signing in again is let back in.'
+        )
+      }
       return
     }
 

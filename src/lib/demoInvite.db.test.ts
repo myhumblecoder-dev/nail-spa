@@ -21,7 +21,7 @@ const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { hashCode } = await import('@/lib/codes')
 const { previewInvite, redeemInvite } = await import('@/lib/invites')
-const { provisionDemoInvite, revokeDemoInvites } = await import('@/lib/demoInvite')
+const { endDemoSessions, provisionDemoInvite, revokeDemoInvites } = await import('@/lib/demoInvite')
 const outbox = await import('@/lib/outbox')
 
 const RUN = `dbtest-demo-${process.pid}-${Date.now()}`
@@ -139,6 +139,49 @@ describe('the App Review demo invite (Postgres)', () => {
     expect(await revokeDemoInvites(NOW)).toBe(1)
     const after = await pending('reviewer-r2', 'Rowan Second')
     expect(await redeemInvite(after, code, NOW, TERMS)).toEqual({ kind: 'not_valid' })
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: reviewer.id } })).toMatchObject({ status: 'ACTIVE', isDemo: true })
+  })
+
+  // Issue #160: a leaked code's accounts are signed out and stop getting
+  // pushes, and nobody else is: not the owner, not a member, not a member
+  // signed in on several devices.
+  it('--revoke --end-sessions ends demo accounts’ sessions and device tokens, and only theirs', async () => {
+    const { code } = await provision()
+    const reviewer = await pending('reviewer-e', 'Ellis Reviewer')
+    expect(await redeemInvite(reviewer, code, NOW, TERMS)).toEqual({ kind: 'admitted' })
+    const member = await prisma.user.create({
+      data: { id: `${RUN}-member`, name: 'Real Member', status: 'ACTIVE', role: 'CLIENT', depth: 1, termsVersion: TERMS },
+    })
+    const later = new Date(NOW.getTime() + DAY)
+    for (const [who, n] of [[reviewer.id, 2], [member.id, 2]] as const) {
+      for (let i = 0; i < n; i++) {
+        await prisma.session.create({ data: { tokenHash: `${RUN}-${who}-s${i}`, userId: who, expires: later } })
+        await prisma.deviceToken.create({ data: { token: `${RUN}-${who}-d${i}`, userId: who } })
+      }
+    }
+    const owner = await prisma.user.findFirstOrThrow({ where: { role: 'OWNER', status: 'ACTIVE' } })
+    const othersBefore = {
+      sessions: await prisma.session.count({ where: { user: { isDemo: false } } }),
+      devices: await prisma.deviceToken.count({ where: { user: { isDemo: false } } }),
+      ownerDevices: await prisma.deviceToken.count({ where: { userId: owner.id } }),
+    }
+    expect(othersBefore.ownerDevices).toBeGreaterThan(0)
+
+    await revokeDemoInvites(NOW)
+    const ended = await endDemoSessions()
+
+    expect(ended.sessions).toBeGreaterThanOrEqual(2)
+    expect(ended.devices).toBeGreaterThanOrEqual(2)
+    expect(await prisma.session.count({ where: { user: { isDemo: true } } })).toBe(0)
+    expect(await prisma.deviceToken.count({ where: { user: { isDemo: true } } })).toBe(0)
+    expect({
+      sessions: await prisma.session.count({ where: { user: { isDemo: false } } }),
+      devices: await prisma.deviceToken.count({ where: { user: { isDemo: false } } }),
+      ownerDevices: await prisma.deviceToken.count({ where: { userId: owner.id } }),
+    }).toEqual(othersBefore)
+    expect(await prisma.session.count({ where: { userId: member.id } })).toBe(2)
+    expect(await prisma.deviceToken.count({ where: { userId: member.id } })).toBe(2)
+    // The account itself stays (its history is the reviewer's); only access ends.
     expect(await prisma.user.findUniqueOrThrow({ where: { id: reviewer.id } })).toMatchObject({ status: 'ACTIVE', isDemo: true })
   })
 })
