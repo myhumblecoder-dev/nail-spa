@@ -164,10 +164,17 @@ export async function postClientMessage(
 
 // ---- Owner ---------------------------------------------------------------------
 
-/** Unread threads first, then the latest message first. */
+/**
+ * Unread threads first, then the latest message first. Two threads can end at
+ * the same instant; the client id then decides, so a re-read never swaps them
+ * (issue #151).
+ */
 export function sortThreads(threads: OwnerThreadDto[]): OwnerThreadDto[] {
   return [...threads].sort(
-    (a, b) => Number(b.unread > 0) - Number(a.unread > 0) || b.lastAt.localeCompare(a.lastAt)
+    (a, b) =>
+      Number(b.unread > 0) - Number(a.unread > 0) ||
+      b.lastAt.localeCompare(a.lastAt) ||
+      (a.clientId < b.clientId ? -1 : a.clientId > b.clientId ? 1 : 0)
   )
 }
 

@@ -6,6 +6,7 @@ import { studioDateAndMinute } from '@/lib/studioTime'
 import { inviteListState, type InviteListState } from '@/lib/invites'
 import { preview } from '@/lib/copy'
 import { templateSummary, type CardFacts } from '@/lib/requestCard'
+import { cleanNote } from '@/lib/personName'
 
 // Every client response is built here from an explicit select, never a raw
 // row (ADR 0036). Each builder names its output fields one by one, so a field
@@ -484,6 +485,12 @@ export type OwnerThreadDto = {
   /** The latest message, cut to a 100-character preview. */
   lastMessage: string
   lastFromOwner: boolean
+  /**
+   * True when the preview is a system line (the studio's record of a notice,
+   * ADR 0110), not something Yoyo or the client wrote, so the inbox doesn't
+   * label it "You: …" (issue #161). Additive: older builds ignore it.
+   */
+  lastSystem: boolean
   lastAt: string
   /** Messages from the client she hasn't opened yet. */
   unread: number
@@ -502,7 +509,7 @@ export const OWNER_THREAD_SELECT = {
   name: true,
   status: true,
   messages: {
-    select: { body: true, fromOwner: true, createdAt: true },
+    select: { body: true, fromOwner: true, system: true, createdAt: true },
     orderBy: [{ system: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
     take: 1,
   },
@@ -520,6 +527,7 @@ export function ownerThreadDto(row: OwnerThreadRow): OwnerThreadDto | null {
     clientName: row.name ?? FORMER_CLIENT,
     lastMessage: preview(last.body),
     lastFromOwner: last.fromOwner,
+    lastSystem: last.system,
     lastAt: last.createdAt.toISOString(),
     unread: row._count.messages,
     canReply: row.status === 'ACTIVE',
@@ -603,7 +611,9 @@ export function ownerRequestDto(row: OwnerRequestRow, facts: CardFacts): OwnerRe
     facts: {
       version: facts.version,
       requesterName: facts.requesterName,
-      people: facts.people,
+      // Cleaned again on the way out: a card stored before notes were cleaned
+      // at build time keeps its facts as they were (#166 review).
+      people: facts.people.map((p) => ({ ...p, note: cleanNote(p.note) })),
       confirmedCount: facts.confirmedCount,
       namedCount: facts.namedCount,
       confirmedBy: facts.confirmedBy,

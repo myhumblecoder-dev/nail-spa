@@ -23,17 +23,19 @@ const MAX_DAYS = 90
 export const DEMO_INVITE_LABEL = 'App Review'
 
 export type DemoInviteArgs =
-  | { ok: true; allowLocal: boolean; revoke: boolean; days: number }
+  | { ok: true; allowLocal: boolean; revoke: boolean; endSessions: boolean; days: number }
   | { ok: false; error: string }
 
 export function parseDemoInviteArgs(argv: string[]): DemoInviteArgs {
   let allowLocal = false
   let revoke = false
+  let endSessions = false
   let days = DEMO_INVITE_DAYS
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--allow-local') allowLocal = true
     else if (arg === '--revoke') revoke = true
+    else if (arg === '--end-sessions') endSessions = true
     else if (arg === '--days') {
       const value = argv[++i]
       if (!value || !/^\d+$/.test(value) || Number(value) < 1 || Number(value) > MAX_DAYS) {
@@ -42,7 +44,10 @@ export function parseDemoInviteArgs(argv: string[]): DemoInviteArgs {
       days = Number(value)
     } else return { ok: false, error: `Unknown argument: ${arg}` }
   }
-  return { ok: true, allowLocal, revoke, days }
+  // Signing the demo accounts out while printing a fresh code would only let
+  // them back in: ending sessions goes with closing the door.
+  if (endSessions && !revoke) return { ok: false, error: '--end-sessions goes with --revoke' }
+  return { ok: true, allowLocal, revoke, endSessions, days }
 }
 
 function isLocalHost(host: string): boolean {
@@ -125,4 +130,26 @@ export async function provisionDemoInvite(
 export async function revokeDemoInvites(now: Date): Promise<number> {
   const { count } = await prisma.invite.updateMany({ where: LIVE_DEMO_INVITES, data: { revokedAt: now } })
   return count
+}
+
+/**
+ * `--revoke --end-sessions` (issue #160): signs every demo account out and
+ * stops its pushes, for when a demo code leaked. Yoyo can't do this herself:
+ * demo accounts are kept out of her views and removal refuses them.
+ *
+ * It deletes only sessions and device tokens whose user is `isDemo`; that
+ * flag is the whole filter, so no real member, and never the owner, can be
+ * signed out by it. The accounts stay ACTIVE: whoever holds the Apple ID of
+ * one can sign in again and is back in as that demo account (sign-in finds
+ * the user by its Apple account, signIn.ts). What it ends is every session
+ * open now; a new demo account still needs a live code, which --revoke
+ * closed.
+ */
+export async function endDemoSessions(): Promise<{ sessions: number; devices: number }> {
+  const demoUser = { user: { isDemo: true } } as const
+  return prisma.$transaction(async (tx) => {
+    const sessions = await tx.session.deleteMany({ where: demoUser })
+    const devices = await tx.deviceToken.deleteMany({ where: demoUser })
+    return { sessions: sessions.count, devices: devices.count }
+  })
 }

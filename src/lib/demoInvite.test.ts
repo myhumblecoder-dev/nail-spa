@@ -4,12 +4,20 @@ import { hashCode } from '@/lib/codes'
 import {
   DEMO_INVITE_DAYS,
   demoInviteTarget,
+  endDemoSessions,
   parseDemoInviteArgs,
   provisionDemoInvite,
   revokeDemoInvites,
 } from './demoInvite'
 
-vi.mock('@/lib/db', () => ({ prisma: { $transaction: vi.fn(), invite: { updateMany: vi.fn() } } }))
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    $transaction: vi.fn(),
+    invite: { updateMany: vi.fn() },
+    session: { deleteMany: vi.fn() },
+    deviceToken: { deleteMany: vi.fn() },
+  },
+}))
 vi.mock('@/lib/codes', async (orig) => ({
   ...(await orig<typeof import('@/lib/codes')>()),
   newCode: vi.fn(() => 'DEMOCODE00000000000000'),
@@ -21,13 +29,37 @@ const DAY = 24 * 60 * 60 * 1000
 
 describe('parseDemoInviteArgs', () => {
   it('defaults to a fresh demo invite for 30 days, local databases refused', () => {
-    expect(parseDemoInviteArgs([])).toEqual({ ok: true, allowLocal: false, revoke: false, days: DEMO_INVITE_DAYS })
+    expect(parseDemoInviteArgs([])).toEqual({ ok: true, allowLocal: false, revoke: false, endSessions: false, days: DEMO_INVITE_DAYS })
     expect(DEMO_INVITE_DAYS).toBe(30)
   })
 
   it('reads --allow-local, --revoke and --days N', () => {
-    expect(parseDemoInviteArgs(['--allow-local', '--days', '14'])).toEqual({ ok: true, allowLocal: true, revoke: false, days: 14 })
-    expect(parseDemoInviteArgs(['--revoke'])).toMatchObject({ ok: true, revoke: true })
+    expect(parseDemoInviteArgs(['--allow-local', '--days', '14'])).toEqual({
+      ok: true,
+      allowLocal: true,
+      revoke: false,
+      endSessions: false,
+      days: 14,
+    })
+    expect(parseDemoInviteArgs(['--revoke'])).toMatchObject({ ok: true, revoke: true, endSessions: false })
+  })
+
+  // Issue #160: a leaked code's accounts can be signed out without the database.
+  it('reads --end-sessions with --revoke, in either order', () => {
+    expect(parseDemoInviteArgs(['--revoke', '--end-sessions'])).toMatchObject({ ok: true, revoke: true, endSessions: true })
+    expect(parseDemoInviteArgs(['--end-sessions', '--allow-local', '--revoke'])).toMatchObject({
+      ok: true,
+      revoke: true,
+      endSessions: true,
+      allowLocal: true,
+    })
+  })
+
+  // Ending sessions while printing a fresh code would sign the reviewers out
+  // and let them straight back in: it goes only with closing the door.
+  it('refuses --end-sessions without --revoke', () => {
+    expect(parseDemoInviteArgs(['--end-sessions'])).toMatchObject({ ok: false, error: expect.stringContaining('--revoke') })
+    expect(parseDemoInviteArgs(['--end-sessions', '--days', '7'])).toMatchObject({ ok: false })
   })
 
   it.each([['--days'], ['--days', '0'], ['--days', '91'], ['--days', '2.5'], ['--days', 'ten'], ['--force'], ['prod']])(
@@ -124,5 +156,25 @@ describe('revokeDemoInvites', () => {
     db.invite.updateMany.mockResolvedValue({ count: 1 } as never)
     expect(await revokeDemoInvites(NOW)).toBe(1)
     expect(db.invite.updateMany).toHaveBeenCalledWith({ where: { demo: true, revokedAt: null }, data: { revokedAt: NOW } })
+  })
+})
+
+describe('endDemoSessions (issue #160)', () => {
+  beforeEach(() => vi.resetAllMocks())
+
+  it("deletes the sessions and device tokens of demo accounts only, in one transaction", async () => {
+    const tx = {
+      session: { deleteMany: vi.fn().mockResolvedValue({ count: 3 }) },
+      deviceToken: { deleteMany: vi.fn().mockResolvedValue({ count: 2 }) },
+    }
+    db.$transaction.mockImplementation((async (fn: (t: typeof tx) => unknown) => fn(tx)) as never)
+
+    expect(await endDemoSessions()).toEqual({ sessions: 3, devices: 2 })
+    // The only filter is the demo flag on the owning user: never a role, a
+    // status or a list of ids that could widen to a real member.
+    expect(tx.session.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { user: { isDemo: true } } })
+    expect(tx.deviceToken.deleteMany).toHaveBeenCalledExactlyOnceWith({ where: { user: { isDemo: true } } })
+    expect(db.session.deleteMany).not.toHaveBeenCalled()
+    expect(db.deviceToken.deleteMany).not.toHaveBeenCalled()
   })
 })

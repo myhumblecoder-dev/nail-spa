@@ -3,6 +3,7 @@ import { prisma } from '@/lib/db'
 import { notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
 import { nameDistance, nameTokens, requestWarnings, type RequestWarning } from '@/lib/membership'
+import { cleanNote, stripHidden } from '@/lib/personName'
 
 // Yoyo's request card (architecture §5.4, ux §4.6 and §6.4, ADRs 0094,
 // 0111). Code computes every fact and stores it in JoinRequest.facts, and
@@ -112,7 +113,8 @@ export function computeFacts(input: CardInput, now: Date): CardFacts {
     // Only the id and name: a member row may carry more, and facts are shown to Yoyo.
     member: c.member ? { id: c.member.id, name: c.member.name?.trim() || c.namedAs } : null,
     outcome: outcome(c),
-    note: c.member ? c.note : null,
+    // The app shows this note as stored, so it is stored clean (#166 review).
+    note: c.member ? cleanNote(c.note) : null,
   }))
 
   const yeses = input.confirmations.filter((c) => c.member && c.answer === 'YES').sort(byFirstAnswer)
@@ -145,8 +147,11 @@ function listed(names: string[]): string {
 /** Ends a sentence after a quote, unless the quoted words already end one ("Jen S." needs no second dot). */
 const ended = (text: string) => (/[.!?]"$/.test(text) ? text : `${text}.`)
 
-/** A member's note on one line; otherwise exactly as she wrote it. */
-const oneLine = (note: string) => note.replace(/\s+/g, ' ').trim()
+/**
+ * A member's note on one line, without the hidden characters personName
+ * refuses in names (issue #151); otherwise exactly as she wrote it.
+ */
+const oneLine = (note: string) => stripHidden(note).replace(/\s+/g, ' ').trim()
 
 function said(name: string, answer: 'yes' | 'no', note: string | null): string {
   const words = note ? oneLine(note) : ''

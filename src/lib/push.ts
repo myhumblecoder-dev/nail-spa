@@ -187,14 +187,22 @@ export async function sendPushNotification(
 
   const req = buildApnsRequest(device, message, config, bearer)
   const client = connect(req.origin)
+  // Set when the send got no answer. A graceful close() waits for open
+  // streams and the peer's goodbye, which a hung or broken connection never
+  // sends, so the session would linger past the send; it is destroyed instead.
+  let broken = false
 
   try {
     return await new Promise<PushResult>((resolve, reject) => {
-      const fail = (code: 'timeout' | 'network') => () => reject(new ApnsSendError(code))
+      const fail = (code: 'timeout' | 'network') => () => {
+        broken = true
+        reject(new ApnsSendError(code))
+      }
       client.on('error', fail('network'))
 
       const request = client.request(req.headers)
       request.setTimeout(timeoutMs, () => {
+        broken = true
         request.close()
         reject(new ApnsSendError('timeout'))
       })
@@ -223,6 +231,7 @@ export async function sendPushNotification(
       request.end(req.body)
     })
   } finally {
-    client.close()
+    if (broken) client.destroy()
+    else client.close()
   }
 }

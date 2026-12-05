@@ -58,6 +58,21 @@ describe('computeFacts', () => {
     })
   })
 
+  // The app shows facts.people[i].note as it is (RequestCardView), so the
+  // facts themselves carry the cleaned note, not only the summary (#166 review).
+  it("a member's note in the facts loses bidi and invisible characters; only-hidden is no note", () => {
+    const facts = computeFacts(
+      input({
+        confirmations: [
+          { id: 'c1', namedAs: 'Kara Lee', member: kara, answer: 'YES', note: ' \u202EGym\u200B friend,\nlovely.\u2066 ', respondedAt: NOW },
+          { id: 'c2', namedAs: 'Mia Chen', member: mia, answer: 'NO', note: '\u200B\u202E\u3164 ', respondedAt: NOW },
+        ],
+      }),
+      NOW,
+    )
+    expect(facts.people.map((p) => p.note)).toEqual(['Gym friend,\nlovely.', null])
+  })
+
   it('confirmedBy is the earliest YES, not the first named (ADR 0070)', () => {
     const facts = computeFacts(
       input({
@@ -182,6 +197,23 @@ describe('templateSummary: the whole summary, in plain words (ADR 0111)', () => 
     ).toBe(
       "Priya Shah named 2 people; none confirmed. Kara Lee said no: \"Not sure. Maybe from work?\" Mia Chen didn't answer by the deadline. " +
         'Similar to someone removed or blocked: "Pria Shah".',
+    )
+  })
+
+  // Only Yoyo reads the card, but a member typed the note: a direction
+  // override or an invisible character could make it read as something else,
+  // so they go, the way personName refuses them in names (issue #151).
+  it("a member's note loses bidi controls and invisible characters; the words stay", () => {
+    const hidden =
+      '\u202EGym\u200B friend\u2066,\u2069 lov\u00ADely\uFEFF\u2060.\u200E\u200F\u061C\u3164\u115F\u034F\u0007'
+    expect(summary({ confirmations: [yes('c1', kara, hidden), yes('c2', mia)] })).toBe(
+      'Priya Shah named 2 people; both confirmed. Kara Lee said yes: "Gym friend, lovely." Mia Chen said yes.',
+    )
+  })
+
+  it('a note that is only invisible characters reads as no note', () => {
+    expect(summary({ confirmations: [yes('c1', kara, '\u200B\u202E\u3164'), yes('c2', mia)] })).toBe(
+      'Priya Shah named 2 people; both confirmed. Kara Lee said yes. Mia Chen said yes.',
     )
   })
 

@@ -298,6 +298,34 @@ describe('seed', () => {
     }
   }, 60_000)
 
+  // A client's report pushes Yoyo under `message-report:<message>:<reporter>`.
+  // The seed deletes the personas' threads and their reports with them; a
+  // notice that outlived them would skip the same report's push as a
+  // duplicate after a re-seed (issue #163). A report by anyone else, whose
+  // report row the seed keeps, keeps its notice, so a repeat never re-pushes.
+  it("forgets the personas' report notices, so reporting the same message pushes Yoyo again", async () => {
+    const stale = [
+      'message-report:msg_kara_2:persona_l1',
+      'message-report:msg_mia_1:persona_l2',
+      'message-report:cmtesterkaramessage0001:persona_l1',
+      'message-report:msg_demo_1:persona_demo',
+    ]
+    const keep = [
+      `message-report:msg_tester_1:tester_${process.pid}`,
+      `message-report:msg_kara_2:persona_l1_not_seeded`,
+      `test-keep-report:${process.pid}:persona_l1`,
+    ]
+    await prisma.notice.deleteMany({ where: { key: { in: [...stale, ...keep] } } })
+    await prisma.notice.createMany({ data: [...stale, ...keep].map((key) => ({ key, channel: 'push', status: 'sent' })) })
+    try {
+      seed(NOW)
+      const left = (await prisma.notice.findMany({ where: { key: { in: [...stale, ...keep] } } })).map((n) => n.key)
+      expect(left.sort()).toEqual([...keep].sort())
+    } finally {
+      await prisma.notice.deleteMany({ where: { key: { in: [...stale, ...keep] } } })
+    }
+  }, 60_000)
+
   // Rate-limit windows outlive a seed otherwise, so a few `ios-test.sh ui`
   // runs in a row would hit a limit (PR #123 review).
   it('clears every rate-limit window, so a re-seed starts every limit from zero', async () => {

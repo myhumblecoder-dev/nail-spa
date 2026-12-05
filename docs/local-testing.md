@@ -234,8 +234,11 @@ member" push. Book a visit as the reviewer: it holds no day, stays off
 Yoyo's calendar, has `canShowAddress` true at once, and
 `GET /api/v1/bookings/<id>/address` answers the sample "1 Sample Street,
 Springfield", never Yoyo's address. A second identity can redeem the same
-code. `pnpm demo:invite --allow-local --revoke` closes it; a re-seed deletes
-Yoyo's invites, the demo one with them.
+code. `pnpm demo:invite --allow-local --revoke` closes it; add
+`--end-sessions` to also delete every demo account's sessions and device
+tokens (the reviewer's next request answers `401`; Kara, Yoyo and every other
+member stay signed in). A re-seed deletes Yoyo's invites, the demo one with
+them.
 
 **Request to join** (sign in as Nina after a reset, or use `/dev` on the web)
 
@@ -382,13 +385,15 @@ curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq '.entries[] | s
 # → "Message reported: Kara reported one of your messages. Tap to see it.", route /owner/threads/persona_l1
 ```
 
-The server log shows one `[reports] content report <id> on message <id> by
-client|owner` line per new report: ids only, no text or names. The rows are
-in `ContentReport` (`pnpm exec prisma studio`), and Kara's push is the
-`Notice` `message-report:msg_kara_2:persona_l1`. More than 20 reports in a day
-from one person answer `429 too_many_reports`, whatever the message. A
-re-seed deletes the personas' messages and with them their reports, but not
-the `Notice` rows: delete `message-report:%` notices to see the push again.
+The rows in `ContentReport` (`pnpm exec prisma studio`) are the lasting
+record, and what the developer reads in production (architecture §8.6). The
+server log also shows one `[reports] content report <id> on message <id> by
+client|owner` line per new report (ids only, no text or names), but logs
+expire. Kara's push is the `Notice` `message-report:msg_kara_2:persona_l1`.
+More than 20 reports in a day from one person answer `429 too_many_reports`,
+whatever the message. A re-seed deletes the personas' messages, with them
+their reports, and the `message-report:*` notices, so the same report pushes
+Yoyo again.
 Blocking an abusive client is removal (client detail › **Remove client**).
 
 ## 4. Time travel and cron jobs

@@ -208,7 +208,7 @@ const threadRow = (over: Record<string, unknown> = {}) => ({
   name: 'Kara Lee',
   status: 'ACTIVE',
   phone: '+15555550101',
-  messages: [{ body: 'Perfect, see you tomorrow!', fromOwner: false, createdAt: new Date('2026-12-01T10:00:00Z') }],
+  messages: [{ body: 'Perfect, see you tomorrow!', fromOwner: false, system: false, createdAt: new Date('2026-12-01T10:00:00Z') }],
   _count: { messages: 1 },
   ...over,
 })
@@ -219,7 +219,7 @@ describe('ownerThreads', () => {
       threadRow({
         id: 'persona_l2',
         name: 'Mia Chen',
-        messages: [{ body: 'Thanks!', fromOwner: true, createdAt: new Date('2026-12-01T12:00:00Z') }],
+        messages: [{ body: 'Thanks!', fromOwner: true, system: false, createdAt: new Date('2026-12-01T12:00:00Z') }],
         _count: { messages: 0 },
       }),
       threadRow(),
@@ -233,6 +233,7 @@ describe('ownerThreads', () => {
         clientName: 'Kara Lee',
         lastMessage: 'Perfect, see you tomorrow!',
         lastFromOwner: false,
+        lastSystem: false,
         lastAt: '2026-12-01T10:00:00.000Z',
         unread: 1,
         canReply: true,
@@ -242,6 +243,7 @@ describe('ownerThreads', () => {
         clientName: 'Mia Chen',
         lastMessage: 'Thanks!',
         lastFromOwner: true,
+        lastSystem: false,
         lastAt: '2026-12-01T12:00:00.000Z',
         unread: 0,
         canReply: true,
@@ -254,7 +256,11 @@ describe('ownerThreads', () => {
     // line; system lines never count unread (ADR 0110).
     expect(args.where).toEqual({ role: 'CLIENT', isDemo: false, messages: { some: {} } })
     expect(args.select).toMatchObject({
-      messages: { orderBy: [{ system: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }], take: 1 },
+      messages: {
+        select: { body: true, fromOwner: true, system: true, createdAt: true },
+        orderBy: [{ system: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        take: 1,
+      },
       _count: { select: { messages: { where: { fromOwner: false, readAt: null, system: false } } } },
     })
     expect(args.select!.messages).not.toHaveProperty('where')
@@ -263,17 +269,22 @@ describe('ownerThreads', () => {
   it('a thread with only system lines still gets a row, previewing its latest line, with nothing unread', async () => {
     db.user.findMany.mockResolvedValue([
       threadRow({
-        messages: [{ body: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.", fromOwner: true, createdAt: AT }],
+        messages: [
+          { body: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.", fromOwner: true, system: true, createdAt: AT },
+        ],
         _count: { messages: 0 },
       }),
     ] as never)
 
+    // lastSystem (issue #161): the preview is the studio's record, not a line
+    // Yoyo wrote, so the inbox must not label it "You: ...".
     expect(await ownerThreads()).toEqual([
       {
         clientId: 'persona_l1',
         clientName: 'Kara Lee',
         lastMessage: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.",
         lastFromOwner: true,
+        lastSystem: true,
         lastAt: AT.toISOString(),
         unread: 0,
         canReply: true,
@@ -286,7 +297,7 @@ describe('ownerThreads', () => {
       threadRow({
         status: 'REMOVED',
         name: null,
-        messages: [{ body: 'x'.repeat(300), fromOwner: false, createdAt: AT }],
+        messages: [{ body: 'x'.repeat(300), fromOwner: false, system: false, createdAt: AT }],
       }),
     ] as never)
 
@@ -304,6 +315,7 @@ describe('sortThreads', () => {
     clientName: clientId,
     lastMessage: '',
     lastFromOwner: false,
+    lastSystem: false,
     lastAt,
     unread,
     canReply: true,
@@ -317,6 +329,13 @@ describe('sortThreads', () => {
       t('new-unread', 1, '2026-11-15T00:00:00.000Z'),
     ])
     expect(sorted.map((x) => x.clientId)).toEqual(['new-unread', 'old-unread', 'new-read', 'old-read'])
+  })
+
+  it('two threads with the same last time: the client id breaks the tie, whichever order they came in (issue #151)', () => {
+    const at = '2026-12-01T00:00:00.000Z'
+    expect(sortThreads([t('c_b', 0, at), t('c_a', 0, at)]).map((x) => x.clientId)).toEqual(['c_a', 'c_b'])
+    expect(sortThreads([t('c_a', 0, at), t('c_b', 0, at)]).map((x) => x.clientId)).toEqual(['c_a', 'c_b'])
+    expect(sortThreads([t('c_b', 1, at), t('c_a', 3, at)]).map((x) => x.clientId)).toEqual(['c_a', 'c_b'])
   })
 })
 
