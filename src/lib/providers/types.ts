@@ -1,7 +1,7 @@
 // The seams every external service sits behind (ADR 0056). Business code
 // depends on these interfaces and gets an implementation from getProviders();
-// it never imports APNs itself. There are no texts or phone codes (ADR 0110)
-// and no model provider (ADR 0111).
+// it never imports APNs or Resend itself. There are no texts or phone codes
+// (ADR 0110) and no model provider (ADR 0111).
 
 /** The fields of a `DeviceToken` row a push needs. */
 export type PushDevice = { token: string; apnsEnv: string }
@@ -37,7 +37,23 @@ export interface AppleRevokeProvider {
   revoke(authorizationCode: string, now: Date): Promise<AppleRevokeResult>
 }
 
+/**
+ * One plain-text email (ADR 0114). Only the developer is ever emailed: a
+ * client's report of a message. `idempotencyKey` is the Notice key, passed on
+ * so the service itself drops a repeat of the same send.
+ */
+export type EmailMessage = { to: string; subject: string; text: string; idempotencyKey?: string }
+
+/** `error` is a short code safe to store (the service's error name or the HTTP status), never the key or the text. */
+export type SendEmailResult = { ok: boolean; error?: string }
+
+/** Never throws: a failure is the caller's to record in the Notice ledger. */
+export interface EmailProvider {
+  send(message: EmailMessage): Promise<SendEmailResult>
+}
+
 export type Providers = {
   push: PushProvider
   appleRevoke: AppleRevokeProvider
+  email: EmailProvider
 }

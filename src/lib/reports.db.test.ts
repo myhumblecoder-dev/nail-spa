@@ -6,9 +6,10 @@
  *
  * Shares the database with other work: it makes its own clients and
  * messages and removes exactly what it made. The client's report pushes the
- * seeded owner through the fake provider. Needs `pnpm db:seed`.
+ * seeded owner and emails the developer through the fake providers (ADR
+ * 0114). Needs `pnpm db:seed`.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from 'dotenv'
@@ -17,7 +18,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 config({ path: join(root, '.env.local'), quiet: true })
 config({ path: join(root, '.env'), quiet: true })
 
+// The address the email goes to, whatever contact.ts holds on this branch.
+vi.mock('@/lib/contact', () => ({ SUPPORT_EMAIL: 'support@example.com' }))
+
 const { prisma } = await import('@/lib/db')
+const outbox = await import('@/lib/outbox')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { reportMessage } = await import('@/lib/reports')
 
@@ -53,24 +58,36 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.notice.deleteMany({ where: { key: { startsWith: 'message-report:', contains: RUN } } })
+  await prisma.notice.deleteMany({ where: { key: { in: reportIds.map((id) => `report-email:${id}`) } } })
   // Cascades: messages, then their reports.
   await prisma.user.deleteMany({ where: { id: { in: ids } } })
   await prisma.$disconnect()
 })
 
 const reportsOn = (messageId: string) => prisma.contentReport.findMany({ where: { messageId } })
+const reportIds: string[] = []
 
 describe('content reports (Postgres)', () => {
-  it("a client's report is one row, however many times she sends it", async () => {
+  it("a client's report is one row, one push to Yoyo and one email to the developer, however many times she sends it", async () => {
+    outbox.clear()
     expect(await reportMessage(annAsReporter, { messageId: m('yoyo-to-ann'), reason: 'offensive' })).toEqual({ ok: true })
     expect(await reportMessage(annAsReporter, { messageId: m('yoyo-to-ann') })).toEqual({ ok: true })
 
     const rows = await reportsOn(m('yoyo-to-ann'))
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ reporterId: ann, reason: 'offensive' })
+    reportIds.push(rows[0].id)
     // One push notice for the pair, sent to the seeded owner's fake device.
     const notice = await prisma.notice.findUnique({ where: { key: `message-report:${m('yoyo-to-ann')}:${ann}` } })
     expect(notice?.status).toBe('sent')
+
+    // One email for the report row (ADR 0114), through the fake into the outbox.
+    const email = await prisma.notice.findUnique({ where: { key: `report-email:${rows[0].id}` } })
+    expect(email).toMatchObject({ channel: 'email', status: 'sent', attempts: 1 })
+    const sent = outbox.list().filter((e) => e.kind === 'email')
+    expect(sent).toEqual([expect.objectContaining({ to: 'support@example.com', key: `report-email:${rows[0].id}` })])
+    expect(sent[0].body).toContain(`Message: ${m('yoyo-to-ann')}`)
+    expect(sent[0].body).not.toContain('from Yoyo')
   })
 
   it('the database itself refuses a second row for the same reporter and message', async () => {
@@ -86,8 +103,10 @@ describe('content reports (Postgres)', () => {
     expect(await prisma.contentReport.count({ where: { reporterId: ann, messageId: { not: m('yoyo-to-ann') } } })).toBe(0)
   })
 
-  it("Yoyo reports a client's message: recorded; her own message is refused", async () => {
+  it("Yoyo reports a client's message: recorded and emailed to nobody; her own message is refused", async () => {
+    outbox.clear()
     expect(await reportMessage(owner, { messageId: m('ann-to-yoyo'), reason: 'harassment' })).toEqual({ ok: true })
+    expect(outbox.list().filter((e) => e.kind === 'email')).toEqual([])
     expect(await reportMessage(owner, { messageId: m('yoyo-to-bea') })).toEqual({ ok: false })
     expect(await reportsOn(m('ann-to-yoyo'))).toEqual([
       expect.objectContaining({ reporterId: owner.id, reason: 'harassment' }),

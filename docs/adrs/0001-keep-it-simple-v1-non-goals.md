@@ -1,6 +1,6 @@
 # 0001. Keep it simple: one chair, and an explicit list of v1 non-goals
 
-- Status: Accepted; the Android and email non-goals amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) (no Android client at all, and invites are links the inviter shares)
+- Status: Accepted; the Android and email non-goals amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) (no Android client at all, and invites are links the inviter shares); an email provider for the developer's report email, amended by [0114](0114-client-reports-emailed-to-the-developer.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [PRD §3](../PRD.md#3-goals-and-non-goals), [architecture intro](../architecture.md), [AGENTS.md Conventions](../../AGENTS.md#conventions)

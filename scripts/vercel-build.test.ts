@@ -25,7 +25,11 @@ const APNS = {
 // One of the two owner variables is enough (ownerBootstrap.ts).
 const OWNER = { OWNER_EMAIL: 'owner@example.com' }
 
-const READY = { ...APNS, ...OWNER }
+// The report email to the developer (ADR 0114): the names
+// src/lib/providers/resend.ts reads (RESEND_ENV_VARS). Made up.
+const EMAIL = { RESEND_API_KEY: 're_not_a_key', EMAIL_FROM: 'Nail Spa <reports@example.com>' }
+
+const READY = { ...APNS, ...OWNER, ...EMAIL }
 
 function build(env: Record<string, string>) {
   const bin = mkdtempSync(join(tmpdir(), 'vercel-build-'))
@@ -54,15 +58,15 @@ describe('vercel-build', () => {
 
   it('a production build with neither OWNER_EMAIL nor OWNER_APPLE_SUB fails before the schema push, so it is never promoted', () => {
     // Nobody could ever become the owner: the bootstrap matches nothing.
-    const out = build({ VERCEL_ENV: 'production', ...APNS, OWNER_EMAIL: ' ', OWNER_APPLE_SUB: '' })
+    const out = build({ VERCEL_ENV: 'production', ...APNS, ...EMAIL, OWNER_EMAIL: ' ', OWNER_APPLE_SUB: '' })
     expect(out.status).not.toBe(0)
     expect(out.stderr).toMatch(/OWNER_EMAIL or OWNER_APPLE_SUB/)
     expect(out.calls).toEqual(['prisma generate'])
   })
 
   it('either owner variable alone is enough', () => {
-    expect(build({ VERCEL_ENV: 'production', ...APNS, OWNER_EMAIL: 'owner@example.com' }).status).toBe(0)
-    expect(build({ VERCEL_ENV: 'production', ...APNS, OWNER_APPLE_SUB: '001.owner' }).status).toBe(0)
+    expect(build({ VERCEL_ENV: 'production', ...APNS, ...EMAIL, OWNER_EMAIL: 'owner@example.com' }).status).toBe(0)
+    expect(build({ VERCEL_ENV: 'production', ...APNS, ...EMAIL, OWNER_APPLE_SUB: '001.owner' }).status).toBe(0)
   })
 
   it.each(Object.keys(APNS))('refuses a production build without %s, before the schema push', (name) => {
@@ -72,10 +76,20 @@ describe('vercel-build', () => {
     expect(out.calls).toEqual(['prisma generate'])
   })
 
+  it.each(Object.keys(EMAIL))(
+    'refuses a production build without %s, before the schema push: client reports must reach the developer (ADR 0114)',
+    (name) => {
+      const out = build({ VERCEL_ENV: 'production', ...READY, [name]: ' ' })
+      expect(out.status).not.toBe(0)
+      expect(out.stderr).toContain(name)
+      expect(out.calls).toEqual(['prisma generate'])
+    }
+  )
+
   it('names everything missing at once, and treats a blank value as missing', () => {
     const out = build({ VERCEL_ENV: 'production', ...APNS, APNS_KEY_ID: ' ', APNS_BUNDLE_ID: '' })
     expect(out.status).not.toBe(0)
-    expect(out.stderr).toMatch(/APNS_KEY_ID, APNS_BUNDLE_ID, OWNER_EMAIL or OWNER_APPLE_SUB/)
+    expect(out.stderr).toMatch(/APNS_KEY_ID, APNS_BUNDLE_ID, RESEND_API_KEY, EMAIL_FROM, OWNER_EMAIL or OWNER_APPLE_SUB/)
   })
 
   it('a preview build is not checked and never pushes the schema', () => {

@@ -17,7 +17,7 @@ link to it.
 | # | Title | Status | Area |
 |---|---|---|---|
 | [0000](0000-record-architecture-decisions.md) | Record architecture decisions | Accepted | Process |
-| [0001](0001-keep-it-simple-v1-non-goals.md) | Keep it simple: one chair, and an explicit list of v1 non-goals | Accepted; the Android and email non-goals amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | Product |
+| [0001](0001-keep-it-simple-v1-non-goals.md) | Keep it simple: one chair, and an explicit list of v1 non-goals | Accepted; the Android and email non-goals amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md); an email provider for the developer's report email, amended by [0114](0114-client-reports-emailed-to-the-developer.md) | Product |
 | [0002](0002-invite-only-trust-tree-depth-2.md) | Invite-only membership as a trust tree capped at depth 2 | Accepted | Product |
 | [0003](0003-secret-phrase-request-door.md) | Second door: secret phrase, two member confirmations, owner approval | Accepted; requesters need no verified phone, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | Product |
 | [0004](0004-ai-informs-never-decides.md) | AI informs, never decides | Superseded by [0111](0111-deterministic-only-no-ai.md) | Product |
@@ -123,4 +123,5 @@ link to it.
 | [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md) | iPhone only, Sign in with Apple only, no phone numbers, no SMS, and an address window | Accepted | Product |
 | [0111](0111-deterministic-only-no-ai.md) | Deterministic only: no AI or model anywhere; the request card and briefing are templates | Accepted | Product |
 | [0112](0112-apns-host-per-token-payload-contract-and-build-check.md) | APNs: the host per token, one payload contract, a provider that never throws, and a production build that refuses without its key | Accepted | Integrations |
-| [0113](0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md) | Reporting covers messages only; Yoyo moderates within 24 hours, and removal is the block | Accepted | Product |
+| [0113](0113-reporting-is-messages-only-yoyo-moderates-removal-blocks.md) | Reporting covers messages only; Yoyo moderates within 24 hours, and removal is the block | Accepted; a client's report is also emailed to the developer, extended by [0114](0114-client-reports-emailed-to-the-developer.md) | Product |
+| [0114](0114-client-reports-emailed-to-the-developer.md) | A client's report is also emailed to the developer, through an email provider seam over Resend | Accepted | Integrations |

@@ -40,6 +40,24 @@ const PUSH_IMPORTS = [
 
 const OUTSIDE = ['src/lib/notify.ts', 'src/app/api/v1/cron/tick/route.ts']
 
+// Email (ADR 0114): Resend is reached with fetch, so there is no SDK import to
+// ban; what stays inside the seam is the real sender, Resend's URL and any
+// Resend SDK someone might add later. The host is assembled here so this
+// file doesn't itself hold the string the rule bans.
+const RESEND_HOST = ['api', 'resend', 'com'].join('.')
+const EMAIL_LEAKS = [
+  "import { resendEmail } from '@/lib/providers/resend'\nvoid resendEmail\n",
+  "import { resendEmail } from './providers/resend'\nvoid resendEmail\n",
+  "import { Resend } from 'resend'\nvoid Resend\n",
+  "export const load = () => import('@/lib/providers/resend')\n",
+  "import { resendEmail } from '@/lib/providers/resend.ts'\nvoid resendEmail\n",
+  "import { resendEmail } from './providers/resend.js'\nvoid resendEmail\n",
+  "export const load = () => import('@/lib/providers/resend.js')\n",
+  `export const go = () => fetch('https://${RESEND_HOST}/emails', { method: 'POST' })\n`,
+  `const base = '${RESEND_HOST}'\nexport const go = () => fetch(\`https://\${base}/emails\`)\n`,
+  `export const go = () => fetch(\`https://${RESEND_HOST}/emails\`)\n`,
+]
+
 describe('eslint provider boundary', () => {
   it.each([...SDK_IMPORTS, ...SDK_REQUIRES_AND_DYNAMIC_IMPORTS, ...PUSH_IMPORTS])(
     'rejects %j outside the providers',
@@ -72,6 +90,26 @@ describe('eslint provider boundary', () => {
     expect(await boundaryErrors(SDK_IMPORTS[0], 'src/lib/push.test.ts')).toHaveLength(1)
     expect(await boundaryErrors(SDK_REQUIRES_AND_DYNAMIC_IMPORTS[0], 'src/lib/push.test.ts')).toHaveLength(1)
   }, 60_000)
+
+  it.each(EMAIL_LEAKS)(
+    'keeps email inside the providers: rejects %j outside them',
+    async (code) => {
+      for (const filePath of [...OUTSIDE, 'src/lib/reports.ts', 'src/lib/email.ts']) {
+        expect(await boundaryErrors(code, filePath)).toHaveLength(1)
+      }
+    },
+    60_000
+  )
+
+  it.each(EMAIL_LEAKS)(
+    'allows %j inside src/lib/providers',
+    async (code) => {
+      for (const filePath of ['src/lib/providers/resend.ts', 'src/lib/providers/index.ts']) {
+        expect(await boundaryErrors(code, filePath)).toEqual([])
+      }
+    },
+    60_000
+  )
 
   it('leaves unrelated requires and dynamic imports alone', async () => {
     const code = "const fs = require('node:fs')\nvoid fs\nexport const load = () => import('zod')\n"

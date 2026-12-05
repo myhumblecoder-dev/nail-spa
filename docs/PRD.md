@@ -107,7 +107,7 @@ Per ADR 0110, every user needs an iPhone. The website is only the App Store land
 ## 8. Communication
 
 *Per ADR 0110.*
-- **No text messages and no email.** Invite links are shared by the inviter from the iOS share sheet.
+- **No text messages and no email to users; a client's report is emailed to the developer ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)).** Invite links are shared by the inviter from the iOS share sheet.
 - **Push notifications (APNs)** for everything: booking confirmations and changes, the day-before reminder ("The address is in the app."), cancellations, join-request questions to members, approval, and Yoyo's alerts (new request card ready, new member, new booking, cancellation, new message, unpaid visits, the evening briefing). Tapping a notification opens the matching screen. A notification never contains the address.
 - **In-app record:** every notification a client gets also appears as a short system line in their thread with Yoyo, so nothing is lost when notifications are off. Yoyo sees those lines too. A removed or declined person's record is the screen the app shows them.
 - **Yoyo's alerts are push only.** Her own screens (Today, Calendar, Requests, Messages, the briefing) are her record.

@@ -373,8 +373,8 @@ are Yoyo's to Mia, `msg_mia_2` Mia's.
 signin() { curl -s -X POST localhost:3000/api/dev/signin -H 'content-type: application/json' -d "{\"persona\":\"$1\"}" | jq -r .token; }
 K="authorization: Bearer $(signin persona_l1)"; Y="authorization: Bearer $(signin persona_owner)"
 report() { curl -s -w ' %{http_code}\n' -X POST localhost:3000/api/v1/reports -H "$1" -H 'content-type: application/json' -d "$2"; }
-report "$K" '{"messageId":"msg_kara_2","reason":"offensive"}'  # {"ok":true} 200; Yoyo's push is in the outbox
-report "$K" '{"messageId":"msg_kara_2"}'                       # {"ok":true} 200 again; no second row, no second push
+report "$K" '{"messageId":"msg_kara_2","reason":"offensive"}'  # {"ok":true} 200; Yoyo's push and the developer's email are in the outbox
+report "$K" '{"messageId":"msg_kara_2"}'                       # {"ok":true} 200 again; no second row, push or email
 report "$K" '{"messageId":"msg_kara_1"}'                       # {"error":"not_found"} 404 (her own)
 report "$K" '{"messageId":"msg_mia_1"}'                        # the same 404 (Mia's thread)
 report "$K" '{"messageId":"msg_nope"}'                         # the same 404 (no such message)
@@ -383,7 +383,18 @@ report "$Y" '{"messageId":"msg_mia_2","reason":"harassment"}'  # {"ok":true} 200
 report "$Y" '{"messageId":"msg_mia_1"}'                        # 404 (her own)
 curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq '.entries[] | select(.body | startswith("Message reported"))'
 # → "Message reported: Kara reported one of your messages. Tap to see it.", route /owner/threads/persona_l1
+curl -s 'localhost:3000/api/dev/outbox?to=myhumblecoder@gmail.com' | jq -r '.entries[] | select(.kind == "email") | .key, .body'
+# → one entry, key report-email:<reportId>: "Nail Spa: a client reported a message (report <id>)", then
+#   Report, Message, "Reporter: client, Kara", Reason, Time (studio time and UTC), "Thread: /owner/threads/persona_l1".
+#   Never the message text. Yoyo's own report adds no email.
 ```
+
+Kara's report is also emailed to the developer at `SUPPORT_EMAIL`
+(`src/lib/contact.ts`, ADR 0114). Locally the fake email provider sends
+nothing: the email is an outbox entry of kind `email` to that address, and
+its `Notice` is `report-email:<reportId>` (channel `email`). The key is the
+report row's, so after a re-seed a new report emails again. Never set
+`EMAIL_PROVIDER=resend` locally: that would send a real email.
 
 The rows in `ContentReport` (`pnpm exec prisma studio`) are the lasting
 record, and what the developer reads in production (architecture §8.6). The
@@ -484,7 +495,7 @@ Yoyo (`Message.system`, keyed by the notice's key in `Message.noticeKey`, so
 a retry never writes a second line). Owner alerts are push only. A removed or
 declined person gets no line: their stage screen is the record.
 
-Every fake push lands in the **outbox**:
+Every fake push, and every fake email (kind `email`, the developer's copy of a client's report, ADR 0114), lands in the **outbox**:
 
 - `http://localhost:3000/dev/outbox` — a live table.
 - `curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq` — JSON, for one device.
