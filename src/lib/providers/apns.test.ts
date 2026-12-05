@@ -178,6 +178,55 @@ describe('apnsPush (real)', () => {
     ).resolves.toEqual({ ok: false, unregistered: false, error: 'network' })
   })
 
+  // A graceful close waits for open streams and the peer's goodbye; a send
+  // that timed out or hit a socket error has neither coming, so the session is
+  // torn down at once instead of lingering in a serverless function.
+  describe('how the HTTP/2 session ends', () => {
+    function watched(target: string) {
+      const sessions: { close: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn> }[] = []
+      const p = provider({
+        timeoutMs: 50,
+        connect: () => {
+          const session = connect(target)
+          // Ignored like the provider ignores it; only the calls are watched.
+          session.on('error', () => {})
+          const close = vi.spyOn(session, 'close')
+          const destroy = vi.spyOn(session, 'destroy')
+          sessions.push({ close, destroy } as never)
+          return session
+        },
+      })
+      return { p, sessions }
+    }
+
+    it('a timeout destroys the session rather than closing it gracefully', async () => {
+      answer = { status: 200, hang: true }
+      const { p, sessions } = watched(origin)
+      await expect(p.sendPush({ token: TOKEN, apnsEnv: 'sandbox' }, message)).resolves.toMatchObject({ error: 'timeout' })
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0].destroy).toHaveBeenCalled()
+      expect(sessions[0].close).not.toHaveBeenCalled()
+    })
+
+    it('a network error destroys the session rather than closing it gracefully', async () => {
+      const { p, sessions } = watched('http://127.0.0.1:1')
+      await expect(p.sendPush({ token: TOKEN, apnsEnv: 'sandbox' }, message)).resolves.toMatchObject({ error: 'network' })
+      expect(sessions).toHaveLength(1)
+      expect(sessions[0].destroy).toHaveBeenCalled()
+      expect(sessions[0].close).not.toHaveBeenCalled()
+    })
+
+    it('an answered send, accepted or refused, still closes gracefully', async () => {
+      for (const status of [200, 410]) {
+        answer = { status, body: status === 410 ? '{"reason":"Unregistered"}' : '' }
+        const { p, sessions } = watched(origin)
+        await p.sendPush({ token: TOKEN, apnsEnv: 'sandbox' }, message)
+        expect(sessions[0].close).toHaveBeenCalled()
+        expect(sessions[0].destroy).not.toHaveBeenCalled()
+      }
+    })
+  })
+
   it('the default provider reads process.env, so without variables it answers not_configured', async () => {
     for (const name of Object.keys(ENV())) vi.stubEnv(name, '')
     try {
