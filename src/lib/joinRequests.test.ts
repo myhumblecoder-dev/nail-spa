@@ -907,7 +907,7 @@ describe('getOwnerRequest', () => {
     )
   })
 
-  it('the card: the facts (no storage bookkeeping), the summary and whether AI wrote it, and no phone (ADR 0110)', async () => {
+  it('the card: the facts (no storage bookkeeping), and the template summary over them, never the stored model text (ADR 0111), and no phone (ADR 0110)', async () => {
     mockPrisma.joinRequest.findFirst.mockResolvedValue(jamieRow() as never)
     const card = await getOwnerRequest('req_jamie', NOW)
     const { summarySource, ...facts } = jamieFacts
@@ -915,21 +915,16 @@ describe('getOwnerRequest', () => {
     expect(card).toMatchObject({
       id: 'req_jamie',
       facts,
-      summary: 'One of two named clients confirmed.',
-      summaryIsAi: true,
+      summary:
+        'Jamie Ortiz named 2 people; 1 confirmed. Kara Lee said yes: "Gym friend, lovely." ' +
+        "Mia Chen didn't answer by the deadline. Similar to someone removed or blocked: \"Jamie Ortez\".",
+      summaryIsAi: false,
     })
     expect(card!.facts).not.toHaveProperty('summarySource')
     expect(Object.keys(card!).filter((k) => /phone/i.test(k))).toEqual([])
     // The card reads nothing about the requester's account.
     const { select } = mockPrisma.joinRequest.findFirst.mock.calls[0][0] as { select: Record<string, unknown> }
     expect(select).not.toHaveProperty('requester')
-  })
-
-  it('summaryIsAi is the stored source, not a comparison with the template (ADR 0095)', async () => {
-    mockPrisma.joinRequest.findFirst.mockResolvedValue(
-      jamieRow({ facts: { ...jamieFacts, summarySource: 'template' }, summary: 'Anything at all.' }) as never,
-    )
-    expect((await getOwnerRequest('req_jamie', NOW))!.summaryIsAi).toBe(false)
   })
 
   it('a CONFIRMING request: live facts, no summary', async () => {

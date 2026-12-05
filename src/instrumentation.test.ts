@@ -15,7 +15,6 @@ const TWILIO = {
 function stub(env: Record<string, string>) {
   vi.stubEnv('NEXT_RUNTIME', 'nodejs')
   vi.stubEnv('PUSH_PROVIDER', '')
-  vi.stubEnv('LLM_PROVIDER', '')
   for (const k of Object.keys(TWILIO)) vi.stubEnv(k, '')
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
   vi.resetModules()

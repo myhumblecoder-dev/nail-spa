@@ -1,23 +1,19 @@
-// Yoyo's evening briefing (PRD §4.5 and §9, architecture §7, ADRs 0004, 0010,
-// 0053, 0102). Owner-only: built by the 19:00 job (jobs/eveningBriefing.ts)
+// Yoyo's evening briefing (PRD §4.5, architecture §7, ux-design §6.4, ADRs
+// 0102, 0111). Owner-only: built by the 19:00 job (jobs/eveningBriefing.ts)
 // and by GET /api/v1/owner/briefing, never by a client route.
 //
-// Three steps, so the model only ever sees schedule facts:
-// 1. briefingFacts: computed in code from the day's visits, closed days, the
-//    request queue and unpaid visits. First names, times, services, counts.
-//    Never a phone, email, address or note.
-// 2. narrate: ai.writeBriefing over factLines(facts), or the template (the
-//    same lines joined) over the ceiling, on any error or off-schema output.
-// 3. composeBriefing: code appends Yoyo's notes verbatim after the narration.
-//    The notes never enter step 2 (ADR 0010).
+// Three steps, all code; there is no model (ADR 0111):
+// 1. briefingFacts: computed from the day's visits, closed days, the request
+//    queue and unpaid visits. First names, times, services, counts. Never a
+//    phone, email, address or note.
+// 2. briefingSummary: the facts as fixed sentences (factLines, joined).
+// 3. composeBriefing: Yoyo's notes appended verbatim after the summary.
 
-import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { getSettings } from '@/lib/settings'
 import { addDays, formatStudioDate, formatTime, todayInStudio, studioDateAndMinute } from '@/lib/studioTime'
 import { owesPayment } from '@/lib/dto'
 import { personName } from '@/lib/personName'
-import { writeBriefing, type Narration, type SummarySource } from '@/lib/ai'
 import type { BriefingVisit } from '@/lib/copy'
 
 export type BriefingVisitFact = {
@@ -43,7 +39,7 @@ export type BriefingFacts = {
 /** Neutral stand-in for a name that is missing or not a clean person name. */
 const UNNAMED = 'A client'
 
-/** The first word of a name that passes personName, or "A client": nothing a client typed reaches the model unchecked. */
+/** The first word of a name that passes personName, or "A client": nothing a client typed goes into the briefing unchecked. */
 function firstNameOf(name: string | null): string {
   const clean = personName(name)
   return clean ? clean.split(' ')[0] : UNNAMED
@@ -96,49 +92,50 @@ export async function briefingFacts(date: string, now: Date): Promise<BriefingFa
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 
-/** What the model is given, one fact per line (ADR 0053). Also the template, joined. */
+/**
+ * The briefing's sentences, one per fact (ux-design §6.4). Stored on the
+ * Briefing row, so a rebuild can tell whether the day changed.
+ */
 export function factLines(f: BriefingFacts): string[] {
-  const lines = [`The day: ${formatStudioDate(f.date)}.`]
-  if (f.closed) lines.push('The studio is closed that day.')
-  if (f.visits.length === 0) lines.push('No one is booked.')
+  const day = formatStudioDate(f.date)
+  const n = f.visits.length
+  const lines = [n === 0 ? `${day}: no one is booked.` : `${day}: ${n} ${plural(n, 'visit', 'visits')}.`]
   for (const v of f.visits) {
-    lines.push(`${v.firstName} is booked at ${formatTime(v.startMinute)} for ${v.serviceName} (${v.durationMinutes} minutes).`)
+    lines.push(`${v.firstName} at ${formatTime(v.startMinute)} — ${v.serviceName}, ${v.durationMinutes} minutes.`)
   }
+  if (f.closed) lines.push('The studio is closed that day.')
   if (f.pendingRequests > 0) {
-    lines.push(
-      `${f.pendingRequests} ${plural(f.pendingRequests, 'join request is', 'join requests are')} waiting for your decision.`,
-    )
+    lines.push(`${f.pendingRequests} ${plural(f.pendingRequests, 'join request is', 'join requests are')} waiting for you.`)
   }
   if (f.unpaid > 0) lines.push(`${f.unpaid} ${plural(f.unpaid, 'visit is', 'visits are')} still unpaid.`)
   return lines
 }
 
-/** The model's narration of the facts, or the template: the same facts in plain sentences. */
-export function narrate(f: BriefingFacts, now: Date): Promise<Narration> {
-  const lines = factLines(f)
-  return writeBriefing(lines, lines.join(' '), now)
+/** The briefing before her notes: the only wording there is (ADR 0111), the same for the same facts. */
+export function briefingSummary(f: BriefingFacts): string {
+  return factLines(f).join(' ')
 }
 
 export type ClientNotes = { clientName: string; notes: string[] }
 
-/** The narration, then each client's notes under her name, exactly as Yoyo wrote them. Code only. */
-export function composeBriefing(narration: string, notes: ClientNotes[]): string {
+/** The summary, then each client's notes under her name, exactly as Yoyo wrote them. */
+export function composeBriefing(summary: string, notes: ClientNotes[]): string {
   const sections = notes
     .filter((c) => c.notes.length > 0)
     .map((c) => `Your notes on ${c.clientName}:\n${c.notes.join('\n\n')}`)
-  return [narration, ...sections].join('\n\n')
+  return [summary, ...sections].join('\n\n')
 }
 
 export type BuiltBriefing = {
   date: string
-  /** The narration then the notes, as one text (kept for older readers). */
+  /** The summary then the notes, as one text (kept for older readers). */
   body: string
   generatedAt: Date
-  /** Which path wrote `narration`; the notes are always Yoyo's own. */
-  source: SummarySource
-  /** The model's or the template's text alone: the only part to label as AI (ADR 0004). */
+  /** Always "template": there is no model (ADR 0111). Kept because the API returns it. */
+  source: 'template'
+  /** The summary alone, without the notes. Named for the API field the app reads. */
   narration: string
-  /** Her notes per client, verbatim; never model text. */
+  /** Her notes per client, verbatim. */
   notes: ClientNotes[]
   /** The first visit, for the push (ux-design §6.2); null when no one is booked. */
   visit: BriefingVisit | null
@@ -168,24 +165,22 @@ async function notesFor(visits: BriefingVisitFact[]): Promise<ClientNotes[]> {
     .map((v) => ({ clientName: v.firstName, notes: rows.filter((r) => r.clientId === v.clientId).map((r) => r.body) }))
 }
 
-const sameLines = (stored: Prisma.JsonValue | null, lines: string[]) =>
-  stored !== null && JSON.stringify(stored) === JSON.stringify(lines)
-
-const storedSource = (source: string | null): SummarySource => (source === 'ai' ? 'ai' : 'template')
+const isLines = (stored: unknown): stored is string[] =>
+  Array.isArray(stored) && stored.every((line) => typeof line === 'string')
 
 /**
  * The briefing for `date`, stored in `Briefing` (ADR 0102).
  *
- * Today and later: facts are recomputed every time. The same fact lines as the
- * stored row reuse its narration (no model call); changed facts (a
- * cancellation, a payment) are narrated again, so the briefing never reports
- * a visit that is no longer coming. Two builds at once may both narrate; the
- * upsert keeps one, and both are true.
+ * Today and later: facts are recomputed every time and the summary is the
+ * template over them, so the briefing never reports a visit that is no longer
+ * coming. The row is written only when its words or body change. A row the
+ * model wrote before ADR 0111 is replaced, never shown.
  *
  * A past date is frozen: its request and unpaid counts were "as of then", and
- * re-narrating with today's would rewrite it. The stored narration is returned
- * as it is; with no row, the template over the day itself (visits, closed)
- * without those counts. Never a model call or a write.
+ * rebuilding with today's would rewrite it. The stored summary is returned as
+ * it is; if the model wrote it, the fact lines stored beside it (what was true
+ * then) are shown instead. With no row, the template over the day itself
+ * (visits, closed) without those counts. Never a write.
  *
  * Either way her notes are read and appended as they are now.
  */
@@ -195,36 +190,37 @@ export async function buildBriefing(date: string, now: Date): Promise<BuiltBrief
   const [notes, existing] = await Promise.all([notesFor(facts.visits), prisma.briefing.findUnique({ where: { date } })])
 
   const first = facts.visits[0]
-  const built = (narration: Narration, generatedAt: Date): BuiltBriefing => ({
+  const built = (summary: string, generatedAt: Date): BuiltBriefing => ({
     date,
-    body: composeBriefing(narration.text, notes),
+    body: composeBriefing(summary, notes),
     generatedAt,
-    source: narration.source,
-    narration: narration.text,
+    source: 'template',
+    narration: summary,
     notes,
     visit: first ? { clientName: first.firstName, startMinute: first.startMinute, serviceName: first.serviceName } : null,
     noteCount: notes.reduce((n, c) => n + c.notes.length, 0),
   })
+  const dayOnly = () => briefingSummary({ ...facts, pendingRequests: 0, unpaid: 0 })
 
   if (date < today) {
-    if (existing) {
-      // A row from before `narration` existed has only its body to show.
-      return built({ text: existing.narration ?? existing.body, source: storedSource(existing.source) }, existing.generatedAt)
+    if (!existing) return built(dayOnly(), now)
+    if (existing.source === 'ai') {
+      return built(isLines(existing.facts) ? existing.facts.join(' ') : dayOnly(), existing.generatedAt)
     }
-    const dayOnly = factLines({ ...facts, pendingRequests: 0, unpaid: 0 })
-    return built({ text: dayOnly.join(' '), source: 'template' }, now)
+    // A row from before `narration` existed has only its body to show.
+    return built(existing.narration ?? existing.body, existing.generatedAt)
   }
 
   const lines = factLines(facts)
-  const reuse = existing !== null && existing.narration !== null && sameLines(existing.facts, lines)
-  const narration: Narration = reuse
-    ? { text: existing.narration!, source: storedSource(existing.source) }
-    : await narrate(facts, now)
+  const result = built(lines.join(' '), now)
+  const unchanged =
+    existing !== null &&
+    existing.source !== 'ai' &&
+    existing.narration === result.narration &&
+    existing.body === result.body
+  if (unchanged) return { ...result, generatedAt: existing.generatedAt }
 
-  const result = built(narration, now)
-  if (reuse && existing.body === result.body) return { ...result, generatedAt: existing.generatedAt }
-
-  const row = { date, body: result.body, facts: lines, narration: narration.text, source: narration.source, generatedAt: now }
+  const row = { date, body: result.body, facts: lines, narration: result.narration, source: result.source, generatedAt: now }
   await prisma.briefing.upsert({ where: { date }, create: row, update: row })
   return result
 }

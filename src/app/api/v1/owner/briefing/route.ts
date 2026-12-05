@@ -10,9 +10,9 @@ const noStore = { 'cache-control': 'private, no-store' }
 /**
  * Yoyo's evening briefing for `?date` (default: tomorrow, studio time) →
  * `{date, body, generatedAt, source, narration, notes: [{clientName, notes}]}`.
- * `narration` is the only model-or-template text, labelled as a summary when
- * `source` is `ai` (ADR 0004); `notes` are her own, verbatim, never labelled
- * AI. `body` is both together, kept for older readers. Built on demand; up to
+ * `narration` is the template summary of the day's facts and `source` is
+ * always `template` (ADR 0111; both names kept for the app); `notes` are her
+ * own, verbatim. `body` is both together, kept for older readers. Built on demand; up to
  * date for today onward, frozen for past dates; dates beyond the booking
  * window are refused (ADR 0102). Owner-only: it carries her private notes.
  */

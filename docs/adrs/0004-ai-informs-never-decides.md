@@ -1,6 +1,6 @@
 # 0004. AI informs, never decides
 
-- Status: Accepted
+- Status: Superseded by [0111](0111-deterministic-only-no-ai.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [PRD §9](../PRD.md#9-ai-assistant-claude), [architecture §7](../architecture.md#7-ai-claude), [0010](0010-private-notes-never-sent-to-model.md), [0052](0052-claude-with-cost-ceiling-and-rates-table.md), [0053](0053-facts-in-code-model-narrates.md)

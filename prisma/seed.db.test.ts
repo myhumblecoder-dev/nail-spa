@@ -17,6 +17,7 @@ import { dayHoldFor, addDays } from '@/lib/booking'
 import { hashCode } from '@/lib/codes'
 import { candidatesFor, identityHmac } from '@/lib/blocklist'
 import { admissionStage, canInvite, inviteState, isBlocked, requestStage } from '@/lib/membership'
+import { templateSummary, type CardFacts } from '@/lib/requestCard'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 config({ path: join(root, '.env.local'), quiet: true })
@@ -181,10 +182,11 @@ describe('seed', () => {
     expect(named['Jen S.']).toMatchObject({ memberId: null })
   })
 
-  it('seeds a request already with the owner, with facts and a summary', async () => {
+  it('seeds a request already with the owner, with facts and the template summary over them (ADR 0111)', async () => {
     const card = await prisma.joinRequest.findFirst({ where: { status: 'WITH_OWNER' } })
     expect(card?.facts).toBeTruthy()
-    expect(card?.summary).toBeTruthy()
+    expect(card?.facts).not.toHaveProperty('summarySource')
+    expect(card?.summary).toBe(templateSummary(card!.facts as unknown as CardFacts))
   })
 
   it('closes the first Sunday at least six days out and Mon–Wed the week after', async () => {

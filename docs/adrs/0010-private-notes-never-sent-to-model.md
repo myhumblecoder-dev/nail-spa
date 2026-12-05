@@ -1,6 +1,6 @@
 # 0010. The owner's private notes are never sent to the model
 
-- Status: Accepted
+- Status: Superseded by [0111](0111-deterministic-only-no-ai.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [PRD §4.5](../PRD.md#45-private-notes), [architecture §7](../architecture.md#7-ai-claude), [0004](0004-ai-informs-never-decides.md), [0053](0053-facts-in-code-model-narrates.md)

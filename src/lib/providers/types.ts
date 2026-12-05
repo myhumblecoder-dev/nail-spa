@@ -1,6 +1,6 @@
 // The seams every external service sits behind (ADR 0056). Business code
 // depends on these interfaces and gets an implementation from getProviders();
-// it never imports Twilio, APNs or the Anthropic SDK itself.
+// it never imports Twilio or APNs itself. There is no model provider (ADR 0111).
 
 export type StartVerificationResult = { ok: boolean; error?: string }
 /**
@@ -53,20 +53,6 @@ export interface PushProvider {
 }
 
 /**
- * The model only narrates facts computed in code (ADR 0053). `model` is
- * `LLM_MODEL`, chosen by ai.ts so the same value is sent and priced (ADR
- * 0052). `schema` is the JSON schema of a structured answer, when one is wanted.
- */
-export type LlmInput = { model: string; system: string; prompt: string; schema?: Record<string, unknown> }
-
-/** Tokens and model come back so the caller can write `AiUsage` (ADR 0052). */
-export type LlmResult = { text: string; model: string; inputTokens: number; outputTokens: number }
-
-export interface LlmProvider {
-  complete(purpose: string, input: LlmInput): Promise<LlmResult>
-}
-
-/**
  * `error` is a short code safe to store (Apple's error name or an HTTP
  * status), never the authorization code or a token.
  */
@@ -85,6 +71,5 @@ export type Providers = {
   verify: VerifyProvider
   sms: SmsProvider
   push: PushProvider
-  llm: LlmProvider
   appleRevoke: AppleRevokeProvider
 }

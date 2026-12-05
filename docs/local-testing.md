@@ -1,9 +1,9 @@
 # Testing everything locally
 
 Every flow in Nail Spa runs on one Mac: the iPhone Simulator talking to a local
-server, with fake text, push, AI and sign-in providers. You do not need Twilio,
-APNs, Apple or Anthropic credentials, and nothing here can touch
-production. Why it is built this way: [architecture.md §14](architecture.md#14-local-development-and-testing).
+server, with fake text, push and sign-in providers. You do not need Twilio,
+APNs or Apple credentials, and nothing here can touch production. There is no
+AI provider at all ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)). Why it is built this way: [architecture.md §14](architecture.md#14-local-development-and-testing).
 
 Use it for day-to-day work, and to reproduce a bug before shipping a fix.
 
@@ -55,13 +55,13 @@ IDENTITY_HMAC_KEY=dev-only-identity-key
 AUTH_SECRET=dev-only-auth-secret
 AUTH_JWKS_OVERRIDE='{"keys":[…]}'  # testkit key set: native sign-in accepts test tokens (ADR 0080)
 LINK_BASE=nailspa://       # links in texts open the Simulator app
-# SMS_PROVIDER / PUSH_PROVIDER / LLM_PROVIDER default to "fake" outside production;
+# SMS_PROVIDER / PUSH_PROVIDER default to "fake" outside production;
 # leave them unset (see below).
 # SIM_PUSH=1               # also deliver fake pushes to the booted Simulator
 # DEV_NOW=2026-12-01T17:05:00-05:00   # start with the clock set
 ```
 
-Leave `SMS_PROVIDER`, `PUSH_PROVIDER` and `LLM_PROVIDER` unset in `.env.local`.
+Leave `SMS_PROVIDER` and `PUSH_PROVIDER` unset in `.env.local`.
 `pnpm dev` already picks the fakes, while `pnpm build` and `next start` run with
 `NODE_ENV=production`, where a `fake` selector is refused: once routes import
 the providers, `next build` fails on it, and `next start` refuses to boot.
@@ -211,7 +211,10 @@ limit still says "request received": there is no visible lockout.
 
 **Vouching** — as Kara: the vouch card for Priya is at the top of the Visit tab.
 Answer Yes. As Yoyo, the card appears in People › Requests once both answered or
-the deadline passes.
+the deadline passes. Its summary is the fixed template over the card's facts
+(ux-design §6.4); the seeded Jamie card reads `Jamie Ortiz named 2 people; 1
+confirmed. Kara Lee said yes: "Gym friend, lovely." Mia Chen didn't answer by
+the deadline.`
 
 **Approve / decline** — as Yoyo: People › Requests → card → Approve. Sign in as
 Priya: she is now a level-2 client, and her client detail (as Yoyo) shows "via
@@ -319,7 +322,7 @@ curl -s -X POST localhost:3000/api/dev/clock -d '{"reset":true}' -H 'content-typ
 |---|---|
 | Day-before reminder (text with address; push "The address is in the app.") | ≥ 17:00 the day before a `BOOKED` booking |
 | Address window (`canShowAddress`, `GET /api/v1/bookings/<id>/address`) | 17:00 the day before a `BOOKED` booking until 23:59 on its day (walkthrough below; the demo persona is exempt) |
-| Owner evening briefing | ≥ 19:00 the evening before (push "Tomorrow" in the outbox; then `GET /api/v1/owner/briefing?date=<tomorrow>` as Yoyo shows the narration and her notes verbatim; `AI_MONTHLY_CEILING_USD=0` gives the template) |
+| Owner evening briefing | ≥ 19:00 the evening before (push "Tomorrow" in the outbox; then `GET /api/v1/owner/briefing?date=<tomorrow>` as Yoyo shows the template summary (ux-design §6.4) and her notes verbatim) |
 | Unpaid nudge (owner push; a text only if Yoyo has no device) | ≥ 18:00 on a day with a completed, unpaid booking, or one still `BOOKED` past its end (e.g. Kara's day, 18:05) |
 | Request deadline | after Priya's `deadlineAt` (seed: 47 h after seeding): she goes to Yoyo's Requests and Yoyo gets "New request" |
 | Lost member ask | any time before Priya's deadline: the seed sends no ask, so the first tick texts Kara "Priya Shah has asked to join and says you know each other" |
@@ -484,8 +487,7 @@ You can launch the app as a persona by hand too: add
 
 Each fake can be swapped for the real thing locally to check an integration:
 `SMS_PROVIDER=twilio` (with Twilio test or real credentials and **your own**
-number — the seeded `555-01xx` numbers are fictional), `LLM_PROVIDER=anthropic`
-with `ANTHROPIC_API_KEY`. Real Sign in with Apple needs a build signed by the
+number — the seeded `555-01xx` numbers are fictional). Real Sign in with Apple needs a build signed by the
 team, an App ID with the Sign in with Apple capability, and an Apple ID
 signed in on the Simulator or device; the server then needs
 `AUTH_JWKS_OVERRIDE` removed from `.env.local` so it checks Apple's real keys.
@@ -509,5 +511,5 @@ Roughly's app always talks to production, so phone testing against a local
 server was impossible without a code change, and one onboarding bug took three
 releases of guessing from production logs. Here the whole loop is local from the
 first commit. A fix that depends on a real provider's behaviour (Twilio's error
-codes, APNs's answers, the model's wording) can only be proven against that
+codes, APNs's answers) can only be proven against that
 provider — say so in the PR rather than implying a local run settled it.

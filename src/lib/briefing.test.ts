@@ -1,20 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prisma } from '@/lib/db'
-import { getProviders } from '@/lib/providers'
 import {
   briefingDateAllowed,
   briefingFacts,
   buildBriefing,
   composeBriefing,
+  briefingSummary,
   factLines,
-  narrate,
   type BriefingFacts,
 } from './briefing'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     settings: { upsert: vi.fn() },
-    aiUsage: { findMany: vi.fn(), create: vi.fn() },
     booking: { findMany: vi.fn() },
     closedDay: { findUnique: vi.fn() },
     joinRequest: { count: vi.fn() },
@@ -22,19 +20,17 @@ vi.mock('@/lib/db', () => ({
     briefing: { findUnique: vi.fn(), upsert: vi.fn() },
   },
 }))
-vi.mock('@/lib/providers', () => ({ getProviders: vi.fn() }))
 
 const db = vi.mocked(prisma, true)
-const complete = vi.fn()
 
 // 19:05 EST on Thu 3 Dec 2026: the evening before Fri 4 Dec.
 const NOW = new Date('2026-12-04T00:05:00Z')
 const TODAY = '2026-12-03'
 const TOMORROW = '2026-12-04'
 
-// Everything the model must never see. The address and arrival notes are on
-// Settings (which ai.ts reads for the month's spend); the phone and email are
-// typed into Yoyo's own note, the worst case for a leak.
+// Private details that must never reach the facts or the template. The
+// address and arrival notes are on Settings; the phone and email are typed
+// into Yoyo's own note, the worst case for a leak.
 const ADDRESS = '12 Hidden Lane, Springfield'
 const ADDRESS_NOTE = 'Gate code 4471'
 const NOTE = 'Allergic to acetone. Prefers almond shape; her number is 555-201-3344, kara.lee@example.com'
@@ -63,20 +59,10 @@ function bookings(tomorrow: unknown[], unpaid: unknown[] = []) {
     typeof args.where.date === 'string' ? tomorrow : unpaid) as never)
 }
 
-const modelSays = (summary: string) =>
-  complete.mockResolvedValue({ text: JSON.stringify({ summary }), model: 'x', inputTokens: 200, outputTokens: 30 })
-
-/** Everything handed to the LLM provider, as one string. */
-const modelInput = () => JSON.stringify(complete.mock.calls)
-
 beforeEach(() => {
   vi.resetAllMocks()
   vi.unstubAllEnvs()
-  vi.stubEnv('AI_MONTHLY_CEILING_USD', '')
-  vi.stubEnv('LLM_MODEL', '')
   db.settings.upsert.mockResolvedValue(settings as never)
-  db.aiUsage.findMany.mockResolvedValue([] as never)
-  db.aiUsage.create.mockResolvedValue({} as never)
   db.closedDay.findUnique.mockResolvedValue(null)
   db.joinRequest.count.mockResolvedValue(0)
   db.clientNote.findMany.mockResolvedValue([
@@ -86,8 +72,6 @@ beforeEach(() => {
   db.briefing.findUnique.mockResolvedValue(null)
   db.briefing.upsert.mockImplementation((async (args: { create: Record<string, unknown> }) => args.create) as never)
   bookings([kara])
-  vi.mocked(getProviders).mockReturnValue({ llm: { complete } } as never)
-  modelSays('Tomorrow Kara comes in at 10am for a gel manicure.')
 })
 
 afterEach(() => vi.unstubAllEnvs())
@@ -160,48 +144,47 @@ describe('briefingFacts: computed in code, nothing private (ADRs 0010, 0053)', (
   })
 })
 
-describe('factLines: the only thing the model sees', () => {
-  it('one line per fact, the date written out', () => {
-    expect(factLines(facts({ pendingRequests: 1, unpaid: 2 }))).toEqual([
-      'The day: Fri 4 Dec.',
-      'Kara is booked at 10:00am for Gel manicure (60 minutes).',
-      '1 join request is waiting for your decision.',
-      '2 visits are still unpaid.',
-    ])
+describe('briefingSummary: the whole briefing before her notes, in plain words (ADR 0111)', () => {
+  const MIA = { clientId: 'persona_l2', firstName: 'Mia', startMinute: 780, serviceName: 'Pedicure', durationMinutes: 45 }
+
+  it('no visits', () => {
+    expect(briefingSummary(facts({ visits: [] }))).toBe('Fri 4 Dec: no one is booked.')
   })
 
-  it('nobody booked, closed, and plurals', () => {
-    expect(factLines(facts({ visits: [], closed: true, pendingRequests: 2, unpaid: 1 }))).toEqual([
-      'The day: Fri 4 Dec.',
-      'The studio is closed that day.',
-      'No one is booked.',
-      '2 join requests are waiting for your decision.',
-      '1 visit is still unpaid.',
-    ])
-  })
-})
-
-describe('narrate: the model narrates the facts, or the template does', () => {
-  it("sends the fact lines and nothing else: no note text, phone, email, address or phrase (ADR 0010)", async () => {
-    const result = await narrate(facts(), NOW)
-
-    expect(result).toEqual({ text: 'Tomorrow Kara comes in at 10am for a gel manicure.', source: 'ai' })
-    expect(complete).toHaveBeenCalledTimes(1)
-    const [purpose, input] = complete.mock.calls[0]
-    expect(purpose).toBe('briefing')
-    expect(JSON.parse(input.prompt)).toEqual({ facts: factLines(facts()) })
+  it('one visit', () => {
+    expect(briefingSummary(facts())).toBe('Fri 4 Dec: 1 visit. Kara at 10:00am — Gel manicure, 60 minutes.')
   })
 
-  it('over the ceiling: the template, which renders the same facts', async () => {
-    vi.stubEnv('AI_MONTHLY_CEILING_USD', '0')
-    expect(await narrate(facts(), NOW)).toEqual({ text: factLines(facts()).join(' '), source: 'template' })
-    expect(complete).not.toHaveBeenCalled()
+  it('two visits, in start order, with the counts', () => {
+    expect(briefingSummary(facts({ visits: [facts().visits[0], MIA], pendingRequests: 1, unpaid: 2 }))).toBe(
+      'Fri 4 Dec: 2 visits. Kara at 10:00am — Gel manicure, 60 minutes. Mia at 1:00pm — Pedicure, 45 minutes. ' +
+        '1 join request is waiting for you. 2 visits are still unpaid.',
+    )
   })
 
-  it('on a provider error: the template', async () => {
-    complete.mockRejectedValue(new Error('overloaded'))
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect((await narrate(facts(), NOW)).source).toBe('template')
+  it('a closed day, and plurals the other way', () => {
+    expect(briefingSummary(facts({ visits: [], closed: true, pendingRequests: 2, unpaid: 1 }))).toBe(
+      'Fri 4 Dec: no one is booked. The studio is closed that day. 2 join requests are waiting for you. 1 visit is still unpaid.',
+    )
+  })
+
+  it('is factLines joined', () => {
+    const f = facts({ pendingRequests: 1 })
+    expect(briefingSummary(f)).toBe(factLines(f).join(' '))
+  })
+
+  it('deterministic: the same facts give the same words on every run (ADR 0111)', () => {
+    for (const f of [facts({ visits: [] }), facts(), facts({ visits: [facts().visits[0], MIA], closed: true, pendingRequests: 2, unpaid: 1 })]) {
+      const first = briefingSummary(f)
+      const runs = Array.from({ length: 50 }, () => briefingSummary(structuredClone(f)))
+      expect(new Set(runs)).toEqual(new Set([first]))
+    }
+  })
+
+  it('deterministic end to end: buildBriefing over the same rows gives the same text every time', async () => {
+    const texts = new Set<string>()
+    for (let i = 0; i < 10; i++) texts.add((await buildBriefing(TOMORROW, NOW)).body)
+    expect(texts.size).toBe(1)
   })
 })
 
@@ -218,27 +201,29 @@ describe('composeBriefing: notes appended verbatim, in code', () => {
   })
 })
 
+const TEMPLATE = 'Fri 4 Dec: 1 visit. Kara at 10:00am — Gel manicure, 60 minutes.'
+const WITH_NOTES = `${TEMPLATE}\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`
+
 describe('buildBriefing: one Briefing row per date', () => {
-  it('stores the narration followed by "Your notes on Kara:" and the notes verbatim', async () => {
+  it('stores the template followed by "Your notes on Kara:" and the notes verbatim', async () => {
     const built = await buildBriefing(TOMORROW, NOW)
 
-    const body = `Tomorrow Kara comes in at 10am for a gel manicure.\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`
     expect(built).toEqual({
       date: TOMORROW,
-      body,
+      body: WITH_NOTES,
       generatedAt: NOW,
-      source: 'ai',
-      narration: 'Tomorrow Kara comes in at 10am for a gel manicure.',
+      source: 'template',
+      narration: TEMPLATE,
       notes: [{ clientName: 'Kara', notes: [NOTE, NOTE_2] }],
       visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' },
       noteCount: 2,
     })
     const stored = {
       date: TOMORROW,
-      body,
+      body: WITH_NOTES,
       facts: factLines(facts()),
-      narration: 'Tomorrow Kara comes in at 10am for a gel manicure.',
-      source: 'ai',
+      narration: TEMPLATE,
+      source: 'template',
       generatedAt: NOW,
     }
     expect(db.briefing.upsert).toHaveBeenCalledWith({ where: { date: TOMORROW }, create: stored, update: stored })
@@ -249,62 +234,48 @@ describe('buildBriefing: one Briefing row per date', () => {
     })
   })
 
-  it('the model input holds no note text, phone, email, address or phrase; the body holds the note', async () => {
+  it('the template holds no note text, phone, email, address or phrase; the body holds the note', async () => {
     const built = await buildBriefing(TOMORROW, NOW)
 
-    expect(complete).toHaveBeenCalledTimes(1)
-    const input = modelInput()
     for (const secret of [NOTE, 'Allergic', 'almond', '555-201-3344', 'kara.lee@example.com', 'wedding', ADDRESS, ADDRESS_NOTE, 'babycakes']) {
-      expect(input).not.toContain(secret)
+      expect(built.narration).not.toContain(secret)
     }
-    expect(input).not.toMatch(/@|\d{3}-\d{3}-\d{4}/)
     expect(built.body).toContain(NOTE)
     expect(built.body).not.toContain(ADDRESS)
-  })
-
-  it('ceiling spent: the narration comes from the template and the notes are still appended', async () => {
-    vi.stubEnv('AI_MONTHLY_CEILING_USD', '0')
-    const built = await buildBriefing(TOMORROW, NOW)
-
-    expect(complete).not.toHaveBeenCalled()
-    expect(built.source).toBe('template')
-    expect(built.body).toBe(`${factLines(facts()).join(' ')}\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`)
   })
 
   it('nothing tomorrow: no visit, no notes read, still a row', async () => {
     bookings([])
     const built = await buildBriefing(TOMORROW, NOW)
 
-    expect(built).toMatchObject({ visit: null, noteCount: 0, notes: [] })
+    expect(built).toMatchObject({ visit: null, noteCount: 0, notes: [], narration: 'Fri 4 Dec: no one is booked.' })
     expect(db.clientNote.findMany).not.toHaveBeenCalled()
     expect(db.briefing.upsert).toHaveBeenCalled()
   })
 
-  it('same facts as the stored row: no model call, and no write if the notes are unchanged too', async () => {
+  it('the stored row already says the same: no write, and its generatedAt', async () => {
     const at = new Date('2026-12-04T00:00:00Z')
-    const body = `Earlier words.\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`
     db.briefing.findUnique.mockResolvedValue({
       date: TOMORROW,
-      body,
+      body: WITH_NOTES,
       facts: factLines(facts()),
-      narration: 'Earlier words.',
-      source: 'ai',
+      narration: TEMPLATE,
+      source: 'template',
       generatedAt: at,
       createdAt: at,
     } as never)
 
-    expect(await buildBriefing(TOMORROW, NOW)).toMatchObject({ body, generatedAt: at, source: 'ai' })
-    expect(complete).not.toHaveBeenCalled()
+    expect(await buildBriefing(TOMORROW, NOW)).toMatchObject({ body: WITH_NOTES, generatedAt: at, source: 'template' })
     expect(db.briefing.upsert).not.toHaveBeenCalled()
   })
 
-  it('same facts, a note added since: the stored narration with the notes as they are now', async () => {
+  it('a note added since: the same template with the notes as they are now, written', async () => {
     const at = new Date('2026-12-04T00:00:00Z')
     db.briefing.findUnique.mockResolvedValue({
       date: TOMORROW,
-      body: 'Earlier words.',
+      body: TEMPLATE,
       facts: factLines(facts()),
-      narration: 'Earlier words.',
+      narration: TEMPLATE,
       source: 'template',
       generatedAt: at,
       createdAt: at,
@@ -312,31 +283,45 @@ describe('buildBriefing: one Briefing row per date', () => {
 
     const built = await buildBriefing(TOMORROW, NOW)
 
-    expect(complete).not.toHaveBeenCalled()
-    expect(built).toMatchObject({ source: 'template', generatedAt: NOW })
-    expect(built.body).toBe(`Earlier words.\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`)
+    expect(built).toMatchObject({ source: 'template', generatedAt: NOW, body: WITH_NOTES })
+    expect(db.briefing.upsert).toHaveBeenCalled()
   })
 
-  it('the facts changed since (Kara cancelled): narrated again, so the briefing never says she is coming', async () => {
+  it('a row the model wrote (before ADR 0111), same facts: replaced by the template, never shown', async () => {
     db.briefing.findUnique.mockResolvedValue({
       date: TOMORROW,
-      body: 'Kara at 10.',
+      body: 'Tomorrow Kara comes in at 10am.',
       facts: factLines(facts()),
-      narration: 'Kara at 10.',
+      narration: 'Tomorrow Kara comes in at 10am.',
       source: 'ai',
       generatedAt: NOW,
       createdAt: NOW,
     } as never)
-    bookings([])
-    modelSays('A free day tomorrow.')
 
     const built = await buildBriefing(TOMORROW, NOW)
 
-    expect(complete).toHaveBeenCalledTimes(1)
-    expect(built.body).toBe('A free day tomorrow.')
+    expect(built).toMatchObject({ narration: TEMPLATE, source: 'template', body: WITH_NOTES })
+    expect(db.briefing.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: expect.objectContaining({ source: 'template', narration: TEMPLATE }) }),
+    )
   })
 
-  it('a row from before these columns (no stored facts) is narrated again', async () => {
+  it('the facts changed since (Kara cancelled): the briefing never says she is coming', async () => {
+    db.briefing.findUnique.mockResolvedValue({
+      date: TOMORROW,
+      body: WITH_NOTES,
+      facts: factLines(facts()),
+      narration: TEMPLATE,
+      source: 'template',
+      generatedAt: NOW,
+      createdAt: NOW,
+    } as never)
+    bookings([])
+
+    expect((await buildBriefing(TOMORROW, NOW)).body).toBe('Fri 4 Dec: no one is booked.')
+  })
+
+  it('a row from before these columns (no stored facts) is rebuilt', async () => {
     db.briefing.findUnique.mockResolvedValue({
       date: TOMORROW,
       body: 'Old',
@@ -346,59 +331,66 @@ describe('buildBriefing: one Briefing row per date', () => {
       generatedAt: NOW,
       createdAt: NOW,
     } as never)
-    await buildBriefing(TOMORROW, NOW)
-    expect(complete).toHaveBeenCalledTimes(1)
+    expect((await buildBriefing(TOMORROW, NOW)).narration).toBe(TEMPLATE)
+    expect(db.briefing.upsert).toHaveBeenCalled()
   })
 })
 
-describe('buildBriefing for a past date: frozen, never re-narrated with today\'s counts (ADR 0102)', () => {
+describe("buildBriefing for a past date: frozen, never rebuilt with today's counts (ADR 0102)", () => {
   // 19:05 EST on Thu 3 Dec; 1 Dec is in the past.
   const PAST = '2026-12-01'
   const at = new Date('2026-12-01T00:05:00Z')
+  const lines = ['The day: Tue 1 Dec.', 'Kara is booked at 10:00am for Gel manicure (60 minutes).', '1 visit is still unpaid.']
   const stored = {
     date: PAST,
-    body: 'Kara at 10. 1 visit is still unpaid.',
-    facts: ['The day: Tue 1 Dec.', 'Kara is booked at 10:00am for Gel manicure (60 minutes).', '1 visit is still unpaid.'],
-    narration: 'Kara at 10. 1 visit is still unpaid.',
-    source: 'ai',
+    body: lines.join(' '),
+    facts: lines,
+    narration: lines.join(' '),
+    source: 'template',
     generatedAt: at,
     createdAt: at,
   }
 
-  it('a stored row: its narration as written then, with her notes as they are now; no model call, no write', async () => {
+  it('a stored row: its words as written then, with her notes as they are now; no write', async () => {
     db.briefing.findUnique.mockResolvedValue(stored as never)
     db.joinRequest.count.mockResolvedValue(5)
 
     const built = await buildBriefing(PAST, NOW)
 
-    expect(complete).not.toHaveBeenCalled()
     expect(db.briefing.upsert).not.toHaveBeenCalled()
     expect(built).toMatchObject({
       date: PAST,
       narration: stored.narration,
-      source: 'ai',
+      source: 'template',
       generatedAt: at,
       notes: [{ clientName: 'Kara', notes: [NOTE, NOTE_2] }],
     })
     expect(built.body).toBe(`${stored.narration}\n\nYour notes on Kara:\n${NOTE}\n\n${NOTE_2}`)
   })
 
-  it('no stored row: the template over the day itself (no "as of now" counts); no model call, no row written', async () => {
+  it('a stored row the model wrote: its stored fact lines instead of the model text, as of then; no write', async () => {
+    db.briefing.findUnique.mockResolvedValue({ ...stored, narration: 'Kara at 10, still owes you.', source: 'ai' } as never)
+
+    const built = await buildBriefing(PAST, NOW)
+
+    expect(db.briefing.upsert).not.toHaveBeenCalled()
+    expect(built).toMatchObject({ narration: lines.join(' '), source: 'template', generatedAt: at })
+    expect(built.body).not.toContain('still owes you')
+  })
+
+  it('no stored row: the template over the day itself (no "as of now" counts); no row written', async () => {
     db.joinRequest.count.mockResolvedValue(5)
     bookings([kara], [{ date: TODAY, startMinute: 600, durationMinutes: 60, status: 'COMPLETED', paidAt: null }])
 
     const built = await buildBriefing(PAST, NOW)
 
-    expect(complete).not.toHaveBeenCalled()
     expect(db.briefing.upsert).not.toHaveBeenCalled()
     expect(built).toMatchObject({ source: 'template', generatedAt: NOW })
-    expect(built.narration).toBe('The day: Tue 1 Dec. Kara is booked at 10:00am for Gel manicure (60 minutes).')
-    expect(built.narration).not.toMatch(/unpaid|request/)
+    expect(built.narration).toBe('Tue 1 Dec: 1 visit. Kara at 10:00am — Gel manicure, 60 minutes.')
   })
 
-  it('today itself is still live: narrated over the current facts', async () => {
+  it('today itself is still live: built over the current facts', async () => {
     await buildBriefing(TODAY, NOW)
-    expect(complete).toHaveBeenCalledTimes(1)
     expect(db.briefing.upsert).toHaveBeenCalled()
   })
 })

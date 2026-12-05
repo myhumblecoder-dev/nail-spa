@@ -121,9 +121,6 @@ afterAll(async () => {
   })
   // Ticks from 19:00 also build Yoyo's briefing for the day after (S11.4).
   await prisma.briefing.deleteMany({ where: { date: { in: briefingDates() } } })
-  await prisma.aiUsage.deleteMany({
-    where: { purpose: 'briefing', createdAt: { gte: at(day, 0, 0), lt: at(addDays(day, 13), 0, 0) } },
-  })
   await prisma.booking.deleteMany({ where: mine })
   await prisma.deviceToken.deleteMany({ where: { token: TOKEN } })
   await prisma.user.deleteMany({ where: { id: { startsWith: RUN } } })

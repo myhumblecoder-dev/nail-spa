@@ -43,7 +43,7 @@ These can't be undone or are seen by the public. Get the owner's explicit OK for
 
 ## Definition of done
 
-Everything runs locally against fakes: no APNs, Apple or Anthropic credentials needed. Setup and walkthrough: [docs/local-testing.md](docs/local-testing.md).
+Everything runs locally against fakes: no APNs or Apple credentials needed. Setup and walkthrough: [docs/local-testing.md](docs/local-testing.md).
 
 **Test first (TDD is a rule, [ADR 0060](docs/adrs/0060-tdd-red-green-refactor.md)).** For every logic change: write the failing test first and see it fail (**red**), write the least code that makes it pass (**green**), then refactor with the tests still green. A bug fix starts with a test that reproduces the bug. The PR description notes the red→green evidence for each logic change (the test name and that it failed before the change).
 
@@ -91,18 +91,18 @@ xcodebuild test -project NailSpa.xcodeproj -scheme NailSpa -destination "id=$UDI
 - **No enumeration.** Invite-preview and join-request responses must not reveal whether a code, phrase or name matched. The address route answers the same `404` in every refused case.
 - **Studio time only.** Dates are `"YYYY-MM-DD"` studio-local strings and times are minutes after midnight. Convert only in `src/lib/studioTime.ts`; take "now" only from `src/lib/clock.ts`.
 - **`dayHold` is written only by `src/lib/booking.ts`**, together with `status`. It is the one-client-per-day guarantee.
-- **External services only through `src/lib/providers/`.** Never import APNs or the Anthropic SDK elsewhere; that is what keeps every flow testable with fakes. There is no Twilio.
+- **External services only through `src/lib/providers/`.** Never import APNs elsewhere; that is what keeps every flow testable with fakes. There is no Twilio and no model SDK.
 - **Dev tools stay dev.** `/api/dev/*` and `/dev/*` must go through `devToolsEnabled()`; iOS dev code must be inside `#if DEBUG`. Never weaken either guard.
 - **Every send has an idempotency key** in `Notice`. Every push carries a `route`.
 - **User text in messages is sanitised.** Any name or other text a user typed that goes into a push or an in-app record line passes through `src/lib/personName.ts` (or an equally strict rule) first: no digits, URLs, newlines, bidi or invisible characters. A requester's name in a member's notification is a phishing vector otherwise.
-- **Prompt discipline:** facts and numbers are computed in code and handed to the model, which only narrates them. The model never decides admission, removal or bookings, and never sees Yoyo's private notes, phones, emails or the address. Adding a model means adding it to `RATES` in the same change. Never mark `LLM_MODEL` Sensitive in Vercel.
+- **Deterministic only ([ADR 0111](docs/adrs/0111-deterministic-only-no-ai.md)).** No AI or model anywhere, and no probabilistic logic: the same inputs always give the same outputs and wording. Summaries are templates over facts computed in code. Randomness is only for security (invite codes, session tokens, ids) and never changes what a user sees beyond the code or id itself. Rule-based matching such as edit-distance name matching is deterministic and stays.
 
 ## Conventions
 
 - **Commits:** conventional style with a scope, e.g. `feat(booking): …`, `fix(ios): …`, `docs(architecture): …`. The subject says what changes for the user; the body says why.
 - **Comments explain why, not what.**
 - **Tests sit beside the code** (`foo.ts` → `foo.test.ts`). Route tests mock `@/lib/db` and `@/lib/apiAuth` (see `src/lib/devices.test.ts`).
-- **Keep it simple.** This is a one-chair studio. Say no to payments in the app, multiple staff, Android, phone numbers or SMS, public listing, reviews, or clients chatting with the AI unless the owner asks.
+- **Keep it simple.** This is a one-chair studio. Say no to payments in the app, multiple staff, Android, phone numbers or SMS, public listing, reviews, or AI of any kind unless the owner asks.
 
 ## Decisions
 

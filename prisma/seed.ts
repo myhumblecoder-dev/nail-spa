@@ -348,10 +348,9 @@ async function main() {
               confirmedBy: { id: P.kara, name: 'Kara Lee' },
               warnings: ['no_answer'],
               similarNames: [],
-              // The summary below is written as the model would; the card labels it AI.
-              summarySource: 'ai',
             } satisfies StoredFacts,
-            summary: 'One of two named clients confirmed: Kara Lee said yes ("Gym friend, lovely."). Mia Chen did not answer before the deadline.',
+            // requestCard.templateSummary over these facts (ADR 0111); seed.db.test checks they agree.
+            summary: 'Jamie Ortiz named 2 people; 1 confirmed. Kara Lee said yes: "Gym friend, lovely." Mia Chen didn\'t answer by the deadline.',
             confirmations: {
               create: [
                 { id: 'conf_jamie_kara', namedAs: 'Kara Lee', memberId: P.kara, answer: 'YES', note: 'Gym friend, lovely.', respondedAt: ago(2 * DAY), createdAt: jamieAt },

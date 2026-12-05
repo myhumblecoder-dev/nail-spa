@@ -1,6 +1,6 @@
 # 0095. The request card is built in two repeatable steps and a sweep finishes it; the model answers `{summary}` or nothing
 
-- Status: Accepted
+- Status: Accepted; the model, its `{summary}` schema, the minimisation backstop, pricing and `summarySource` superseded by [0111](0111-deterministic-only-no-ai.md) (the summary is a template); the two repeatable steps and the sweep stand
 - Date: 2026-12-02
 - Deciders: Server engineer (S7.3), orchestrator
 - Related: [architecture §5.4](../architecture.md#54-join-requests), [architecture §7](../architecture.md#7-ai-claude), [0004](0004-ai-informs-never-decides.md), [0010](0010-private-notes-never-sent-to-model.md), [0052](0052-claude-with-cost-ceiling-and-rates-table.md), [0053](0053-facts-in-code-model-narrates.md), [0055](0055-idempotent-sends-via-notice.md), [0070](0070-approved-requester-invited-by-first-confirmer.md), [0075](0075-notify-channels-retries-and-partial-delivery.md), [0094](0094-vouch-answers-once-while-confirming.md)

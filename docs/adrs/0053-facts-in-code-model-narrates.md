@@ -1,6 +1,6 @@
 # 0053. Facts are computed in code; the model only narrates them
 
-- Status: Accepted
+- Status: Superseded by [0111](0111-deterministic-only-no-ai.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §7](../architecture.md#7-ai-claude), [architecture §5.4](../architecture.md#54-join-requests), [0004](0004-ai-informs-never-decides.md), [0010](0010-private-notes-never-sent-to-model.md)

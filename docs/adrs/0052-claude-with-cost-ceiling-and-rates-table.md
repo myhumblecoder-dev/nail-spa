@@ -1,6 +1,6 @@
 # 0052. Claude via the SDK, with a monthly cost ceiling and a `RATES` table
 
-- Status: Accepted
+- Status: Superseded by [0111](0111-deterministic-only-no-ai.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §7](../architecture.md#7-ai-claude), [PRD §9](../PRD.md#9-ai-assistant-claude), [0004](0004-ai-informs-never-decides.md), [0053](0053-facts-in-code-model-narrates.md)

@@ -696,18 +696,24 @@ describe('owner request cards (S7.4, ux §4.6, ADR 0095)', () => {
     })
   })
 
-  it('the detail adds the facts without summarySource, and summaryIsAi', () => {
+  it('the detail adds the facts without summarySource, and the summary from the template (ADR 0111)', () => {
     const dto = ownerRequestDto(leaky(row()) as never, facts)
-    expect(dto).toMatchObject({ summary: 'One of two confirmed.', summaryIsAi: true })
+    // The stored text was the model's; the card shows the template over the same facts instead.
+    expect(dto).toMatchObject({
+      summary:
+        'Jamie Ortiz named 2 people; 1 confirmed. Kara Lee said yes: "Gym friend." ' +
+        'Similar to someone removed or blocked: "Jamie Ortez", "Jaime Ortiz".',
+      summaryIsAi: false,
+    })
     expect(dto.facts).toStrictEqual(facts)
     expect(dto).not.toHaveProperty('phraseOk')
     expect(dto).not.toHaveProperty('requesterId')
   })
 
-  it('summaryIsAi is false for a template summary, and with no summary at all', () => {
+  it('summaryIsAi is always false (kept for the app), and no card built yet means no summary', () => {
     expect(ownerRequestDto(row({ facts: { ...facts, summarySource: 'template' } }) as never, facts).summaryIsAi).toBe(false)
-    expect(ownerRequestDto(row({ summary: null }) as never, facts).summaryIsAi).toBe(false)
-    expect(ownerRequestDto(row({ facts: null, summary: null }) as never, facts).summaryIsAi).toBe(false)
+    expect(ownerRequestDto(row({ summary: null }) as never, facts)).toMatchObject({ summary: null, summaryIsAi: false })
+    expect(ownerRequestDto(row({ facts: null, summary: null }) as never, facts)).toMatchObject({ summary: null, summaryIsAi: false })
   })
 
   it('neither the card nor the detail carries a phone, even when the row holds one (ADR 0110)', () => {

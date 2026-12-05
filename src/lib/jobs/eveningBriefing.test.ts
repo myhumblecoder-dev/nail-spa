@@ -27,7 +27,7 @@ const built = (over: Record<string, unknown> = {}) => ({
   date: TOMORROW,
   body: `Kara at 10.\n\nYour notes on Kara:\n${NOTE}`,
   generatedAt: NOW,
-  source: 'ai' as const,
+  source: 'template' as const,
   narration: 'Kara at 10.',
   notes: [{ clientName: 'Kara', notes: [NOTE] }],
   visit: { clientName: 'Kara', startMinute: 600, serviceName: 'Gel manicure' },
@@ -75,7 +75,7 @@ describe('sendEveningBriefing (the `eveningBriefing` job)', () => {
     })
   })
 
-  it('never hands the notes, the narration or the address to the push', async () => {
+  it('never hands the notes, the summary or the address to the push', async () => {
     await sendEveningBriefing(NOW)
     const sent = JSON.stringify(mockNotifyOwner.mock.calls)
     expect(sent).not.toContain(NOTE)
@@ -92,7 +92,7 @@ describe('sendEveningBriefing (the `eveningBriefing` job)', () => {
     })
   })
 
-  it('already sent tonight: skipped, with no build (no model call) and no notify', async () => {
+  it('already sent tonight: skipped, with no build and no notify', async () => {
     mockOwed.mockResolvedValue(new Set())
     expect(await sendEveningBriefing(NOW)).toEqual({ sent: 0, skipped: 1, failed: 0 })
     expect(mockBuild).not.toHaveBeenCalled()

@@ -1,10 +1,8 @@
-import { fakeLlm } from './fake/llm'
 import { fakePush } from './fake/push'
 import { fakeSms } from './fake/sms'
 import { fakeVerify } from './fake/verify'
 import { fakeAppleRevoke } from './fake/appleRevoke'
 import { appleRevoke } from './appleRevoke'
-import { anthropicLlm } from './anthropic'
 import { apnsPush } from './real'
 import { missingTwilioEnv } from './twilio'
 import { twilioSms } from './twilioSms'
@@ -33,19 +31,20 @@ function isFake(env: Env, name: string, real: string, label: string): boolean {
   throw new Error(`${name} must be "fake" or "${real}", got "${value}"`)
 }
 
-/** Chooses each provider from `SMS_PROVIDER` / `PUSH_PROVIDER` / `LLM_PROVIDER` / `APPLE_REVOKE_PROVIDER`. */
+/**
+ * Chooses each provider from `SMS_PROVIDER` / `PUSH_PROVIDER` / `APPLE_REVOKE_PROVIDER`.
+ * There is no model, so a leftover `LLM_PROVIDER` is not read (ADR 0111).
+ */
 export function selectProviders(env: Env): Providers {
   // Verify and texts are both Twilio, so one switch covers both.
   const fakeTwilio = isFake(env, 'SMS_PROVIDER', 'twilio', 'SMS')
   const fakeApns = isFake(env, 'PUSH_PROVIDER', 'apns', 'push')
-  const fakeAnthropic = isFake(env, 'LLM_PROVIDER', 'anthropic', 'LLM')
   const fakeApple = isFake(env, 'APPLE_REVOKE_PROVIDER', 'apple', 'Apple revoke')
 
   return {
     verify: fakeTwilio ? fakeVerify : twilioVerify,
     sms: fakeTwilio ? fakeSms : twilioSms,
     push: fakeApns ? fakePush : apnsPush,
-    llm: fakeAnthropic ? fakeLlm : anthropicLlm,
     appleRevoke: fakeApple ? fakeAppleRevoke : appleRevoke,
   }
 }

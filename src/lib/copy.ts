@@ -120,7 +120,7 @@ export function unpaidNudgeText(studio: StudioNames, v: { clientName: string; co
 /**
  * Yoyo's evening briefing as a text, when she has no device for the push
  * (ADR 0102). Worded for a text: it says where the briefing is rather than
- * leaving "1 note." hanging, and never carries the notes or the narration.
+ * leaving "1 note." hanging, and never carries the notes or the summary.
  */
 export function briefingText(studio: StudioNames, v: { visit: BriefingVisit | null; notes: number }): string {
   if (!v.visit) return say(studio, 'no one booked tomorrow.')

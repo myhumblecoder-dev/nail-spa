@@ -1,6 +1,6 @@
 # Architecture
 
-> Sections marked "per ADR 0110" describe the target state (iPhone only, Apple sign-in only, no phones, no SMS, the address window); the code catches up PR by PR.
+> Sections marked "per ADR 0110" describe the target state (iPhone only, Apple sign-in only, no phones, no SMS, the address window); the code catches up PR by PR. There is no AI ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)).
 
 How Nail Spa is built, and why. [PRD.md](PRD.md) says **what**; this file
 records the **how**: each decision, the reason for it, and what it rules out.
@@ -32,16 +32,16 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
                        │  ├─ /api/v1/*   JSON API used by the iOS app          │
                        │  ├─ /api/cron/tick   hourly, Vercel Cron              │
                        │  └─ src/lib/*   all rules live here (pure + tested)   │
-                       └──┬──────────────────┬───────────────┬────────────┬────┘
-                          │ Prisma           │               │            │
-                ┌─────────▼───┐        ┌─────▼────┐    ┌─────▼────┐  ┌────▼──────┐
-                │ Postgres    │        │ APNs     │    │ Anthropic│  │ Apple     │
-                │ (Neon via   │        │ HTTP/2,  │    │ Claude   │  │ JWKS: ID- │
-                │ Vercel      │        │ .p8 key  │    │ (SDK),   │  │ token     │
-                │ Marketplace)│        │          │    │ monthly  │  │ verify;   │
-                │ prod + dev  │        │          │    │ $ cap    │  │ revoke on │
-                │ branches    │        │          │    │          │  │ deletion  │
-                └─────────────┘        └──────────┘    └──────────┘  └───────────┘
+                       └──┬──────────────────┬───────────────┬─────────────────┘
+                          │ Prisma           │               │
+                ┌─────────▼───┐        ┌─────▼────┐    ┌─────▼─────┐
+                │ Postgres    │        │ APNs     │    │ Apple     │
+                │ (Neon via   │        │ HTTP/2,  │    │ JWKS: ID- │
+                │ Vercel      │        │ .p8 key  │    │ token     │
+                │ Marketplace)│        │          │    │ verify;   │
+                │ prod + dev  │        │          │    │ revoke on │
+                │ branches    │        │          │    │ deletion  │
+                └─────────────┘        └──────────┘    └───────────┘
 ```
 
 | Piece | Decision | Why | Rejected |
@@ -52,7 +52,7 @@ Choose the option with fewer moving parts unless the PRD needs the other one.
 | DB | Postgres on Neon via the Vercel Marketplace, Prisma 6 | Roughly's stack; Neon branches give previews their own database cheaply | Supabase/Firebase (a second platform to learn) |
 | Notifications | APNs push plus an in-app record (a system line in the client's thread), §9 | One channel for an iPhone-only pool; no A2P registration, per-message cost or SMS pumping ([ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md)) | Twilio texts and Verify codes (superseded ADR 0049) |
 | Push | APNs direct, token-based `.p8` (`src/lib/push.ts`, from Roughly) | Already written and tested; no third party | Firebase Cloud Messaging |
-| AI | Claude via `@anthropic-ai/sdk`, studio-wide monthly $ ceiling | PRD §9 | Raw `fetch` (Roughly does this; the SDK gives typed errors and retries) |
+| AI | **None.** The request card summary and the evening briefing are fixed templates over facts computed in code (§7, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)) | The app doesn't need a model, and sending client data to one needs in-app consent under App Review 5.1.1(i)/5.1.2(i) | Claude via `@anthropic-ai/sdk` with a monthly $ ceiling (superseded ADR 0052) |
 | Jobs | One hourly Vercel Cron, `/api/cron/tick` | One entry point, idempotent jobs, DST-proof | A queue/worker service; one cron per job |
 | Email and SMS | **None** | Invite links go through the inviter's own share sheet (§5.3) | An email or SMS provider just for invites |
 
@@ -509,7 +509,7 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false, and records `pauseClearedAt` ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)) |
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
 | `GET owner/requests?status=with_owner\|confirming\|decided` | `{requests: [{id, name, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount}]}` (`ownerRequestCardDto`). Default `with_owner`, oldest first; `confirming` (read-only cards, counts from the rows as they stand); `decided` = Yoyo's decisions in the last 30 days, latest first. `warningsCount` = warnings + similar names. `FILTERED` requests are in none of them, nor is one the cron declined (`decidedAt` null). Other `status` → `400 invalid_status` ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
-| `GET owner/requests/[id]` | `{request: {…card, facts, summary, summaryIsAi}}` (`ownerRequestDto`; no phone, per ADR 0110): `facts` as stored with the card (computed live while `CONFIRMING`), without `summarySource`; `summaryIsAi` = a summary exists and `facts.summarySource === 'ai'` ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)). Missing or filtered → `404 not_found` |
+| `GET owner/requests/[id]` | `{request: {…card, facts, summary, summaryIsAi}}` (`ownerRequestDto`; no phone, per ADR 0110): `facts` as stored with the card (computed live while `CONFIRMING`), without `summarySource`; `summary` is `templateSummary(facts)` once the card is built (null before), never the stored text, and `summaryIsAi` is always `false` ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)). Missing or filtered → `404 not_found` |
 | `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` (strict: no other keys, no `block`) → `200 {request}`. Only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)): `409 not_ready` while `CONFIRMING`, `409 already_decided`, `409 requester_unavailable` (requester no longer `PENDING`), `404 not_found`, `400 invalid_body`. Approve admits at depth 2 via `REQUEST` under the earliest YES and pushes "welcome!" with its in-app record (`request-approved:<id>`); decline pushes the neutral line (`request-declined:<id>`) to a still-`PENDING` requester, whose record is the stage screen ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu, inactive items included; no delete (`active: false`). Duration a positive multiple of 15 and, while active, no longer than the working day; edits never touch bookings' snapshots ([ADR 0046](adrs/0046-booking-snapshots-price-and-service.md), [0085](adrs/0085-owner-settings-edits-never-move-bookings.md)). `400 invalid_service`, `404 not_found` |
 | `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address outside the client's window (§3). PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
@@ -517,8 +517,7 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `GET owner/threads` | Inbox → `{threads: [{clientId, clientName, lastMessage, lastFromOwner, lastAt, unread, canReply}]}`: one row per client with messages (not the demo account), unread first, then the latest; `lastMessage` is a 100-character preview, `unread` a count of the client's own unread messages (system lines excluded, per ADR 0110), `canReply` false unless the client is `ACTIVE` ([ADR 0093](adrs/0093-messages-api-reply-text-and-read-state.md)) |
 | `GET owner/threads/[clientId]?before=<id>` | `{client: {id, name, canReply}, messages: [{id, body, fromOwner, system, createdAt, readAt}], hasMore}`, 50 a page, newest last, system lines included (Yoyo sees the client's in-app record, §9); marks the client's messages read. Not a client → `404 not_found`; `400 invalid_before` |
 | `POST owner/threads/[clientId]` | `{body}` (1–2000) → `201 {message}`; pushes the client "Yoyo" with route `/messages` (`message:<id>`); the message itself is the in-app record, and there is no text fallback. Removed or deleted client → `409 client_inactive`; `404 not_found`; `400 invalid_body` |
-| `GET owner/briefing?date` | `{date, body, generatedAt, source, narration, notes: [{clientName, notes: string[]}]}`: the evening briefing for `date` (default tomorrow, studio time). `narration` is the only model or template text (label it a summary when `source` is `ai`); `notes` are Yoyo's own, verbatim, never labelled AI; `body` (narration then notes) is kept for compatibility, so don't split it. From today on it is built on demand and brought up to date when the day's facts or notes changed (stored in `Briefing`; no model call unless the facts changed). A past date is frozen: the stored narration as written, or the template with no counts if never briefed, with no model call and no write; the current notes are appended either way. A real date more than `bookingWindowDays` ahead, or a malformed one, gets `400 invalid_date` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
-| `GET owner/ai-usage` | Calendar-month-to-date (studio time) AI spend vs ceiling |
+| `GET owner/briefing?date` | `{date, body, generatedAt, source, narration, notes: [{clientName, notes: string[]}]}`: the evening briefing for `date` (default tomorrow, studio time). `narration` is the template summary of the day's facts (ux-design §6.4) and `source` is always `template` (both names kept for the app, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)); `notes` are Yoyo's own, verbatim; `body` (summary then notes) is kept for compatibility, so don't split it. From today on it is built on demand and brought up to date when the day's facts or notes changed (stored in `Briefing`). A past date is frozen: the stored summary as written (or, for a row the model wrote before ADR 0111, its stored fact lines), or the template with no counts if never briefed, with no write; the current notes are appended either way. A real date more than `bookingWindowDays` ahead, or a malformed one, gets `400 invalid_date` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
 
 ### Cron and well-known
 
@@ -725,13 +724,13 @@ The invariants that matter:
   `CONFIRMING` request at its deadline, and re-sends any member ask still owed.
 - `JoinConfirmation @@unique([requestId, memberId])`: two names resolving to one
   member ask once. Unmatched names are rows with `memberId = null`; the card says
-  "No member found for 'Jen S.'".
+  'No client matched "Jen S."'.
 - **The card is facts first.** `facts` (JSON) is computed in code: each named
   person and their answer/note or silence, block-list hits, similar names among
   blocked or removed people. `FILTERED` requests (wrong phrase, blocked
-  identity) never reach Yoyo at all: no card, no count. Claude writes `summary` over those facts and may
-  not add any; if the model is unavailable or the ceiling is spent, a template
-  renders the same facts. Yoyo's decision UI shows the facts regardless.
+  identity) never reach Yoyo at all: no card, no count. `summary` is a fixed
+  template over those facts (`templateSummary`, ux-design §6.4, §7); Yoyo's
+  decision UI shows the facts themselves too.
 - **Building the card** (`src/lib/requestCard.ts`, [ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md))
   reads the request after the hand-over update and takes two repeatable steps:
   store `facts` + `summary` (conditional on `summary IS NULL`, so a racing
@@ -813,10 +812,10 @@ whom" alert stand in the way. No DeviceCheck or App Attest.
 (§9): written by `notify()` in the client's thread with the notice's `Notice`
 key as `noticeKey`, so a retried notice can never write a second line. System
 lines are never counted unread on either side, carry no address, and are
-shown to both the client and Yoyo. They are never sent to the model.
+shown to both the client and Yoyo.
 
 `Notice` (send ledger, §6.2), `Briefing` (cached evening briefing),
-`RateLimit` (§8.1), `AiUsage` (§7). `Settings` is one row, `id = 1`, created by
+`RateLimit` (§8.1), `AiUsage` (unused since [ADR 0111](adrs/0111-deterministic-only-no-ai.md); kept because schema changes are additive). `Settings` is one row, `id = 1`, created by
 the seed/first read.
 
 Left in place, unused, because schema changes are additive only (per ADR
@@ -860,7 +859,7 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 | Job | Due when (studio-local) | Notice key |
 |---|---|---|
 | `reminders`: day-before reminder to each `ACTIVE`, non-demo client with a `BOOKED` booking tomorrow: a push, "The address is in the app.", and its in-app record; never the address (per ADR 0110). Due at `REMINDER_HOUR`, the hour the address window opens (§3) | hour ≥ 17 | `reminder:<bookingId>:<date>` ([ADR 0071](adrs/0071-reminder-key-includes-visit-date.md): a visit moved after its reminder is reminded again for the new date; [ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
-| `eveningBriefing`: build tomorrow's `Briefing` (facts narrated, notes appended) and push Yoyo the first visit and note count (ux-design §6.2), even when no one is booked; no text fallback (per ADR 0110) | hour ≥ 19 | `briefing:<tomorrow>` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
+| `eveningBriefing`: build tomorrow's `Briefing` (template summary, notes appended) and push Yoyo the first visit and note count (ux-design §6.2), even when no one is booked; no text fallback (per ADR 0110) | hour ≥ 19 | `briefing:<tomorrow>` ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)) |
 | `unpaidNudge`: end-of-day nudge to the owner about today's unpaid visits (`COMPLETED` & unpaid, or still `BOOKED` past its end), naming the first and the count; push only (per ADR 0110) | hour ≥ 18 | `unpaid:<today>` ([ADR 0100](adrs/0100-reminder-and-unpaid-nudge-jobs.md)) |
 | `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral push to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
 | `vouchAsks`: re-send each member ask still owed on a live request (the submit's `after()` was lost, or the send failed), to `ACTIVE` members only | any tick | `vouch-ask:<confirmationId>` |
@@ -920,60 +919,63 @@ first").
 
 ---
 
-## 7. AI (Claude)
+<a id="7-ai-claude"></a>
+## 7. Deterministic only: templates, no AI
 
-- `src/lib/ai.ts` wraps `@anthropic-ai/sdk`. Model from `LLM_MODEL` (default
-  `claude-haiku-5-5`; these are short, structured tasks). Every call writes an
-  `AiUsage` row (purpose, **model**, tokens).
-- **Allowed uses only** (PRD §9): write the request card prose over `facts`;
-  narrate the evening briefing's computed schedule facts. Refusals use the
-  fixed UX copy, never model text. Name matching is deterministic code, not the model (§5.4). It never decides, never
-  writes to the database except through the caller, and never talks to a
-  client.
-- **Prompt discipline (Roughly):** code computes every fact and number and
-  hands them over as a JSON list of fact lines; the model narrates. Its answer
-  is structured, `{"summary": string}` (JSON schema sent with the call,
-  validated with `zod`, 1 to 600 characters); anything off-schema is discarded
-  for the template ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)).
-  `writeCardSummary(facts, template, now)` and `writeBriefing(facts, template,
-  now)` always return text: the model's, or the template on the ceiling, any
-  provider error, an unwritable usage row, or off-schema output.
-- **Data minimisation:** names and answers, never phone, email, address,
-  in-app record lines or Yoyo's private notes. **Notes never go to the model**
-  ([ADR 0010](adrs/0010-private-notes-never-sent-to-model.md)). The briefing is
-  assembled in code (`src/lib/briefing.ts`,
-  [ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)):
-  `briefingFacts` computes the day's facts (each visit's client first name,
-  start, service and length; closed or not; requests waiting for Yoyo; unpaid
-  visits), selecting no phone, email, address or note column; `factLines` is
-  the model's whole input and, joined, the template; `composeBriefing` appends
-  her notes **verbatim** after the narration ("Your notes on Kara:"). Tests
-  assert the provider's input holds no note text, phone, email or address.
-  The `Briefing` row stores the fact lines, narration and `source`; a read
-  from today on with the same facts reuses the narration (no call), changed
-  facts are narrated again, a past date is frozen (never narrated or
-  written), and the notes are appended as they are now. As a
-  backstop, a fact line that looks like a phone number or an email (a member
-  can type one into her note) means no call and the template.
-- **Cost ceiling:** studio-wide, `AI_MONTHLY_CEILING_USD` (default $5), per
-  **calendar month in studio time** (spend since 00:00 on the 1st, studio-local,
-  over measured tokens; it resets on the 1st). Over the ceiling every use falls back to its
-  template; nothing user-facing breaks. Expected spend is cents per month.
-- **The rate table lesson (Roughly, verbatim in spirit):** `LLM_MODEL` is used
-  twice — sent to the API, and looked up in `RATES` to price spend. A model
-  valid at the API but missing from `RATES` falls to the **dearest** fallback
-  rate ($15 / $75 per million input / output tokens; erring towards tripping the ceiling early, never towards spending
-  unnoticed), and `rates()` warns once per process. **Adding a model means
-  adding it to `RATES` in the same change**; a test asserts the default model
-  is in the table. Because `AiUsage.model` is stored per row, history is priced
-  at the model that was used. It is the model **sent** (`LLM_MODEL`), not the
-  id the API answers with, which may be dated and missing from `RATES`
-  ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)). The card
-  stores `facts.summarySource` (`ai` | `template`) with its summary.
-- **Do not mark `LLM_MODEL` Sensitive in Vercel.** Sensitive variables are
-  write-only; `vercel env pull` then writes the literal `[SENSITIVE]`, and "which
-  model does production run?" becomes unanswerable. Sensitive is for secrets
-  only.
+*Per [ADR 0111](adrs/0111-deterministic-only-no-ai.md).* The app is purely
+deterministic: the same inputs always give the same outputs and wording.
+There is no model and no probabilistic logic. Nothing is sent to an AI
+provider, and there is no model SDK, API key, spend ceiling or usage metering.
+
+- **Randomness is for security only**: invite codes (`codes.ts`), session
+  tokens (`apiAuth.ts`, `nativeSignIn.ts`) and database ids. It never changes
+  what a user sees beyond the code or id itself.
+- **"Now" comes only from `clock.ts`** ([ADR 0044](adrs/0044-clock-is-only-source-of-now.md)).
+  The one other wall-clock read is `push.ts` stamping the APNs provider JWT,
+  which Apple checks against real time and nobody sees.
+- **Matching is rule-based**: edit-distance name matching (§5.4) and the
+  similar-name check give the same result for the same names. Lists a user
+  sees must be sorted in code or by `orderBy` down to a unique key, never
+  left to the database's row order; the card's similar names are sorted
+  before they are listed. Known gaps: the owner client list and invite tree
+  sort by name with no tie-break, and the owner inbox by last message time
+  with no tie-break, so two equal keys can swap.
+
+- **Two texts, both templates.** The request card's `summary` is
+  `templateSummary(facts)` (`src/lib/requestCard.ts`) and the evening
+  briefing's summary is `briefingSummary(facts)`, its `factLines` joined
+  (`src/lib/briefing.ts`). Each is fixed sentences over facts computed in
+  code (§5.4 for the card; below for the briefing). The wording is in
+  ux-design §6.4. The same facts always give the same words, and tests pin
+  the exact text.
+- **The card** names who confirmed and who said no (each with her note, on
+  one line, otherwise as written), who didn't answer by the deadline, names
+  that matched no client, and names similar to someone removed or blocked.
+  The card is handed to Yoyo only once everyone answered or the deadline
+  passed, so silence always means the deadline ran out.
+- **The briefing** is assembled in code
+  ([ADR 0102](adrs/0102-evening-briefing-facts-notes-and-rebuild.md)):
+  `briefingFacts` computes the day's facts (each visit's client first name
+  through `personName`, start, service and length; closed or not; requests
+  waiting for Yoyo; unpaid visits), selecting no phone, email, address or
+  note column; `composeBriefing` appends her notes **verbatim** after the
+  summary ("Your notes on Kara:"). The `Briefing` row stores the fact lines,
+  the summary (in `narration`) and `source = "template"`; from today on it is
+  rebuilt when read and written only when the words or notes changed; a past
+  date is frozen; the notes are appended as they are now.
+- **Rows from before ADR 0111.** A card may carry `facts.summarySource = "ai"`
+  and the model's words in `summary`: the owner API renders `summary` from the
+  stored facts instead, and `summaryIsAi` is always `false`. A past `Briefing`
+  row with `source = "ai"` shows its stored fact lines, not the model's words;
+  a current one is rebuilt. `AiUsage` stays in the schema, unused (schema
+  changes are additive only, [ADR 0017](adrs/0017-db-push-guarded-to-production-additive-only.md)).
+- **API names kept.** `summaryIsAi`, the briefing's `source` and `narration`
+  stay for the app; the iOS "Summary (written by AI)" label goes in a later
+  iOS change. `GET owner/ai-usage` is gone (nothing called it).
+- **Why:** the app doesn't need a model; App Review rejected Roughly under
+  guidelines 5.1.1(i) and 5.1.2(i) for sending user data to a third-party AI
+  without in-app consent, and the card sent requester and member names, vouch
+  notes and similar-name warnings; and it removes a paid service and its rules.
 
 ---
 
@@ -1008,7 +1010,7 @@ case (§3). Owner-only 404s and "not yours" 404s are indistinguishable (§3).
 *Per ADR 0110.*
 
 Roughly has App Attest because its costly path (model calls) is reachable by
-anyone with an Apple ID. Here no client can reach a model call. The gates
+anyone with an Apple ID. Here there is no model call at all ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)). The gates
 that matter are single-use, expiring invite links with Yoyo told who joined
 via whom, the phrase plus two human confirmations plus Yoyo's approval, the
 block list on Apple `sub` and email, and per-route limits. Attest would add a
@@ -1027,12 +1029,12 @@ Revisit if an iOS-only costly endpoint ever appears.
 | `CRON_SECRET` | Vercel sends it as the cron bearer. |
 | `APNS_PRIVATE_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID` | `.p8` contents in the env var, `\n`-escaped (Roughly). |
 | `AUTH_APPLE_PRIVATE_KEY`, `AUTH_APPLE_KEY_ID` | Sign in with Apple key (`.p8`, `\n`-escaped; team = `APNS_TEAM_ID`; client = `AUTH_APPLE_BUNDLE_ID`). Used only to mint the client-secret JWT that revokes a user's Apple tokens on account deletion (§10.5, `src/lib/providers/appleRevoke.ts`). Missing in production: each deletion still succeeds and records the revoke as `failed` / `not_configured`. |
-| `ANTHROPIC_API_KEY` | |
 
 Mark these Sensitive in Vercel. Do **not** mark non-secrets Sensitive
-(`LLM_MODEL`, `APP_URL`, `OWNER_EMAIL`, `OWNER_APPLE_SUB`, bundle IDs,
+(`APP_URL`, `OWNER_EMAIL`, `OWNER_APPLE_SUB`, bundle IDs,
 `APNS_BUNDLE_ID`). There are no `TWILIO_*` or `AUTH_GOOGLE_*` variables (per
-ADR 0110).
+ADR 0110), and no `ANTHROPIC_API_KEY`, `LLM_MODEL` or `AI_MONTHLY_CEILING_USD`
+(per ADR 0111).
 Nothing secret is ever in the iOS binary: the app holds only its session token.
 
 ### 8.5 Schema changes and deploys
@@ -1425,7 +1427,7 @@ without server changes.
 *Per ADR 0110.*
 
 **Requirement (owner):** every flow must run end to end on one Mac — the iOS
-Simulator against a local backend — with no real APNs, Apple or Claude. Real providers stay optional locally, and nothing in this section
+Simulator against a local backend — with no real APNs or Apple. Real providers stay optional locally, and nothing in this section
 changes what production runs. Walkthrough: [local-testing.md](local-testing.md).
 
 ### 14.1 The local stack
@@ -1585,34 +1587,35 @@ with the same localhost guard.
 *Per ADR 0110.*
 
 Each external service sits behind one small interface in `src/lib/providers/`,
-chosen once per process by env. Business code never imports APNs or the
-Anthropic SDK directly. There is no Twilio seam: no phone codes and no texts.
+chosen once per process by env. Business code never imports APNs directly.
+There is no Twilio seam (no phone codes and no texts) and no AI seam (no
+model, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)).
 
 | Seam | Interface | Real | Fake (local default) |
 |---|---|---|---|
 | Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` | APNs (`push.ts`) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing |
-| AI | `complete(purpose, {model, system, prompt, schema?})` | Anthropic SDK (`providers/anthropic.ts`, the only file importing it) | Deterministic text built from the same `facts` ("Kara Lee confirmed. Jen S.: no member found."), as `{"summary": …}` JSON when a schema is asked for; no network. `ai.ts` still writes `AiUsage`, recorded as the model it sent (`LLM_MODEL`) |
 | Apple revoke | `revoke(authorizationCode, now)` → `{ok, error?}`, never throws | Apple's `/auth/token` + `/auth/revoke` (`providers/appleRevoke.ts`, `fetch`, client secret minted per call) | Dev outbox entry of kind `revoke`; the code `fail` answers `token_invalid_grant`, so the failure path runs locally |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
-Selection (`PUSH_PROVIDER`, `LLM_PROVIDER`, `APPLE_REVOKE_PROVIDER` = `fake` | real):
+Selection (`PUSH_PROVIDER`, `APPLE_REVOKE_PROVIDER` = `fake` | real):
 default is **fake when `NODE_ENV !== 'production'`**, real otherwise. In
 production a `fake` value **throws at startup** — a misconfigured production
-must fail loudly, not notify nobody. With no `ANTHROPIC_API_KEY` locally, LLM is
-fake. Locally each real provider can be switched on singly to check that
+must fail loudly, not notify nobody. A leftover `LLM_PROVIDER` is not read.
+Locally each real provider can be switched on singly to check that
 integration.
 
 In code: `getProviders()` from `src/lib/providers/index.ts` returns
-`{push, llm, appleRevoke}`, chosen once when the module loads. The real
-values are `apns`, `anthropic` and `apple`, and any other value throws rather
+`{push, appleRevoke}`, chosen once when the module loads. The real
+values are `apns` and `apple`, and any other value throws rather
 than being guessed at. "At startup" is literal: `src/instrumentation.ts` imports
 the module when the Node server starts, so a production server with a `fake`
 value refuses to start. A real provider missing its variables only warns at
 start (`providerConfigWarnings`): refusing would take down every route,
 including the ones the live app calls that never push; each send refuses it on
 its own. A lint rule (`no-restricted-imports` in `eslint.config.mjs`) keeps
-`@anthropic-ai/sdk` and `node:http2` out of everything but
-`src/lib/providers/**` and `src/lib/push.ts`.
+`node:http2` out of everything but `src/lib/providers/**` and
+`src/lib/push.ts`, and `src/lib/noModel.test.ts` fails if any module imports
+a model SDK or writes `AiUsage`.
 
 **The clock is the only source of "now".** Rules in `src/lib` take `now` as a
 parameter; routes and the cron get it from `clock.now()`. A test (or a

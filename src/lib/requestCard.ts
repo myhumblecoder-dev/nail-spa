@@ -1,15 +1,14 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
-import { writeCardSummary, type SummarySource } from '@/lib/ai'
 import { notifyOwner } from '@/lib/notify'
 import { noticeKey } from '@/lib/notices'
 import { nameDistance, nameTokens, requestWarnings, type RequestWarning } from '@/lib/membership'
 
-// Yoyo's request card (architecture §5.4, ux §4.6, ADRs 0053, 0094). Code
-// computes every fact and stores it in JoinRequest.facts; the model only
-// writes `summary` over them, and the template renders the same facts when it
-// can't. Only names, answers and members' own notes are read here: never a
-// phone, an email, the address or Yoyo's notes, so none can reach the model.
+// Yoyo's request card (architecture §5.4, ux §4.6 and §6.4, ADRs 0094,
+// 0111). Code computes every fact and stores it in JoinRequest.facts, and
+// `summary` is a fixed template over those facts: there is no model. Only
+// names, answers and members' own notes are read here: never a phone, an
+// email, the address or Yoyo's notes.
 
 /** A requester this close (in edits) to a removed or blocked person is flagged. */
 const SIMILAR_NAME_EDITS = 2
@@ -51,11 +50,11 @@ export type CardConfirmation = {
 }
 
 /**
- * What JoinRequest.facts holds: the facts, plus which path wrote `summary`
- * ('ai' or 'template'), stored in the same update so the owner UI can label
- * the AI text without guessing (ADR 0095).
+ * What JoinRequest.facts holds. Cards stored before ADR 0111 also carry
+ * `summarySource` ('ai' | 'template'); nothing reads it now, because the
+ * summary shown is always rendered from the facts (ownerRequestDto).
  */
-export type StoredFacts = CardFacts & { summarySource: SummarySource }
+export type StoredFacts = CardFacts & { summarySource?: 'ai' | 'template' }
 
 export type CardInput = {
   nameGiven: string
@@ -88,14 +87,21 @@ function outcome(c: CardConfirmation): PersonOutcome {
   return 'no_answer'
 }
 
+/** By code point, not locale: the same on every server, whatever its ICU data. */
+const byCodePoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
 function similarNames(requesterName: string, names: (string | null)[]): string[] {
+  // The names come from unordered reads; sorting first fixes both which
+  // spelling of a duplicate is kept and the order the card lists them in, so
+  // the same people always give the same words (ADR 0111).
+  const sorted = names.map((n) => n?.trim() ?? '').filter(Boolean).sort(byCodePoint)
   const seen = new Set<string>()
   const similar: string[] = []
-  for (const name of names) {
-    const key = name ? nameTokens(name).join(' ') : ''
+  for (const name of sorted) {
+    const key = nameTokens(name).join(' ')
     if (!key || seen.has(key)) continue
     seen.add(key)
-    if (nameDistance(requesterName, name!) <= SIMILAR_NAME_EDITS) similar.push(name!.trim())
+    if (nameDistance(requesterName, name) <= SIMILAR_NAME_EDITS) similar.push(name)
   }
   return similar
 }
@@ -103,7 +109,7 @@ function similarNames(requesterName: string, names: (string | null)[]): string[]
 export function computeFacts(input: CardInput, now: Date): CardFacts {
   const people = input.confirmations.map((c) => ({
     namedAs: c.namedAs,
-    // Only the id and name: a member row may carry more, and facts are shown and narrated.
+    // Only the id and name: a member row may carry more, and facts are shown to Yoyo.
     member: c.member ? { id: c.member.id, name: c.member.name?.trim() || c.namedAs } : null,
     outcome: outcome(c),
     note: c.member ? c.note : null,
@@ -129,49 +135,55 @@ export function computeFacts(input: CardInput, now: Date): CardFacts {
   }
 }
 
-function who(p: PersonFact): string {
-  if (!p.member) return `"${p.namedAs}"`
-  return p.member.name === p.namedAs ? p.member.name : `${p.member.name} (named as "${p.namedAs}")`
-}
-
 const quoted = (names: string[]) => names.map((n) => `"${n}"`).join(', ')
 
-/** The facts as the lines the model is handed, one per fact. */
-export function factLines(facts: CardFacts): string[] {
-  const lines = [`Requester: ${facts.requesterName}`]
-  for (const p of facts.people) {
-    const note = p.note ? ` "${p.note}"` : ''
-    if (p.outcome === 'yes') lines.push(`${who(p)}: YES${note}`)
-    else if (p.outcome === 'no') lines.push(`${who(p)}: NO${note}`)
-    else if (p.outcome === 'no_answer') lines.push(`${who(p)}: no answer before the deadline`)
-    else lines.push(`${who(p)}: no member found`)
-  }
-  lines.push(`${facts.confirmedCount} of ${facts.namedCount} named people confirmed`)
-  if (facts.similarNames.length) {
-    lines.push(`Name similar to a removed or blocked person: ${quoted(facts.similarNames)}`)
-  }
-  return lines
+/** "Kara Lee", "Kara Lee and Mia Chen", "A, B and C". */
+function listed(names: string[]): string {
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
 
-/** The summary when the model is not used: the same facts, plainly. */
+/** Ends a sentence after a quote, unless the quoted words already end one ("Jen S." needs no second dot). */
+const ended = (text: string) => (/[.!?]"$/.test(text) ? text : `${text}.`)
+
+/** A member's note on one line; otherwise exactly as she wrote it. */
+const oneLine = (note: string) => note.replace(/\s+/g, ' ').trim()
+
+function said(name: string, answer: 'yes' | 'no', note: string | null): string {
+  const words = note ? oneLine(note) : ''
+  return words ? ended(`${name} said ${answer}: "${words}"`) : `${name} said ${answer}.`
+}
+
+/**
+ * The card's summary: the facts in a few plain sentences (ux-design §6.4).
+ * It is the only wording there is (ADR 0111), so the same facts always read
+ * the same. It reads only CardFacts fields, so a card stored before ADR 0111,
+ * with `summarySource` and the model's text beside it, renders the same way.
+ */
 export function templateSummary(facts: CardFacts): string {
-  const parts = [`${facts.confirmedCount} of ${facts.namedCount} named people confirmed.`]
-  for (const p of facts.people) {
-    const name = p.member?.name
-    const note = p.note ? ` ("${p.note}")` : ''
-    if (p.outcome === 'yes') parts.push(`${name} said yes${note}.`)
-    else if (p.outcome === 'no') parts.push(`${name} said no${note}.`)
-    else if (p.outcome === 'no_answer') parts.push(`${name} did not answer before the deadline.`)
-    else parts.push(`No member found for "${p.namedAs}".`)
+  const { requesterName, namedCount, confirmedCount, people } = facts
+  const confirmed =
+    confirmedCount === 0 ? 'none' : confirmedCount === 2 && namedCount === 2 ? 'both' : String(confirmedCount)
+  const parts = [`${requesterName} named ${namedCount} ${namedCount === 1 ? 'person' : 'people'}; ${confirmed} confirmed.`]
+
+  const nameOf = (p: PersonFact) => p.member?.name ?? p.namedAs
+  for (const p of people) {
+    if (p.outcome === 'yes' || p.outcome === 'no') parts.push(said(nameOf(p), p.outcome, p.note))
+  }
+  // The card is handed over only when everyone answered or the deadline
+  // passed, so silence here always means the deadline ran out.
+  const silent = people.filter((p) => p.outcome === 'no_answer').map(nameOf)
+  if (silent.length) parts.push(`${listed(silent)} didn't answer by the deadline.`)
+  for (const p of people) {
+    if (p.outcome === 'no_member') parts.push(ended(`No client matched "${p.namedAs}"`))
   }
   if (facts.similarNames.length) {
-    parts.push(`The name is similar to a removed or blocked person: ${quoted(facts.similarNames)}.`)
+    parts.push(ended(`Similar to someone removed or blocked: ${quoted(facts.similarNames)}`))
   }
   return parts.join(' ')
 }
 
-// Names and answers only (ADR 0010). Nothing about the requester but the name
-// they gave, and no member field but id and name.
+// Names and answers only. Nothing about the requester but the name they gave,
+// and no member field but id and name.
 export const REQUEST_SELECT = {
   id: true,
   status: true,
@@ -214,7 +226,7 @@ export type BuildResult = 'built' | 'notify_skipped' | 'skipped' | 'notify_faile
  * an update conditional on `summary` still being null, so a racing builder
  * writes nothing and sends nothing; then the owner is notified under
  * `request-card:<id>` and `ownerNotifiedAt` is set unless that notice failed.
- * Whatever is left undone, buildMissingCards finishes without a second model call.
+ * Whatever is left undone, buildMissingCards finishes from the stored facts.
  */
 export async function buildRequestCard(requestId: string, now: Date): Promise<BuildResult> {
   const row = await prisma.joinRequest.findUnique({ where: { id: requestId }, select: REQUEST_SELECT })
@@ -236,11 +248,10 @@ export async function buildRequestCard(requestId: string, now: Date): Promise<Bu
       },
       now,
     )
-    const narration = await writeCardSummary(factLines(facts), templateSummary(facts), now)
-    const stored: StoredFacts = { ...facts, summarySource: narration.source }
+    // `summary` is also the "card stored" mark this conditional update keys on.
     const { count } = await prisma.joinRequest.updateMany({
       where: { id: requestId, status: 'WITH_OWNER', summary: null },
-      data: { facts: stored as unknown as Prisma.InputJsonValue, summary: narration.text },
+      data: { facts: facts as unknown as Prisma.InputJsonValue, summary: templateSummary(facts) },
     })
     if (count === 0) return 'skipped'
   } else if (isCardFacts(row.facts)) {

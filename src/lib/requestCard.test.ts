@@ -1,33 +1,27 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { prisma } from '@/lib/db'
-import { getProviders } from '@/lib/providers'
 import { notifyOwner } from '@/lib/notify'
 import {
   REQUEST_SELECT,
   buildMissingCards,
   buildRequestCard,
   computeFacts,
-  factLines,
   templateSummary,
   type CardFacts,
   type CardInput,
-  type StoredFacts,
 } from './requestCard'
 
 vi.mock('@/lib/db', () => ({
   prisma: {
     settings: { upsert: vi.fn() },
-    aiUsage: { findMany: vi.fn(), create: vi.fn() },
     joinRequest: { findUnique: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
     user: { findMany: vi.fn() },
     blockedIdentity: { findMany: vi.fn() },
   },
 }))
-vi.mock('@/lib/providers', () => ({ getProviders: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notifyOwner: vi.fn() }))
 
 const db = vi.mocked(prisma, true)
-const complete = vi.fn()
 
 const NOW = new Date('2026-12-02T15:00:00Z')
 const DEADLINE = new Date('2026-12-04T15:00:00Z')
@@ -121,47 +115,92 @@ describe('computeFacts', () => {
       }),
       NOW,
     )
-    expect(facts.similarNames).toEqual(['Priya Shaw', 'Pria Shah', 'shah, priya'])
+    expect(facts.similarNames).toEqual(['Pria Shah', 'Priya Shaw', 'shah, priya'])
+  })
+
+  it('similar names come out in one fixed order, whatever order the database returned them in (ADR 0111)', () => {
+    const removed = ['Priya Shaw', 'Rae', null]
+    const blocked = ['shah, priya', 'Pria Shah', 'pria shah']
+    const a = computeFacts(input({ removedNames: removed, blockedNames: blocked }), NOW)
+    const b = computeFacts(input({ removedNames: [...blocked].reverse(), blockedNames: [...removed].reverse() }), NOW)
+    expect(a.similarNames).toEqual(['Pria Shah', 'Priya Shaw', 'shah, priya'])
+    expect(b.similarNames).toEqual(a.similarNames)
+    expect(templateSummary(b)).toBe(templateSummary(a))
   })
 })
 
-describe('factLines and templateSummary', () => {
-  const facts = computeFacts(input({ removedNames: ['Priya Shaw'] }), NOW)
+describe('templateSummary: the whole summary, in plain words (ADR 0111)', () => {
+  const yes = (id: string, member: typeof kara, note: string | null = null) => ({
+    id, namedAs: member.name, member, answer: 'YES' as const, note, respondedAt: NOW,
+  })
+  const no = (id: string, member: typeof kara, note: string | null = null) => ({
+    id, namedAs: member.name, member, answer: 'NO' as const, note, respondedAt: NOW,
+  })
+  const silent = (id: string, member: typeof kara) => ({
+    id, namedAs: member.name, member, answer: null, note: null, respondedAt: null,
+  })
+  const summary = (over: Partial<CardInput>) => templateSummary(computeFacts(input(over), NOW))
 
-  it('one line per fact, as the card states them', () => {
-    expect(factLines(facts)).toEqual([
-      'Requester: Priya Shah',
-      'Kara Lee: YES "Gym friend, lovely."',
-      '"Jen S.": no member found',
-      '1 of 2 named people confirmed',
-      'Name similar to a removed or blocked person: "Priya Shaw"',
-    ])
+  it('both confirmed', () => {
+    expect(summary({ confirmations: [yes('c1', kara, 'Gym friend, lovely.'), yes('c2', mia)] })).toBe(
+      'Priya Shah named 2 people; both confirmed. Kara Lee said yes: "Gym friend, lovely." Mia Chen said yes.',
+    )
   })
 
-  it('silence and NO read plainly', () => {
-    const f = computeFacts(
-      input({
+  it('one said no, with a note', () => {
+    expect(summary({ confirmations: [yes('c1', kara), no('c2', mia, 'Never met her')] })).toBe(
+      'Priya Shah named 2 people; 1 confirmed. Kara Lee said yes. Mia Chen said no: "Never met her".',
+    )
+  })
+
+  it('no one answered by the 48-hour deadline', () => {
+    expect(summary({ deadlineAt: NOW, confirmations: [silent('c1', kara), silent('c2', mia)] })).toBe(
+      "Priya Shah named 2 people; none confirmed. Kara Lee and Mia Chen didn't answer by the deadline.",
+    )
+  })
+
+  it('a name that matched no client', () => {
+    expect(summary({})).toBe(
+      'Priya Shah named 2 people; 1 confirmed. Kara Lee said yes: "Gym friend, lovely." No client matched "Jen S."',
+    )
+  })
+
+  it('a similar-name warning (a removed client)', () => {
+    expect(summary({ confirmations: [yes('c1', kara), yes('c2', mia)], removedNames: ['Priya Shaw'] })).toBe(
+      'Priya Shah named 2 people; both confirmed. Kara Lee said yes. Mia Chen said yes. ' +
+        'Similar to someone removed or blocked: "Priya Shaw".',
+    )
+  })
+
+  it('a blocked match, and a note on several lines read as one', () => {
+    expect(
+      summary({
         deadlineAt: NOW,
-        confirmations: [
-          { id: 'c1', namedAs: 'Kara L.', member: kara, answer: 'NO', note: null, respondedAt: NOW },
-          { id: 'c2', namedAs: 'Mia', member: mia, answer: null, note: null, respondedAt: null },
-        ],
+        confirmations: [no('c1', kara, '  Not sure.\nMaybe from work?  '), silent('c2', mia)],
+        blockedNames: ['Pria Shah', 'Priyanka Sharma'],
       }),
-      NOW,
+    ).toBe(
+      "Priya Shah named 2 people; none confirmed. Kara Lee said no: \"Not sure. Maybe from work?\" Mia Chen didn't answer by the deadline. " +
+        'Similar to someone removed or blocked: "Pria Shah".',
     )
-    expect(factLines(f)).toEqual([
-      'Requester: Priya Shah',
-      'Kara Lee (named as "Kara L."): NO',
-      'Mia Chen (named as "Mia"): no answer before the deadline',
-      '0 of 2 named people confirmed',
-    ])
   })
 
-  it('the template renders the same facts in a sentence or two', () => {
-    expect(templateSummary(facts)).toBe(
-      '1 of 2 named people confirmed. Kara Lee said yes ("Gym friend, lovely."). No member found for "Jen S.". ' +
-        'The name is similar to a removed or blocked person: "Priya Shaw".',
-    )
+  it('deterministic: the same facts give the same words on every run (ADR 0111)', () => {
+    const inputs = [
+      input({ removedNames: ['Priya Shaw'] }),
+      input({ confirmations: [yes('c1', kara, 'Gym friend, lovely.'), yes('c2', mia)] }),
+      input({ deadlineAt: NOW, confirmations: [silent('c1', kara), no('c2', mia, 'Never\nmet her')], blockedNames: ['Pria Shah'] }),
+    ]
+    for (const given of inputs) {
+      const first = templateSummary(computeFacts(given, NOW))
+      const runs = Array.from({ length: 50 }, () => templateSummary(computeFacts(structuredClone(given), NOW)))
+      expect(new Set(runs)).toEqual(new Set([first]))
+    }
+  })
+
+  it('a card stored with a model summary (summarySource "ai") still renders from its facts', () => {
+    const stored = { ...computeFacts(input(), NOW), summarySource: 'ai' } as CardFacts
+    expect(templateSummary(stored)).toBe(summary({}))
   })
 })
 
@@ -196,28 +235,14 @@ const OWNER_NOTE = 'Allergic to acetone'
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.stubEnv('AI_MONTHLY_CEILING_USD', '5')
-  vi.stubEnv('LLM_MODEL', '')
   db.settings.upsert.mockResolvedValue({ timezone: 'America/New_York', address: ADDRESS, addressNote: OWNER_NOTE } as never)
-  db.aiUsage.findMany.mockResolvedValue([] as never)
-  db.aiUsage.create.mockResolvedValue({} as never)
   db.joinRequest.findUnique.mockResolvedValue(row() as never)
   db.joinRequest.updateMany.mockResolvedValue({ count: 1 } as never)
   db.user.findMany.mockResolvedValue([{ name: 'Rae' }] as never)
   db.blockedIdentity.findMany.mockResolvedValue([{ name: 'Rae' }] as never)
-  complete.mockResolvedValue({
-    text: JSON.stringify({ summary: 'One of two named clients confirmed.' }),
-    model: 'claude-haiku-5-5',
-    inputTokens: 200,
-    outputTokens: 20,
-  })
-  vi.mocked(getProviders).mockReturnValue({ llm: { complete } } as never)
   vi.mocked(notifyOwner).mockResolvedValue({ status: 'sent', channels: ['push'] })
 })
 
-afterEach(() => {
-  vi.unstubAllEnvs()
-})
 
 describe('buildRequestCard', () => {
   it('reads the request after the hand-over, selecting names and answers only', async () => {
@@ -233,7 +258,7 @@ describe('buildRequestCard', () => {
     expect(db.blockedIdentity.findMany).toHaveBeenCalledWith({ where: { name: { not: null } }, select: { name: true } })
   })
 
-  it('stores facts and the model’s summary once, then pushes the owner "New request" with its route key', async () => {
+  it('stores the facts and the template summary once, then pushes the owner "New request" with its route key', async () => {
     expect(await buildRequestCard('req_priya', NOW)).toBe('built')
 
     const facts = computeFacts(
@@ -246,8 +271,8 @@ describe('buildRequestCard', () => {
     )
     expect(db.joinRequest.updateMany).toHaveBeenNthCalledWith(1, {
       where: { id: 'req_priya', status: 'WITH_OWNER', summary: null },
-      // Which path wrote the summary is stored with it, in the same update (ADR 0095).
-      data: { facts: { ...facts, summarySource: 'ai' }, summary: 'One of two named clients confirmed.' },
+      // No summarySource: there is only the template (ADR 0111).
+      data: { facts, summary: templateSummary(facts) },
     })
     expect(notifyOwner).toHaveBeenCalledWith('owner_request_card', {
       key: 'request-card:req_priya',
@@ -259,33 +284,14 @@ describe('buildRequestCard', () => {
     })
   })
 
-  it('the model sees names, answers and member notes, never phones, emails, the address or owner notes (ADR 0010)', async () => {
+  it('the summary is the template over the stored facts: no provider is called (ADR 0111)', async () => {
     await buildRequestCard('req_priya', NOW)
-    expect(complete).toHaveBeenCalledTimes(1)
-    const sent = JSON.stringify(complete.mock.calls[0][1])
-    expect(sent).toContain('Kara Lee')
-    expect(sent).toContain('Gym friend, lovely.')
-    for (const secret of ['+1555555010', '555-01', 'priya@example.com', 'kara@example.com', ADDRESS, OWNER_NOTE, '@']) {
-      expect(sent).not.toContain(secret)
-    }
-  })
-
-  it('Ceiling spent: the template summary, and no model call', async () => {
-    vi.stubEnv('AI_MONTHLY_CEILING_USD', '0')
-    await buildRequestCard('req_priya', NOW)
-    expect(complete).not.toHaveBeenCalled()
-    expect(db.aiUsage.create).not.toHaveBeenCalled()
-    const stored = db.joinRequest.updateMany.mock.calls[0][0].data as { facts: StoredFacts; summary: string }
+    const stored = db.joinRequest.updateMany.mock.calls[0][0].data as { facts: CardFacts; summary: string }
+    expect(stored.summary).toBe(
+      'Priya Shah named 2 people; 1 confirmed. Kara Lee said yes: "Gym friend, lovely." No client matched "Jen S."',
+    )
     expect(stored.summary).toBe(templateSummary(stored.facts))
-    expect(stored.facts.summarySource).toBe('template')
-  })
-
-  it('off-schema model output: the template is stored', async () => {
-    complete.mockResolvedValue({ text: 'Approve her!', model: 'claude-haiku-5-5', inputTokens: 1, outputTokens: 1 })
-    await buildRequestCard('req_priya', NOW)
-    const stored = db.joinRequest.updateMany.mock.calls[0][0].data as { facts: StoredFacts; summary: string }
-    expect(stored.summary).toBe(templateSummary(stored.facts))
-    expect(stored.facts.summarySource).toBe('template')
+    expect(stored.facts).not.toHaveProperty('summarySource')
   })
 
   it.each([
@@ -296,7 +302,6 @@ describe('buildRequestCard', () => {
   ])('%s: nothing is built or sent', async (_name, over) => {
     db.joinRequest.findUnique.mockResolvedValue(row(over) as never)
     expect(await buildRequestCard('req_priya', NOW)).toBe('skipped')
-    expect(complete).not.toHaveBeenCalled()
     expect(db.joinRequest.updateMany).not.toHaveBeenCalled()
     expect(notifyOwner).not.toHaveBeenCalled()
   })
@@ -312,11 +317,10 @@ describe('buildRequestCard', () => {
     expect(notifyOwner).not.toHaveBeenCalled()
   })
 
-  it('card stored but the owner was never notified: notify from the stored facts, no new model call', async () => {
+  it('card stored (by the model, before ADR 0111) but the owner was never notified: notify from the stored facts', async () => {
     const stored = { ...computeFacts(input(), NOW), summarySource: 'ai' }
     db.joinRequest.findUnique.mockResolvedValue(row({ facts: stored, summary: 'Stored.' }) as never)
     expect(await buildRequestCard('req_priya', NOW)).toBe('built')
-    expect(complete).not.toHaveBeenCalled()
     expect(notifyOwner).toHaveBeenCalledWith('owner_request_card', {
       key: 'request-card:req_priya',
       data: { requestId: 'req_priya', requesterName: 'Priya Shah', confirmed: 1, asked: 2 },
@@ -369,7 +373,7 @@ describe('buildMissingCards (for the cron, S11.2)', () => {
     db.joinRequest.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }, { id: 'c' }] as never)
     const build = vi
       .fn()
-      .mockRejectedValueOnce(new Error('model timed out'))
+      .mockRejectedValueOnce(new Error('db timed out'))
       .mockResolvedValueOnce('built')
       .mockResolvedValueOnce('notify_failed')
 

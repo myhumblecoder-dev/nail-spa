@@ -38,9 +38,8 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     expect(screen.getByText(/version 2/i)).toBeInTheDocument()
   })
 
-  it('/privacy says an AI provider may process join-request facts, and that private notes are not shared with it', async () => {
+  it('/privacy no longer says an AI provider processes anything: there is none (ADR 0111)', async () => {
     const { container } = render(await PrivacyPage())
-    expect(container.textContent).toMatch(/AI provider/)
-    expect(container.textContent).toMatch(/private notes/i)
+    expect(container.textContent).not.toMatch(/\bAI\b|artificial intelligence/i)
   })
 })

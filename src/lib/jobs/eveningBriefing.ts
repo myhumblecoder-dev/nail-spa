@@ -1,11 +1,11 @@
 // Yoyo's evening briefing (architecture §6.2 and §7, ux-design §6.2, ADRs
-// 0010, 0053, 0102): from 19:00 studio time, tomorrow's briefing is built and
+// 0102, 0111): from 19:00 studio time, tomorrow's briefing is built and
 // she gets one push a day, "Tomorrow: Kara at 10:00am — Gel manicure. 1 note."
 // routed to /owner/briefing/<date>, or a text in its own words when she has
 // no device. Registered in src/lib/jobs.ts with fromHour(BRIEFING_HOUR).
 //
 // The push carries the first visit and a note count, never the notes, the
-// narration or the address. Nothing here logs message words.
+// summary or the address. Nothing here logs message words.
 
 import { addDays } from '@/lib/booking'
 import { getSettings } from '@/lib/settings'
@@ -25,7 +25,7 @@ export function briefingDate(now: Date, tz: string): string {
 /**
  * The `eveningBriefing` job, keyed `briefing:<tomorrow>`: one send per studio
  * day. A key already settled is `skipped` before anything is built, so later
- * ticks make no model call. Two ticks at once may both build (the row is
+ * ticks do no work. Two ticks at once may both build (the row is
  * upserted); notify's claim lets only one send. A failed send is retried by
  * the next tick that evening while it has attempts left (ADR 0075).
  */

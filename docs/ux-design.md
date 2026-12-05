@@ -1,6 +1,6 @@
 # Nail Spa — UX design
 
-**Status:** v1 draft, 2026-11-30; iPhone only, Apple sign-in only, no phones or SMS, and the address window per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04 · **Source of truth for behaviour:** [`PRD.md`](./PRD.md). This file decides how it looks, reads and flows. Where they disagree, the PRD wins and this file gets fixed.
+**Status:** v1 draft, 2026-11-30; iPhone only, Apple sign-in only, no phones or SMS, and the address window per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04; no AI per [ADR 0111](adrs/0111-deterministic-only-no-ai.md), 2026-12-04 · **Source of truth for behaviour:** [`PRD.md`](./PRD.md). This file decides how it looks, reads and flows. Where they disagree, the PRD wins and this file gets fixed.
 
 > Sections marked "per ADR 0110" describe the target state; the code catches up PR by PR.
 
@@ -14,7 +14,7 @@ Working name in copy below: **"Yoyo's"** (the studio). Swap for the real site na
 2. **One primary action per screen.** One filled button. Everything else is a text link or lives in a menu.
 3. **No dead ends.** Every refusal (paused, fully booked, already booked, removed) says why in plain words and offers the next step — usually "Message Yoyo".
 4. **Private by default.** Clients never see the address (except behind **Show address** in its window, per ADR 0110), other clients, who invited whom, notes, or whether a name or phrase matched. If a screen could leak it, it doesn't show it.
-5. **The app decides nothing about people.** AI text is always labelled as a summary; Yoyo's buttons do the deciding.
+5. **The app decides nothing about people.** There is no AI (per ADR 0111): every summary is fixed wording over facts the code worked out (§6.4), and Yoyo's buttons do the deciding.
 6. **Native feel.** Every client and owner screen is in the iPhone app and uses the platform's controls (per ADR 0110). The website's few pages share the same tokens and tone.
 7. **Fewer settings, sensible defaults.** If Yoyo hasn't asked for a knob, it doesn't exist.
 
@@ -329,9 +329,9 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 │ ⚠ Similar to a removed    │
 │   client: "Jamie Ortez"   │
 │                           │
-│ Summary (written by AI)   │
-│ One of two named clients  │
-│ confirmed...              │
+│ Summary                   │
+│ Jamie Ortiz named 2       │
+│ people; 1 confirmed. ...  │
 │                           │
 │ [ Decline ]  [ Approve ]  │
 └───────────────────────────┘
@@ -339,6 +339,7 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 
 - Rows per named person: ✓ confirmed / ✗ said no / – no answer / ? no member matched ("No client matched 'Bex'"). Owner sees match details; requester never does.
 - Warnings (in `warning` colour with icon and text): similar name to a removed or blocked person.
+- **Summary** (per ADR 0111): the template in §6.4, plain "Summary" with no AI label. It repeats the rows and warnings in sentences, so the card reads on its own in a notification preview or to VoiceOver.
 - **Filtered requests never reach Yoyo.** A wrong phrase or a blocked identity (Apple sign-in or email) is filtered server-side: no card, no count, no "refused" list in v1. The requester gets the same neutral decline, on the same clock, as a real one.
 - **Approve** → confirm "Approve Jamie? They'll join via request (confirmed by Kara Lee) and can book right away." (or "They'll join via request and can book right away." with no YES) Approve joins at depth 2; `invitedBy` = the first member who confirmed YES. Client detail then shows "via request (confirmed by Kara Lee)" (or "via request" if Yoyo approved with no YES).
 - **Decline** → confirm "Decline Jamie? They'll see a polite message in the app. They won't be told why." Declining does **not** block; removing a client does (§4.7). No "block" toggle in v1.
@@ -517,6 +518,35 @@ There is no phone step, so no code or phone-number copy (per ADR 0110).
 Avoid: "error", "denied", "invalid", "rejected", "unauthorised" in client-facing copy.
 
 The app owns this copy: it lives in `ErrorCopy.swift`, keyed by error code, and the app ignores the server's `message` for any code it knows (ADR 0107, whose refusal-copy and `terms_changed` parts stand after ADR 0110).
+
+### 6.4 Summaries — the request card and the evening briefing
+
+*Per ADR 0111.* There is no AI. Both summaries are fixed sentences over facts the server computes, so the same facts always read the same. Names a member typed are shown as she typed them, a note on one line. Yoyo's own notes are never in a summary; the briefing appends them after it, verbatim, under "Your notes on {Kara}:".
+
+**Request card** (one sentence per item, in this order; leave out any that doesn't apply):
+
+| Item | Wording |
+|---|---|
+| Headline | `{Jamie Ortiz} named {2} people; {1} confirmed.` — `none` for 0, `both` when 2 of 2 |
+| A yes | `{Kara Lee} said yes.` / `{Kara Lee} said yes: "{Gym friend, lovely.}"` |
+| A no | `{Mia Chen} said no.` / `{Mia Chen} said no: "{Never met her}".` |
+| No answer by the deadline | `{Mia Chen} didn't answer by the deadline.` / `{Kara Lee} and {Mia Chen} didn't answer by the deadline.` |
+| A name no client matched | `No client matched "{Jen S.}"` (a period after the quote unless the name already ends in one) |
+| Similar to someone removed or blocked | `Similar to someone removed or blocked: "{Jamie Ortez}", "{Jaime Ortiz}".` |
+
+For example: `Jamie Ortiz named 2 people; 1 confirmed. Kara Lee said yes: "Gym friend, lovely." Mia Chen didn't answer by the deadline.`
+
+**Evening briefing** (for the day it's about; the push in §6.2 is separate):
+
+| Item | Wording |
+|---|---|
+| Headline | `{Fri 4 Dec}: no one is booked.` / `{Fri 4 Dec}: {1} visit.` / `{Fri 4 Dec}: {2} visits.` |
+| Each visit, by start time | `{Kara} at {10:00am} — {Gel manicure}, {60} minutes.` |
+| Closed day | `The studio is closed that day.` |
+| Requests waiting | `{1} join request is waiting for you.` / `{2} join requests are waiting for you.` |
+| Unpaid visits | `{1} visit is still unpaid.` / `{2} visits are still unpaid.` |
+
+For example: `Fri 4 Dec: 1 visit. Kara at 10:00am — Gel manicure, 60 minutes. 1 join request is waiting for you.`
 
 ---
 
