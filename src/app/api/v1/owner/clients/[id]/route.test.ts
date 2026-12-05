@@ -18,7 +18,6 @@ const kara = { id: 'persona_l1', role: 'CLIENT', ...admitted }
 const detail = {
   id: 'persona_l2',
   name: 'Mia Chen',
-  phone: '+15555550102',
   invitedBy: { id: 'persona_l1', name: 'Kara Lee' },
   notes: [{ id: 'note_mia', body: 'Prefers almond.' }],
   noShowCount: 2,
@@ -45,7 +44,7 @@ describe('GET /api/v1/owner/clients/[id]', () => {
     expect(getClient).not.toHaveBeenCalled()
   })
 
-  it("Yoyo sees Mia's phone, invitedBy Kara, notes, noShowCount 2 and the pause", async () => {
+  it("Yoyo sees Mia's invitedBy Kara, notes, noShowCount 2 and the pause", async () => {
     const res = await get()
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('private, no-store')

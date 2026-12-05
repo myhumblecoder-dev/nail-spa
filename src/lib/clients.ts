@@ -36,16 +36,11 @@ export type ClientSort = 'name' | 'last_visit'
 
 // ---- The list ---------------------------------------------------------------------
 
-/** Name (any case) or, from three digits, the phone however it is typed. */
+/** By name, any case. Only by name: there are no phone numbers (ADR 0110). */
 export function filterClients(clients: OwnerClientDto[], q: string): OwnerClientDto[] {
   const query = q.trim().toLowerCase()
   if (!query) return clients
-  const digits = query.replace(/\D/g, '')
-  return clients.filter(
-    (c) =>
-      c.name.toLowerCase().includes(query) ||
-      (digits.length >= 3 && (c.phone ?? '').replace(/\D/g, '').includes(digits)),
-  )
+  return clients.filter((c) => c.name.toLowerCase().includes(query))
 }
 
 const byName = (a: OwnerClientDto, b: OwnerClientDto) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })

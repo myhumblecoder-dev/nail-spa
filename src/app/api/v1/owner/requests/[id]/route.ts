@@ -5,7 +5,7 @@ import { getOwnerRequest } from '@/lib/joinRequests'
 const NO_STORE = { 'cache-control': 'private, no-store' }
 
 /**
- * One card → `{request: {…card, phone, facts, summary, summaryIsAi}}`
+ * One card → `{request: {…card, facts, summary, summaryIsAi}}`
  * (ux §4.6). Missing, or FILTERED (never Yoyo's to see, ADR 0003) → the same
  * `404 not_found`.
  */

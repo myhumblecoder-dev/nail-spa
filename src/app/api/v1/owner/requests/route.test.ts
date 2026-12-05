@@ -25,7 +25,6 @@ const kara = { id: 'persona_l1', role: 'CLIENT', ...admitted }
 const card = {
   id: 'req_jamie',
   name: 'Jamie Ortiz',
-  phoneMasked: '•••-•••-0123',
   createdAt: '2026-11-28T15:00:00.000Z',
   deadlineAt: '2026-11-30T15:00:00.000Z',
   decidedAt: null,

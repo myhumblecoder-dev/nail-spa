@@ -1,11 +1,14 @@
 import { createHmac } from 'node:crypto'
 import { prisma } from '@/lib/db'
-import { normalizeEmail, normalizePhone, type BlockEntry, type BlockKind } from './membership'
+import { normalizeEmail, type BlockEntry, type BlockKind } from './membership'
 
 // The block list stores HMAC-SHA256(IDENTITY_HMAC_KEY, normalised value), never
 // the value (ADR 0039): we can recognise a removed person who comes back
-// without keeping their phone or email after they delete their account. An
-// unkeyed hash of a phone number would be brute-forced in minutes.
+// without keeping their email after they delete their account. An unkeyed
+// hash of an email would be brute-forced from a list of likely addresses.
+//
+// Blocking covers the Apple sub and the email only (ADR 0110). Old 'phone' and
+// 'google' rows stay in the table, inert: no kind here produces them.
 //
 // This file owns normalising and hashing; membership.isBlocked compares the
 // resulting {kind, valueHmac} pairs and never sees plaintext.
@@ -19,13 +22,15 @@ function identityKey(): string {
 
 function normalise(kind: BlockKind, value: string): string | null {
   switch (kind) {
-    case 'phone':
-      return normalizePhone(value)
     case 'email':
       return normalizeEmail(value) || null
     // A provider `sub` is opaque: its exact bytes are the identity.
     case 'apple':
       return value || null
+    // A kind this build does not block by (a legacy 'phone' or 'google' from
+    // an untyped caller) never hashes, so it can never be written or matched.
+    default:
+      return null
   }
 }
 
@@ -36,17 +41,15 @@ export function identityHmac(kind: BlockKind, value: string): string {
 }
 
 export type Identities = {
-  phone?: string | null
   emails?: (string | null | undefined)[]
   apple?: string | null
 }
 
 // Every identity the person presents, so a fresh Apple ID cannot slip past a
-// blocked phone or email. Missing or unusable values are skipped: a value that
+// blocked email. Missing or unusable values are skipped: a value that
 // does not normalise can never have been stored.
 export function candidatesFor(identities: Identities): BlockEntry[] {
   const raw: [BlockKind, string | null | undefined][] = [
-    ['phone', identities.phone],
     ...(identities.emails ?? []).map((e): [BlockKind, string | null | undefined] => ['email', e]),
     ['apple', identities.apple],
   ]

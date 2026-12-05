@@ -8,9 +8,9 @@ const Query = z.object({
 })
 
 /**
- * Yoyo's client list → `{clients, removed}`, each an OwnerClientDto (full
- * phone, level label, last and next visit, no-show state). `?q=` matches name
- * or phone digits; `?sort=name|last_visit`.
+ * Yoyo's client list → `{clients, removed}`, each an OwnerClientDto (level
+ * label, last and next visit, no-show state; no phone, ADR 0110). `?q=`
+ * matches the name only; `?sort=name|last_visit`.
  */
 export async function GET(request: Request) {
   const user = await requireOwner(request)

@@ -4,8 +4,8 @@
 //
 //   status REMOVED + removedAt · upcoming visits CANCELLED by SYSTEM (through
 //   bookingService, so dayHold is released the one way it ever is) · every
-//   session and device token deleted · BlockedIdentity rows for the phone,
-//   every email and every Apple sub (HMACs, ADR 0039, 0110).
+//   session and device token deleted · BlockedIdentity rows for every email
+//   and every Apple sub (HMACs, ADR 0039), never a phone (ADR 0110).
 //
 // Then one neutral text, after the commit. Nobody else is touched: the inviter
 // and the people the removed member invited stay exactly as they were.
@@ -20,12 +20,11 @@ import { noticeKey } from '@/lib/notices'
 import type { BlockEntry } from '@/lib/membership'
 
 type Identity = {
-  phone: string | null
   email: string | null
   accounts: { provider: string; providerAccountId: string; email: string | null }[]
 }
 
-/** Every identity the member signed in or verified with, as block-list entries. */
+/** Every identity the member signed in with, as block-list entries. */
 export function blockEntriesFor(user: Identity): BlockEntry[] {
   const seen = new Set<string>()
   const out: BlockEntry[] = []
@@ -37,7 +36,7 @@ export function blockEntriesFor(user: Identity): BlockEntry[] {
       out.push(e)
     }
   }
-  add(candidatesFor({ phone: user.phone, emails: [user.email, ...user.accounts.map((a) => a.email)] }))
+  add(candidatesFor({ emails: [user.email, ...user.accounts.map((a) => a.email)] }))
   // candidatesFor takes one sub per provider; a member may have linked two.
   // Only Apple subs are blocked: an old 'google' account row (ADR 0110) can no
   // longer sign in, so blocking it would protect nothing.
@@ -74,7 +73,6 @@ export async function removeClient(clientId: string, at: Date = now()): Promise<
         role: true,
         status: true,
         name: true,
-        phone: true,
         email: true,
         isDemo: true,
         removedAt: true,

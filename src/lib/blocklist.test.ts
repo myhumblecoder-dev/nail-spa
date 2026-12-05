@@ -20,14 +20,7 @@ afterEach(() => {
 })
 
 describe('identityHmac', () => {
-  it('is HMAC-SHA256 hex of the normalised phone under IDENTITY_HMAC_KEY', () => {
-    expect(identityHmac('phone', '+15555550105')).toBe(hmac('test-identity-key', '+15555550105'))
-    // Every way of writing the same number blocks the same number.
-    expect(identityHmac('phone', '(555) 555-0105')).toBe(identityHmac('phone', '+15555550105'))
-    expect(identityHmac('phone', '1 555 555 0105')).toBe(identityHmac('phone', '+15555550105'))
-  })
-
-  it('normalises email case and surrounding space', () => {
+  it('is HMAC-SHA256 hex of the normalised email under IDENTITY_HMAC_KEY, normalising case and surrounding space', () => {
     expect(identityHmac('email', '  Rae@Example.com ')).toBe(hmac('test-identity-key', 'rae@example.com'))
   })
 
@@ -36,19 +29,26 @@ describe('identityHmac', () => {
     expect(identityHmac('apple', 'Sub1')).not.toBe(identityHmac('apple', 'sub1'))
   })
 
-  it('depends on the key, so a database read alone cannot reverse a phone', () => {
-    const before = identityHmac('phone', '+15555550105')
+  it('depends on the key, so a database read alone cannot reverse an email', () => {
+    const before = identityHmac('email', 'rae@example.com')
     vi.stubEnv('IDENTITY_HMAC_KEY', 'another-key')
-    expect(identityHmac('phone', '+15555550105')).not.toBe(before)
+    expect(identityHmac('email', 'rae@example.com')).not.toBe(before)
   })
 
   it('refuses to hash without a key rather than store a guessable value', () => {
     vi.stubEnv('IDENTITY_HMAC_KEY', '')
-    expect(() => identityHmac('phone', '+15555550105')).toThrow(/IDENTITY_HMAC_KEY/)
+    expect(() => identityHmac('email', 'rae@example.com')).toThrow(/IDENTITY_HMAC_KEY/)
   })
 
-  it('refuses a phone that does not normalise', () => {
-    expect(() => identityHmac('phone', '12')).toThrow(/phone/)
+  it('refuses an empty value', () => {
+    expect(() => identityHmac('email', '   ')).toThrow(/email/)
+    expect(() => identityHmac('apple', '')).toThrow(/apple/)
+  })
+
+  // Blocking covers the Apple sub and the email only (ADR 0110): there is no
+  // phone kind to hash, so no new phone row can ever be written.
+  it('has no phone kind', () => {
+    expect(() => identityHmac('phone' as never, '+15555550105')).toThrow()
   })
 })
 
@@ -56,12 +56,10 @@ describe('candidatesFor', () => {
   it('turns every identity a person presents into a {kind, valueHmac} pair', () => {
     expect(
       candidatesFor({
-        phone: '555-555-0105',
         emails: ['rae@example.com', 'RAE@example.com ', 'relay@privaterelay.appleid.com'],
         apple: 'apple-sub',
       }),
     ).toEqual([
-      { kind: 'phone', valueHmac: hmac('test-identity-key', '+15555550105') },
       // Duplicates after normalising are dropped.
       { kind: 'email', valueHmac: hmac('test-identity-key', 'rae@example.com') },
       { kind: 'email', valueHmac: hmac('test-identity-key', 'relay@privaterelay.appleid.com') },
@@ -75,21 +73,27 @@ describe('candidatesFor', () => {
     expect(candidatesFor({ google: 'google-sub' } as never)).toEqual([])
   })
 
-  it('skips what is missing, blank or not a phone number', () => {
+  // No phones (ADR 0110): a caller passing one (a legacy row) gets no
+  // candidate, so old phone rows stay inert and no new one is ever matched.
+  it('ignores a phone', () => {
+    expect(candidatesFor({ phone: '+15555550105' } as never)).toEqual([])
+  })
+
+  it('skips what is missing or blank', () => {
     expect(candidatesFor({})).toEqual([])
-    expect(candidatesFor({ phone: 'n/a', emails: ['', '  '], apple: null })).toEqual([])
+    expect(candidatesFor({ emails: ['', '  ', null, undefined], apple: null })).toEqual([])
   })
 
   it('feeds membership.isBlocked, which never sees plaintext', () => {
-    const blocked = candidatesFor({ phone: '+15555550105' })
-    expect(isBlocked(candidatesFor({ phone: '(555) 555-0105', apple: 'new-sub' }), blocked)).toBe(true)
-    expect(isBlocked(candidatesFor({ phone: '+15555550106' }), blocked)).toBe(false)
+    const blocked = candidatesFor({ emails: ['rae@example.com'] })
+    expect(isBlocked(candidatesFor({ emails: [' RAE@example.com'], apple: 'new-sub' }), blocked)).toBe(true)
+    expect(isBlocked(candidatesFor({ emails: ['other@example.com'], apple: 'new-sub' }), blocked)).toBe(false)
   })
 })
 
 describe('findBlocked', () => {
   it('looks up only the presented pairs and returns the matching ones', async () => {
-    const candidates = candidatesFor({ phone: '+15555550105', emails: ['rae@example.com'] })
+    const candidates = candidatesFor({ emails: ['rae@example.com'], apple: 'apple-sub-rae' })
     mockPrisma.blockedIdentity.findMany.mockResolvedValue([candidates[0]] as never)
 
     await expect(findBlocked(candidates)).resolves.toEqual([candidates[0]])
