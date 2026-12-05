@@ -146,6 +146,28 @@ final class ThreadStore {
         }
     }
 
+    /// The last report's outcome, for the thread's quiet confirmation line.
+    private(set) var reportResult: ReportResult?
+
+    /// Reports the other side's message (ADR 0113). Nothing in the thread
+    /// changes: Yoyo keeps every message in view, and a client's report
+    /// reaches Yoyo as a push, not as an edit to the thread.
+    func report(_ message: Message, reason: ReportReason?) async {
+        // The menu only offers Report where this holds; a stray call stays home.
+        guard MessageReport.canReport(message, in: ref) else { return }
+        do {
+            try await api.report(message.id, reason: reason)
+            reportResult = .reported
+        } catch {
+            Self.log.error("report failed: \(String(describing: error), privacy: .public)")
+            reportResult = ReportResult.failure(error)
+        }
+    }
+
+    func clearReportResult() {
+        reportResult = nil
+    }
+
     private func setCanReply(_ value: Bool) {
         canReply = value
         notice = value ? nil : (notice ?? Self.readOnlyNotice)

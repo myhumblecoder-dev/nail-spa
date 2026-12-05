@@ -39,6 +39,20 @@ extension APIClient {
         return reply.message
     }
 
+    // MARK: - Both
+
+    /// Reports the other side's message (ADR 0113). One route for clients
+    /// and Yoyo; it answers only `{ok:true}`, also for a repeat. Every
+    /// message the caller may not report is the same `404 not_found`.
+    func report(_ messageId: String, reason: ReportReason?) async throws {
+        let _: ReportReply = try await send(
+            "/api/v1/reports", method: "POST", body: NewReport(messageId: messageId, reason: reason)
+        )
+    }
+
+    /// `{ok:true}`. Nothing in it is read: a 2xx is the answer.
+    private struct ReportReply: Decodable {}
+
     private static func beforeQuery(_ before: String?) -> String {
         guard let before else { return "" }
         return "?before=\(encoded(before))"
