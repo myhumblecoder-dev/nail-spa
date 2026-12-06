@@ -2,11 +2,19 @@ import { Prisma, type Settings } from '@prisma/client'
 import { cache } from 'react'
 import { z } from 'zod'
 import { prisma } from '@/lib/db'
+import { DEFAULT_STUDIO_NAME } from '@/lib/siteMetadata'
 
 export type { Settings }
 
+// What a missing row 1 is created with: the schema defaults, except the studio
+// name. The schema's @default("Nail Spa") is the old working name and stays
+// only to avoid a schema edit (those need the owner's OK); the public name is
+// set here instead. Only ever the create data: an existing row is never
+// overwritten (update stays {}), so a name Yoyo chose is kept.
+const SETTINGS_CREATE = { id: 1, studioName: DEFAULT_STUDIO_NAME } satisfies Prisma.SettingsCreateInput
+
 // The studio has one settings row, id 1. A fresh database (or one the seed
-// hasn't touched) gets it with the schema defaults on first read, so no route
+// hasn't touched) gets it with SETTINGS_CREATE on first read, so no route
 // has to handle "no settings". Prisma's upsert is not atomic here: 20
 // concurrent first reads of an empty table gave two P2002s on id 1. The
 // loser's P2002 means the row now exists, so it reads that one.
@@ -17,7 +25,7 @@ export type { Settings }
 // window (ADR 0110).
 export async function getSettings(): Promise<Settings> {
   try {
-    return await prisma.settings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })
+    return await prisma.settings.upsert({ where: { id: 1 }, create: SETTINGS_CREATE, update: {} })
   } catch (error) {
     if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
     return prisma.settings.findUniqueOrThrow({ where: { id: 1 } })
@@ -167,7 +175,7 @@ export function ownerSettingsDto(s: Settings): OwnerSettingsDto {
  * value the other is about to change (ADR 0085). Plain reads are not blocked.
  */
 export async function lockSettings(tx: Prisma.TransactionClient): Promise<Settings> {
-  await tx.settings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} })
+  await tx.settings.upsert({ where: { id: 1 }, create: SETTINGS_CREATE, update: {} })
   await tx.$queryRaw`SELECT "id" FROM "Settings" WHERE "id" = 1 FOR UPDATE`
   return tx.settings.findUniqueOrThrow({ where: { id: 1 } })
 }

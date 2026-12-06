@@ -422,7 +422,7 @@ report "$Y" '{"messageId":"msg_mia_1"}'                        # 404 (her own)
 curl -s 'localhost:3000/api/dev/outbox?to=dev-owner-device' | jq '.entries | length'
 # → 0: Yoyo is not pushed about a client's report (ADR 0115)
 curl -s 'localhost:3000/api/dev/outbox?to=myhumblecoder@gmail.com' | jq -r '.entries[] | select(.kind == "email") | .key, .body'
-# → one entry, key report-email:<reportId>: "Nail Spa: a client reported a message (report <id>)", then
+# → one entry, key report-email:<reportId>: "Yo Candy Nails: a client reported a message (report <id>)", then
 #   Report, Message, "Reporter: client, Kara", Reason, Time (studio time and UTC), "Thread: /owner/threads/persona_l1".
 #   Never the message text. Yoyo's own report adds no email.
 ```

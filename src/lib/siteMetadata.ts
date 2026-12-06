@@ -1,10 +1,11 @@
 import type { Metadata } from 'next'
 
 /**
- * The app's public name (owner decision, 2026-12-05), used when Settings can't
- * be read. The schema default for Settings.studioName is still the working
- * name "Nail Spa" (schema changes are owner-approved only), so a fresh
- * production row is renamed in Settings at launch (architecture §8.5).
+ * The app's public name (owner decision, 2026-12-05): what a fresh Settings
+ * row is created with (settings.ts, SETTINGS_CREATE) and what the site shows
+ * when Settings can't be read. The schema's @default("Nail Spa") for
+ * Settings.studioName is the old working name, left only to avoid a schema
+ * edit; getSettings never relies on it.
  */
 export const DEFAULT_STUDIO_NAME = 'Yo Candy Nails'
 
