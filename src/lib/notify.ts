@@ -252,6 +252,13 @@ function owedChannels(stored: string): string[] {
 }
 
 /**
+ * `tickRetry: false`: store no payload, so the tick's sweep never resends
+ * this send; for a key the sweep would otherwise resend whose job already
+ * re-checks and retries it (the cron's decline, ADR 0117).
+ */
+export type NotifyOptions<E extends NotifyEvent> = { key: string; data: EventData[E]; tickRetry?: boolean }
+
+/**
  * Sends `event` to `to` at most once per channel per `key`. Keys name the
  * event, not the attempt (`noticeKey` in notices.ts): calling again with a key
  * that failed earlier sends only the channels it still owes.
@@ -259,7 +266,7 @@ function owedChannels(stored: string): string[] {
 export async function notify<E extends NotifyEvent>(
   to: Recipient,
   event: E,
-  opts: { key: string; data: EventData[E] }
+  opts: NotifyOptions<E>
 ): Promise<NotifyResult> {
   const spec = EVENTS[event] as EventSpec<EventData[E]>
   const { key, data } = opts
@@ -285,8 +292,10 @@ export async function notify<E extends NotifyEvent>(
   const message: PushMessage = { ...spec.push(studio, data), route: spec.route(data), collapseId: key }
   if (!isAppRoute(message.route)) throw new Error(`${event}: push route ${message.route} is not in the route table`)
 
-  // What the tick resends from if this attempt fails or its run dies (ADR 0117).
-  const payload: NoticePayload = { kind: 'notify', to, event, push: message, line }
+  // What the tick resends from if this attempt fails or its run dies (ADR
+  // 0117); claim() keeps it only for a key on the tick's allowlist.
+  const payload: NoticePayload | undefined =
+    opts.tickRetry === false ? undefined : { kind: 'notify', to, event, push: message, line }
   const notice = await claim(key, channels.join('+') as NoticeChannel, payload)
   if (!notice) return { status: 'skipped', reason: 'duplicate' }
 
@@ -345,7 +354,7 @@ async function deliver(notice: Notice, target: Target, line: string | null, mess
     return { status: 'sent', channels: delivered }
   }
   const error = errors.join('; ') || 'nothing owed'
-  await markFailed(notice.id, error, (undelivered.join('+') || undefined) as NoticeChannel | undefined)
+  await markFailed(notice, error, (undelivered.join('+') || undefined) as NoticeChannel | undefined)
   return { status: 'failed', channels: owed as Channel[], delivered, error }
 }
 
@@ -403,7 +412,7 @@ async function sendPushes(target: Target, message: PushMessage, errors: string[]
 /** notify() to the studio owner. Skipped while no owner exists yet. */
 export async function notifyOwner<E extends NotifyEvent>(
   event: E,
-  opts: { key: string; data: EventData[E] }
+  opts: NotifyOptions<E>
 ): Promise<NotifyResult> {
   const owner = await prisma.user.findFirst({ where: { role: 'OWNER' }, select: { id: true } })
   if (!owner) return { status: 'skipped', reason: 'no_recipient' }

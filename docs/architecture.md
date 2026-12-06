@@ -908,7 +908,7 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 | `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral push to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
 | `vouchAsks`: re-send each member ask still owed on a live request (the submit's `after()` was lost, or the send failed), to `ACTIVE` members only | any tick | `vouch-ask:<confirmationId>` |
 | `rateLimitCleanup`: delete `RateLimit` windows that started over 24 h ago (the longest window; `hit()` refuses a longer one) | any tick | — |
-| `noticeRetry` (last): resend, from its stored payload, each `failed` Notice with attempts left once 5 minutes have passed since its last attempt, and take back each Notice stuck `claimed` for over 10 minutes; up to 20 a tick ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md), §9) | any tick | the row's own key |
+| `noticeRetry` (last): resend, from its stored payload, each failed **inline** Notice on the allowlist with attempts left once 5 minutes have passed since its last attempt, and take back each Notice stuck `claimed` for over 10 minutes (a job-owned one is only marked failed, for its job). It never resends one older than 3 hours or no longer true (`noticeTruth.ts`; those are given up quietly), takes up to 20 a tick and stops taking more after 30 s ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md), §9) | any tick | the row's own key |
 
 Every move is a conditional update and every send a `Notice` key, so a second
 or overlapping tick moves and sends nothing twice; what another run already
@@ -930,10 +930,10 @@ re-running their due job, which calls `notify` again with the same key; that
 takes back only a `failed` row with attempts left. After a partial delivery
 the row's `channel` is narrowed to what did not get through (per ADR 0110 a
 notice owes its push and its in-app record, §9), so a retry sends only that ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
-Every claim also stores what it sends (`Notice.payload`), so `noticeRetry`
-resends any failed row, inline sends and the report email included, and takes
-back a row left `claimed` by a run that died; the attempt that spends a row's
-last try logs it once ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md), §9).
+An inline send's claim also stores what it sends (`Notice.payload`), so
+`noticeRetry` resends it while it is still true, and takes back a row left
+`claimed` by a run that died; the keys above stay their jobs' alone. The
+attempt that spends a row's last try logs it once ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md), §9).
 Two overlapping ticks therefore cannot double-notify anyone, and a crashed run
 is picked up instead of leaving silence. Immediate sends (booking confirmation,
 "X says she knows you", the new-member alert) go out inline in the request with a key too.
@@ -1272,10 +1272,29 @@ A claim stores the send's payload on its Notice row (`Notice.payload`): for
 `notify()` the recipient's user id, the event, the rendered push and the
 record line; for an email its `to`, `subject` and `text`. Never the address,
 which no push, line or email carries (a test renders every event with an
-address set and checks). The cron tick's `noticeRetry` job (§6.2) resends a
+address set and checks). Only inline sends on an allowlist keep a payload
+(`TICK_RESENT_EVENTS` in `notices.ts`): the booking notices to the client
+and to Yoyo, `owner-new-member`, `request-approved`, Yoyo's
+`request-declined`, `message` and `report-email`. Job-owned keys (reminder,
+briefing, unpaid nudge, request card, vouch ask, the cron's decline, sent
+with `tickRetry: false`) keep none and are left to their jobs, which
+re-check before sending. The cron tick's `noticeRetry` job (§6.2) resends a
 `failed` row with attempts left once 5 minutes have passed since its last
 attempt, and takes back a row `claimed` for over 10 minutes, counting the
-attempt its dead run lost. One conditional update (`retake` in
+attempt its dead run lost (a stuck row without a payload is only marked
+failed, for its job). **Only while it is still true:** before resending,
+`noticeTruth.ts` checks the event against current data. A confirmation
+needs the booking still `BOOKED` and unchanged; a change needs it `BOOKED`
+with this change the latest (`changeCount`); a cancellation needs it still
+`CANCELLED`; each of these needs the visit not yet started. The paused notice needs the
+no-show and the pause to stand; an approval needs the request `APPROVED` and
+the member `ACTIVE`; Yoyo's decline needs `DECLINED` and the requester still
+`PENDING`; a new member needs that member `ACTIVE`; a message needs the
+message to exist. The report email is always owed. Nothing older than 3 hours
+is resent. A notice that fails either test is given up quietly: spent,
+payload cleared, `lastError` the reason, one `console.info` with ids (a
+report email too old is given up loudly). The sweep stops taking rows after
+30 s of wall clock in one tick. One conditional update (`retake` in
 `notices.ts`) decides which run gets a row. The resend goes through the same
 code (`resendNotice`, `resendEmail`) under the same key, owing only what the
 row still owes, to the devices and thread the person has now; the words are

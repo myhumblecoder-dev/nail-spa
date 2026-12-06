@@ -97,8 +97,9 @@ export const noticeKey = {
   requestDeclined: (requestId: string) => `request-declined:${requestId}`,
   /** One per message, whichever side wrote it: ids are unique across the table (ADR 0093). */
   message: (messageId: string) => `message:${messageId}`,
-  /** A person reports a message at most once (ContentReport is unique on the pair, ADR 0113). */
-  messageReport: (messageId: string, reporterId: string) => `message-report:${messageId}:${reporterId}`,
+  // No `message-report` key: nothing has sent one since ADR 0115, and rows
+  // already keyed so stay valid (nothing reads a key back but the sweep's
+  // allowlist, which leaves them alone).
   /** The developer's email about a client's report (ADR 0114): one per report row. */
   reportEmail: (reportId: string) => `report-email:${reportId}`,
   /** "X says she knows you": one ask per confirmation, inline or from the cron (ADR 0098). */
@@ -135,7 +136,9 @@ function isUniqueViolation(error: unknown): boolean {
  * run crashed, and a missing notice beats a duplicate (ADR 0055).
  */
 export async function claim(key: string, channel: NoticeChannel, payload?: NoticePayload): Promise<Notice | null> {
-  const stored = payload ? { payload } : {}
+  // Only a key on the tick's allowlist keeps a payload: a row without one is
+  // never due for the sweep, so a job-owned notice is left to its job.
+  const stored = payload && tickResends(key) ? { payload } : {}
   try {
     return await prisma.notice.create({ data: { key, channel, status: 'claimed', ...stored } })
   } catch (error) {
@@ -181,35 +184,85 @@ function logGiveUp(row: Pick<Notice, 'id' | 'key' | 'channel' | 'attempts'>): vo
  * row is narrowed to them, so a retry sends only those and never repeats the
  * channel that worked (ADR 0075).
  */
-export async function markFailed(id: string, error: string, owed?: NoticeChannel): Promise<void> {
-  const row = await prisma.notice.update({
-    where: { id },
+export async function markFailed(
+  notice: Pick<Notice, 'id' | 'key' | 'channel' | 'attempts'>,
+  error: string,
+  owed?: NoticeChannel
+): Promise<void> {
+  // The row is this run's (claimed), so its attempt count is known: whether
+  // this is the last attempt is decided here, and the payload goes in the
+  // same update that spends it. Only this call sees it spent: logged once.
+  const spent = notice.attempts + 1 >= MAX_ATTEMPTS
+  await prisma.notice.update({
+    where: { id: notice.id },
     data: {
       status: 'failed',
       attempts: { increment: 1 },
       lastError: error.slice(0, ERROR_CHARS),
       ...(owed ? { channel: owed } : {}),
+      ...(spent ? { payload: Prisma.DbNull } : {}),
     },
   })
-  // The row is ours until this update, so only this call sees it spend its
-  // last attempt: the give-up is logged once.
-  if (row && row.attempts >= MAX_ATTEMPTS) {
-    await prisma.notice.update({ where: { id }, data: { payload: Prisma.DbNull } })
-    logGiveUp(row)
-  }
+  if (spent) logGiveUp({ ...notice, channel: owed ?? notice.channel, attempts: notice.attempts + 1 })
 }
 
 /**
- * Spends a claimed row at once, for a resend that can never work (its stored
- * payload can't be read), so it is neither left `claimed` nor tried again.
+ * Spends a claimed row at once, without sending: its payload can't be read
+ * (`loud`, a fault), or what it says is no longer true or too old (quiet:
+ * ADR 0117 gives a stale notice up by design, with ids and the reason only).
  */
-export async function markGivenUp(row: Pick<Notice, 'id' | 'key' | 'channel'>, reason: string): Promise<void> {
+export async function markGivenUp(
+  row: Pick<Notice, 'id' | 'key' | 'channel'>,
+  reason: string,
+  { loud }: { loud: boolean }
+): Promise<void> {
   await prisma.notice.update({
     where: { id: row.id },
     data: { status: 'failed', attempts: MAX_ATTEMPTS, lastError: reason.slice(0, ERROR_CHARS), payload: Prisma.DbNull },
   })
-  logGiveUp({ ...row, attempts: MAX_ATTEMPTS })
+  if (loud) logGiveUp({ ...row, attempts: MAX_ATTEMPTS })
+  else console.info(`[notices] not resending notice ${row.id} (${row.key}): ${reason}`)
 }
+
+/**
+ * The inline sends the tick may resend (ADR 0117), by the key's event: each
+ * has a "still true" check in noticeTruth.ts. Everything else is left to the
+ * job that owns its key, which re-checks before it sends (reminder,
+ * briefing, unpaid nudge, request card, vouch ask, the cron's decline), or is
+ * not a send at all (apple-revoke). An unknown key is never resent.
+ */
+export const TICK_RESENT_EVENTS = [
+  'booking-confirm',
+  'booking-change',
+  'booking-cancel',
+  'booking-paused',
+  'owner-new-booking',
+  'owner-booking-moved',
+  'owner-booking-cancelled',
+  'owner-new-member',
+  'request-approved',
+  'request-declined',
+  'message',
+  'report-email',
+] as const
+export type TickResentEvent = (typeof TICK_RESENT_EVENTS)[number]
+
+/** The event a key names (the part before its first `:`), and its ids. */
+export function parseKey(key: string): { event: string; ids: string[] } {
+  const [event, ...ids] = key.split(':')
+  return { event, ids }
+}
+
+export function tickResends(key: string): boolean {
+  return (TICK_RESENT_EVENTS as readonly string[]).includes(parseKey(key).event)
+}
+
+/**
+ * Nothing older than this is resent (ADR 0117), whatever it is. Three hours
+ * covers all three attempts at an hourly tick: a send that fails just inside
+ * one tick's backoff has its third try a little over two hours later.
+ */
+export const MAX_RESEND_AGE_MS = 3 * 60 * 60_000
 
 /**
  * Of `keys`, the ones a job still owes a send: no row yet (the send was lost

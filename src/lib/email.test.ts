@@ -38,14 +38,14 @@ describe('sendEmailOnce: one email per key, through the Notice ledger (ADR 0055,
   it("a refused send is marked failed with the provider's short error, so the same key can retry it", async () => {
     send.mockResolvedValue({ ok: false, error: 'validation_error' })
     expect(await sendEmailOnce('report-email:rep_1', MESSAGE)).toEqual({ status: 'failed', error: 'validation_error' })
-    expect(markFailed).toHaveBeenCalledWith('n1', 'email: validation_error')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1' }), 'email: validation_error')
     expect(markSent).not.toHaveBeenCalled()
   })
 
   it('a provider that throws is a failure in the ledger, not an exception', async () => {
     send.mockRejectedValue(new Error('boom'))
     expect(await sendEmailOnce('report-email:rep_1', MESSAGE)).toEqual({ status: 'failed', error: 'boom' })
-    expect(markFailed).toHaveBeenCalledWith('n1', 'email: boom')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1' }), 'email: boom')
   })
 })
 
@@ -63,6 +63,6 @@ describe('resendEmail: the tick resends a stored email under the same key (ADR 0
   it('a refused resend is another failed attempt in the ledger', async () => {
     send.mockResolvedValue({ ok: false, error: 'timeout' })
     expect(await resendEmail(row() as never, stored)).toEqual({ status: 'failed', error: 'timeout' })
-    expect(markFailed).toHaveBeenCalledWith('n1', 'email: timeout')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1' }), 'email: timeout')
   })
 })

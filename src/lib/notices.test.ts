@@ -10,6 +10,7 @@ import {
   noticeKey,
   owedKeys,
   readPayload,
+  tickResends,
   retake,
   retryable,
   tally,
@@ -122,9 +123,12 @@ describe('markSent / markFailed', () => {
     })
   })
 
+  // The row is the caller's (claimed), so its attempts are known: whether
+  // this attempt is the last is decided before the write, in one update.
+  const held = (attempts: number, extra: object = {}) => ({ ...row, channel: 'push', attempts, ...extra })
+
   it('markFailed records the attempt and the error, trimmed to fit a log line', async () => {
-    db.notice.update.mockResolvedValue({ ...row, status: 'failed', attempts: 1 } as never)
-    await markFailed('n1', 'x'.repeat(2000))
+    await markFailed(held(0), 'x'.repeat(2000))
 
     expect(db.notice.update).toHaveBeenCalledWith({
       where: { id: 'n1' },
@@ -133,8 +137,7 @@ describe('markSent / markFailed', () => {
   })
 
   it('markFailed narrows the channel to what is still owed after a partial delivery', async () => {
-    db.notice.update.mockResolvedValue({ ...row, status: 'failed', attempts: 1 } as never)
-    await markFailed('n1', 'push: boom', 'push')
+    await markFailed(held(0), 'push: boom', 'push')
 
     expect(db.notice.update).toHaveBeenCalledWith({
       where: { id: 'n1' },
@@ -143,18 +146,25 @@ describe('markSent / markFailed', () => {
   })
 
   it('markFailed with attempts left keeps the payload and logs no give-up', async () => {
-    db.notice.update.mockResolvedValue({ ...row, status: 'failed', attempts: MAX_ATTEMPTS - 1 } as never)
-    await markFailed('n1', 'push: boom')
+    await markFailed(held(MAX_ATTEMPTS - 2), 'push: boom')
 
     expect(db.notice.update).toHaveBeenCalledTimes(1)
     expect(errorLog).not.toHaveBeenCalled()
   })
 
-  it('the last failed attempt gives up loudly, once: ids and the event only, and the payload is dropped', async () => {
-    db.notice.update.mockResolvedValue({ ...row, channel: 'push', status: 'failed', attempts: MAX_ATTEMPTS } as never)
-    await markFailed('n1', 'push: BadDeviceToken secret-ish detail')
+  it('the last failed attempt drops the payload in the same single update, and gives up loudly once', async () => {
+    await markFailed(held(MAX_ATTEMPTS - 1), 'push: BadDeviceToken secret-ish detail')
 
-    expect(db.notice.update).toHaveBeenLastCalledWith({ where: { id: 'n1' }, data: { payload: Prisma.DbNull } })
+    expect(db.notice.update).toHaveBeenCalledTimes(1)
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: {
+        status: 'failed',
+        attempts: { increment: 1 },
+        lastError: 'push: BadDeviceToken secret-ish detail',
+        payload: Prisma.DbNull,
+      },
+    })
     expect(errorLog).toHaveBeenCalledTimes(1)
     const line = String(errorLog.mock.calls[0][0])
     expect(line).toBe('[notices] gave up on notice n1 (booking-confirm:b1, push) after 3 attempts')
@@ -162,8 +172,7 @@ describe('markSent / markFailed', () => {
   })
 
   it('a report email given up says so in words that are easy to search for', async () => {
-    db.notice.update.mockResolvedValue({ id: 'n9', key: 'report-email:rep_1', channel: 'email', status: 'failed', attempts: MAX_ATTEMPTS } as never)
-    await markFailed('n9', 'email: timeout')
+    await markFailed({ id: 'n9', key: 'report-email:rep_1', channel: 'email', attempts: MAX_ATTEMPTS - 1 }, 'email: timeout')
 
     expect(String(errorLog.mock.calls[0][0])).toBe(
       '[notices] REPORT EMAIL GIVEN UP: notice n9 (report-email:rep_1) after 3 attempts; read the report in the database'
@@ -172,8 +181,8 @@ describe('markSent / markFailed', () => {
 })
 
 describe('markGivenUp', () => {
-  it('spends the row at once, drops its payload and logs the give-up once', async () => {
-    await markGivenUp({ ...row, attempts: 1 } as never, 'payload unreadable')
+  it('loud: spends the row at once, drops its payload and logs the give-up once', async () => {
+    await markGivenUp({ ...row, attempts: 1 } as never, 'payload unreadable', { loud: true })
 
     expect(db.notice.update).toHaveBeenCalledWith({
       where: { id: 'n1' },
@@ -181,6 +190,64 @@ describe('markGivenUp', () => {
     })
     expect(errorLog).toHaveBeenCalledTimes(1)
     expect(String(errorLog.mock.calls[0][0])).toContain('gave up on notice n1 (booking-confirm:b1, record)')
+  })
+
+  it('quiet: a notice no longer true is spent with ids and the reason only, never the loud line', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    await markGivenUp({ ...row, attempts: 1 } as never, 'stale: booking cancelled', { loud: false })
+
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { status: 'failed', attempts: MAX_ATTEMPTS, lastError: 'stale: booking cancelled', payload: Prisma.DbNull },
+    })
+    expect(errorLog).not.toHaveBeenCalled()
+    expect(String(info.mock.calls[0][0])).toBe(
+      '[notices] not resending notice n1 (booking-confirm:b1): stale: booking cancelled'
+    )
+  })
+})
+
+describe('tickResends: the allowlist of keys the tick may resend (ADR 0117)', () => {
+  it.each([
+    'booking-confirm:b1',
+    'booking-change:b1:2',
+    'booking-cancel:b1',
+    'booking-paused:b1',
+    'owner-new-booking:b1',
+    'owner-booking-moved:b1:2',
+    'owner-booking-cancelled:b1',
+    'owner-new-member:i1',
+    'request-approved:r1',
+    'request-declined:r1',
+    'message:m1',
+    'report-email:rep_1',
+  ])('%s: an inline send, resent by the tick', (key) => {
+    expect(tickResends(key)).toBe(true)
+  })
+
+  // Their jobs re-check and resend them; the tick never touches them.
+  it.each([
+    'reminder:b1:2026-12-04',
+    'briefing:2026-12-04',
+    'unpaid:2026-12-04',
+    'request-card:r1',
+    'vouch-ask:c1',
+    'apple-revoke:u1',
+    'message-report:m1:u1',
+    'retry-1',
+    'dbtest-1:booking-confirm:b1',
+  ])('%s: never resent by the tick', (key) => {
+    expect(tickResends(key)).toBe(false)
+  })
+
+  it('claim stores no payload for a key the tick never resends, so the row is never due', async () => {
+    db.notice.create.mockResolvedValue(row as never)
+
+    await claim('reminder:b1:2026-12-04', 'record+push', payload)
+
+    expect(db.notice.create).toHaveBeenCalledWith({
+      data: { key: 'reminder:b1:2026-12-04', channel: 'record+push', status: 'claimed' },
+    })
   })
 })
 
@@ -313,6 +380,28 @@ describe('retryable', () => {
 })
 
 describe('noticeKey', () => {
+  // Every key is also the push's apns-collapse-id, which APNs caps at 64 bytes
+  // (apns.ts drops a longer one rather than fail the send).
+  it('every key fits in 64 bytes with cuid-length ids', () => {
+    const id = 'c'.repeat(25)
+    const date = '2026-12-04'
+    const build = (name: string, fn: (...a: never[]) => string): string => {
+      const f = fn as (...a: unknown[]) => string
+      if (name === 'reminder') return f(id, date)
+      if (name === 'briefing' || name === 'unpaid') return f(date)
+      return f.length > 1 ? f(id, 9999) : f(id)
+    }
+    const entries = Object.entries(noticeKey)
+    expect(entries.length).toBeGreaterThan(15)
+    for (const [name, fn] of entries) {
+      expect(Buffer.byteLength(build(name, fn), 'utf8'), name).toBeLessThanOrEqual(64)
+    }
+  })
+
+  it('has no message-report key: nothing sends it since ADR 0115', () => {
+    expect(Object.hasOwn(noticeKey, 'messageReport')).toBe(false)
+  })
+
   it('names the event, not the attempt', () => {
     expect(noticeKey.bookingConfirm('b1')).toBe('booking-confirm:b1')
     expect(noticeKey.briefing('2026-12-04')).toBe('briefing:2026-12-04')
@@ -324,7 +413,6 @@ describe('noticeKey', () => {
 
   it('a message is sent once, whichever side wrote it (ADR 0093)', () => {
     expect(noticeKey.message('msg_1')).toBe('message:msg_1')
-    expect(noticeKey.messageReport('msg_1', 'u1')).toBe('message-report:msg_1:u1')
     expect(noticeKey.reportEmail('rep_1')).toBe('report-email:rep_1')
   })
 

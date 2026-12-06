@@ -520,15 +520,19 @@ minimum-notice rule in v1.
 
 ### A failed send, retried by the tick
 
-Every tick ends with `noticeRetry` (ADR 0117): it resends a `failed` Notice
-from its stored payload once 5 minutes have passed since its last attempt,
-and takes back one stuck in `claimed` for over 10 minutes. The row's
-`updatedAt` is wall-clock time and the tick compares it with the dev clock, so
-moving the clock forward makes a row due at once. Two fakes fail on purpose:
-the push token `fa11` × 16 (`FAKE_PUSH_FAILING_TOKEN`) fails every send and
-stays registered, and `FAKE_EMAIL_FAIL=1` in `.env.local` makes the fake
-email refuse every send (`next dev` reloads the file on save; take the line
-out to let it through again).
+Every tick ends with `noticeRetry` (ADR 0117). It resends a failed **inline**
+notice (booking notices, a new member, a request decision, a message, the
+report email) from its stored payload once 5 minutes have passed since its
+last attempt, if what it says is still true and it is under 3 hours old.
+It takes back one stuck in `claimed` for over 10 minutes. Job-owned notices
+(reminder, briefing, unpaid nudge, request card, member ask, the cron's
+decline) are left to their jobs. The row's `updatedAt` is wall-clock time and
+the tick compares it with the dev clock, so moving the clock forward makes a
+row due at once. Two fakes fail on purpose: the push token `fa11` × 16
+(`FAKE_PUSH_FAILING_TOKEN`) fails every send and stays registered, and
+`FAKE_EMAIL_FAIL=1` in `.env.local` makes the fake email refuse every send
+(`next dev` reloads the file on save; take the line out to let it through
+again).
 
 ```bash
 B=localhost:3000; J='content-type: application/json'
@@ -536,12 +540,13 @@ FAIL=$(printf 'fa11%.0s' {1..16}); GOOD=$(printf 'ab%.0s' {1..32})
 KARA=$(curl -s -X POST $B/api/dev/signin -H "$J" -d '{"persona":"persona_l1"}' | jq -r .token)
 tick() { curl -s -H "Authorization: Bearer dev-cron-secret" $B/api/cron/tick | jq -c .jobs.noticeRetry; }
 later() { curl -s -X POST $B/api/dev/clock -H "$J" -d "{\"now\":\"$(date -u -v+${1}M +%Y-%m-%dT%H:%M:%SZ)\"}"; }
+dev() { curl -s -X POST $B/api/dev/notify -H "$J" -d "$1" | jq -c '{status, error}'; }
 
-# Kara's only device fails: the push fails, and the row keeps what to resend.
+# Kara's only device fails. The key is a real event: Yoyo's seeded message
+# msg_kara_4 (a "message" notice holds while the message exists).
 curl -s -X POST $B/api/v1/devices -H "$J" -H "authorization: Bearer $KARA" -d "{\"token\":\"$FAIL\",\"apnsEnv\":\"sandbox\"}"
-curl -s -X POST $B/api/dev/notify -H "$J" \
-  -d '{"to":"persona_l1","event":"message_from_owner","key":"retry-1","data":{"text":"Hi Kara"}}'
-# → {"status":"failed",…,"error":"push: fake_failure"}; Notice retry-1: failed, attempts 1, payload set
+dev '{"to":"persona_l1","event":"message_from_owner","key":"message:msg_kara_4","data":{"text":"Hi Kara"}}'
+# → {"status":"failed","error":"push: fake_failure"}; the Notice row: failed, attempts 1, payload set
 tick              # → {"sent":0,…}: still inside the 5-minute backoff
 
 # Her phone registers a working token; five minutes on, the tick resends it.
@@ -551,11 +556,26 @@ later 6; tick     # → {"sent":1,…}; /dev/outbox has "Yoyo: Hi Kara" to $GOOD
 tick              # → {"sent":0,…}: nothing twice
 ```
 
-To see a give-up, keep only the failing token, send under a new key and tick
-twice more with the clock 6 and 12 minutes on: `{"failed":1}` each time,
-`attempts` reaches 3, the payload is cleared, and the server log has one
-`[notices] gave up on notice <id> (<key>, push) after 3 attempts`. Later ticks
-leave it alone.
+**A notice no longer true is not resent.** With the failing token back as
+Kara's only device, send a change Kara's booking never had (the seeded
+`bk_kara_tomorrow` has had no changes, so change 1 is not its latest), move
+the clock on and tick:
+
+```bash
+dev '{"to":"persona_l1","event":"booking_changed","key":"booking-change:bk_kara_tomorrow:1","data":{"bookingId":"bk_kara_tomorrow","date":"2027-01-01","startMinute":600}}'
+later 12; tick    # → {"sent":0,"skipped":1,…}: given up quietly, no push
+# The row: failed, attempts 3, payload null, lastError "stale: booking changed again since";
+# the server log has "[notices] not resending notice <id> (booking-change:bk_kara_tomorrow:1): stale: …"
+```
+
+A real reminder that failed is never touched by `noticeRetry` (no payload is
+stored for it); the `reminders` job re-checks and resends it while it is due.
+
+To see a give-up, keep only the failing token, send under another real key
+(`message:msg_kara_2`) and tick twice more with the clock 6 and 12 minutes on:
+`{"failed":1}` each time, `attempts` reaches 3, the payload is cleared, and
+the server log has one `[notices] gave up on notice <id> (<key>, push) after 3 attempts`.
+Later ticks leave it alone.
 
 The report email works the same way: with `FAKE_EMAIL_FAIL=1`, report one of
 Yoyo's messages as Kara (`POST /api/v1/reports`, §3; still `200 {ok:true}`,
@@ -567,9 +587,10 @@ outbox. Left failing, the third attempt logs
 
 A row stuck in `claimed` (its function died between the claim and the
 outcome) is picked up once the clock is more than 10 minutes past its last
-write: insert one with `psql` (`status 'claimed'`, a `payload` like the one
-`retry-1` stored), move the clock 11 minutes on and tick. It is sent, with
-`attempts` 2 (the lost attempt counts) and `lastError` cleared.
+write: insert one with `psql` (`status 'claimed'`, a real allowlisted key such
+as `message:msg_kara_1`, and a `payload` like the one `message:msg_kara_4`
+stored), move the clock 11 minutes on and tick. It is sent, with `attempts` 2
+(the lost attempt counts) and `lastError` cleared.
 
 Reset the clock when done: `curl -s -X POST $B/api/dev/clock -H "$J" -d '{"reset":true}'`
 (`later` uses macOS `date -v`; on Linux, `date -u -d "+6 min" …`).

@@ -1201,7 +1201,8 @@ describe('runRequestDeadlines', () => {
       data: { status: 'DECLINED' },
     })
     expect(update.data).not.toHaveProperty('decidedAt')
-    expect(mockNotify).toHaveBeenCalledWith('u_f', 'request_declined', { key: 'request-declined:req_f', data: {} })
+    // The cron's decline is its job's to resend, never the tick sweep's (ADR 0117).
+    expect(mockNotify).toHaveBeenCalledWith('u_f', 'request_declined', { key: 'request-declined:req_f', data: {}, tickRetry: false })
   })
 
   it('FILTERED declined by another tick first: no second text', async () => {
@@ -1236,7 +1237,7 @@ describe('runRequestDeadlines', () => {
       requester: { status: 'PENDING' },
     })
     expect(mockNotify).toHaveBeenCalledTimes(1)
-    expect(mockNotify).toHaveBeenCalledWith('u_a', 'request_declined', { key: 'request-declined:req_a', data: {} })
+    expect(mockNotify).toHaveBeenCalledWith('u_a', 'request_declined', { key: 'request-declined:req_a', data: {}, tickRetry: false })
   })
 
   it('a send that throws is counted failed and the rest still run', async () => {

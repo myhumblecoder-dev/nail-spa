@@ -176,7 +176,7 @@ describe('notify: the in-app record (ADR 0110, Q7)', () => {
     const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
 
     expect(result).toMatchObject({ status: 'failed', delivered: ['push'], error: 'record: connection reset' })
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'record: connection reset', 'record')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'record: connection reset', 'record')
   })
 
   it.each([
@@ -311,7 +311,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
       delivered: ['record'],
       error: 'push: BadDeviceToken',
     })
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: BadDeviceToken', 'push')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: BadDeviceToken', 'push')
   })
 
   it('a retry owing only the push sends the push, and writes no second line', async () => {
@@ -333,7 +333,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
 
     expect(result.status).toBe('failed')
     expect(db.message.create).not.toHaveBeenCalled()
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: no longer reachable', 'push')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: no longer reachable', 'push')
   })
 
   // A Notice row from before ADR 0110 may still owe `sms`. Re-claimed, the
@@ -379,7 +379,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
 
     expect(result).toMatchObject({ status: 'failed', delivered: [] })
     expect(markSent).not.toHaveBeenCalled()
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'fax: no longer reachable', 'fax')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'fax: no longer reachable', 'fax')
   })
 
   it('a provider that throws is a failed send, not a crash that strands the claim', async () => {
@@ -388,7 +388,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
     const result = await cancel()
 
     expect(result.status).toBe('failed')
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: socket hang up', 'push')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: socket hang up', 'push')
   })
 
   it('drops a device token APNs says is gone', async () => {
@@ -667,6 +667,14 @@ describe('notify: what a row stores for a resend (ADR 0117)', () => {
     })
   })
 
+  it('tickRetry: false stores no payload, so only the job that owns the key resends it', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, status: 'PENDING', deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'request_declined', { key: 'request-declined:r1', data: {}, tickRetry: false })
+
+    expect(claim).toHaveBeenCalledWith('request-declined:r1', 'push', undefined)
+  })
+
   it('every push carries its notice key as the collapse id, so a resend after a lost outcome shows once', async () => {
     db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
 
@@ -729,7 +737,7 @@ describe('resendNotice: the tick resends from the stored payload (ADR 0117)', ()
 
     expect(result.status).toBe('failed')
     expect(sendPush).not.toHaveBeenCalled()
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: no longer reachable', 'push')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: no longer reachable', 'push')
   })
 
   it('a client no longer active gets no line, even if the row owes one', async () => {

@@ -609,7 +609,8 @@ async function send(t: NoticeTally, what: string, id: string, sendIt: () => Prom
 }
 
 const declineNotice = (requesterId: string, requestId: string) =>
-  notify(requesterId, 'request_declined', { key: noticeKey.requestDeclined(requestId), data: {} })
+  // Its job resends it while owed, so the tick's sweep leaves it alone (ADR 0117).
+  notify(requesterId, 'request_declined', { key: noticeKey.requestDeclined(requestId), data: {}, tickRetry: false })
 
 /**
  * The `requestDeadlines` job:

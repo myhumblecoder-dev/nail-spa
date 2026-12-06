@@ -46,6 +46,6 @@ async function deliver(notice: Notice, message: Email): Promise<EmailSendResult>
   } catch (thrown) {
     error = thrown instanceof Error ? thrown.message : String(thrown)
   }
-  await markFailed(notice.id, `email: ${error}`)
+  await markFailed(notice, `email: ${error}`)
   return { status: 'failed', error }
 }
