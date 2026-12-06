@@ -44,8 +44,9 @@ const kara = {
   status: 'ACTIVE',
   name: 'Kara Lee',
   isDemo: false,
-  accounts: [{ provider: 'apple' }],
+  accounts: [{ provider: 'apple', providerAccountId: '001234.kara.0042' }],
 }
+const KARA_SUB = '001234.kara.0042'
 
 let committed: boolean
 let afterCommit: string[]
@@ -184,17 +185,27 @@ describe('deleteAccount and the Apple revoke (review of PR #132)', () => {
     expect(db.notice.create).not.toHaveBeenCalled()
   })
 
+  it('hands back her Apple sub, read before the Account row is deleted, so the revoke can check the code is hers (#175)', async () => {
+    await expect(deleteAccount('persona_l1', AT)).resolves.toMatchObject({ ok: true, appleSub: KARA_SUB })
+    expect(db.user.findUnique.mock.calls[0][0]).toMatchObject({
+      select: { accounts: { select: { provider: true, providerAccountId: true } } },
+    })
+    expect(revoke).not.toHaveBeenCalled()
+    expect(db.notice.create).not.toHaveBeenCalled()
+  })
+
   it('no revoke is due for someone with no Apple sign-in', async () => {
-    db.user.findUnique.mockResolvedValue({ ...kara, accounts: [{ provider: 'google' }] } as never)
-    await expect(deleteAccount('persona_l1', AT)).resolves.toMatchObject({ ok: true, appleRevokeDue: false })
+    db.user.findUnique.mockResolvedValue({ ...kara, accounts: [{ provider: 'google', providerAccountId: 'g-1' }] } as never)
+    await expect(deleteAccount('persona_l1', AT)).resolves.toMatchObject({ ok: true, appleRevokeDue: false, appleSub: null })
   })
 })
 
 describe('revokeAppleTokens (ADR 0041, 0105)', () => {
   it('revokes with the fresh authorization code and records it as sent', async () => {
-    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('revoked')
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123', KARA_SUB)).resolves.toBe('revoked')
 
-    expect(revoke).toHaveBeenCalledWith('c-123', AT)
+    // With her Apple sub: the provider revokes only a grant that is hers (#175).
+    expect(revoke).toHaveBeenCalledWith('c-123', AT, KARA_SUB)
     expect(db.notice.create).toHaveBeenCalledWith({
       data: { key: 'apple-revoke:persona_l1', channel: 'apple', status: 'sent', attempts: 1, sentAt: AT, lastError: null },
     })
@@ -203,7 +214,7 @@ describe('revokeAppleTokens (ADR 0041, 0105)', () => {
   it('records a failure with its code, as spent: the code is single-use, so it must never look retryable', async () => {
     revoke.mockResolvedValue({ ok: false, error: 'token_invalid_grant' })
 
-    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('failed')
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123', KARA_SUB)).resolves.toBe('failed')
     expect(db.notice.create).toHaveBeenCalledWith({
       data: {
         key: 'apple-revoke:persona_l1',
@@ -216,20 +227,39 @@ describe('revokeAppleTokens (ADR 0041, 0105)', () => {
     })
   })
 
+  it.each(['sub_mismatch', 'id_token_missing', 'id_token_invalid'])(
+    'a code that is not provably hers (%s) is recorded where no_code is, as failed and spent; the deletion already stands (#175)',
+    async (error) => {
+      revoke.mockResolvedValue({ ok: false, error })
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      await expect(revokeAppleTokens('persona_l1', AT, 'c-123', KARA_SUB)).resolves.toBe('failed')
+      expect(db.notice.create).toHaveBeenCalledWith({
+        data: { key: 'apple-revoke:persona_l1', channel: 'apple', status: 'failed', attempts: MAX_ATTEMPTS, sentAt: null, lastError: error },
+      })
+      // The log names the outcome only: never the sub, the code or a token.
+      const lines = logged.mock.calls.flat().map(String).join('\n')
+      expect(lines).toContain(error)
+      expect(lines).not.toContain(KARA_SUB)
+      expect(lines).not.toContain('c-123')
+      logged.mockRestore()
+    }
+  )
+
   it('a revoke that throws is recorded as failed too', async () => {
     revoke.mockRejectedValue(new Error('boom'))
-    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('failed')
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123', KARA_SUB)).resolves.toBe('failed')
     expect(db.notice.create.mock.calls[0][0]).toMatchObject({ data: { status: 'failed', lastError: 'error' } })
   })
 
   it('no code (the website, best effort) is recorded as failed no_code, without calling Apple', async () => {
-    await expect(revokeAppleTokens('persona_l1', AT, null)).resolves.toBe('failed')
+    await expect(revokeAppleTokens('persona_l1', AT, null, KARA_SUB)).resolves.toBe('failed')
     expect(revoke).not.toHaveBeenCalled()
     expect(db.notice.create.mock.calls[0][0]).toMatchObject({ data: { status: 'failed', lastError: 'no_code' } })
   })
 
   it('a ledger write that fails is logged, never thrown (it runs in after())', async () => {
     db.notice.create.mockRejectedValue(new Error('db hiccup'))
-    await expect(revokeAppleTokens('persona_l1', AT, 'c-123')).resolves.toBe('revoked')
+    await expect(revokeAppleTokens('persona_l1', AT, 'c-123', KARA_SUB)).resolves.toBe('revoked')
   })
 })

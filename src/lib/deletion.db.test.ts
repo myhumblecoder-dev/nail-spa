@@ -28,7 +28,7 @@ const { authenticate, hashToken } = await import('@/lib/apiAuth')
 const { signInWithIdentity } = await import('@/lib/signIn')
 const { bootstrapOwner } = await import('@/lib/ownerBootstrap')
 const { deleteAccount, revokeAppleTokens, TOMBSTONE } = await import('./deletion')
-const { retryable } = await import('./notices')
+const { MAX_ATTEMPTS, retryable } = await import('./notices')
 const { renameAccount } = await import('./account')
 const { postClientMessage } = await import('./messages')
 const { registerDeviceToken } = await import('./devices')
@@ -41,7 +41,8 @@ const mia = `${RUN}-mia`
 const other = `${RUN}-other`
 const requester = `${RUN}-requester`
 const racer = `${RUN}-racer`
-const users = [inviter, kara, mia, other, requester, racer]
+const switcher = `${RUN}-switcher`
+const users = [inviter, kara, mia, other, requester, racer, switcher]
 // Per-run numbers in the 555 fiction range, so nothing real is texted and runs don't collide.
 const stamp = String(Date.now()).slice(-6)
 const karaPhone = `+1555${stamp}1`
@@ -66,7 +67,7 @@ async function cleanup() {
   const entries = candidatesFor({ emails: [`${RUN}@example.com`] })
   await prisma.blockedIdentity.deleteMany({ where: { OR: entries.map(({ kind, valueHmac }) => ({ kind, valueHmac })) } })
   await prisma.user.deleteMany({ where: { id: { in: createdUsers } } })
-  await prisma.user.deleteMany({ where: { id: { in: [mia, other, requester, racer] } } })
+  await prisma.user.deleteMany({ where: { id: { in: [mia, other, requester, racer, switcher] } } })
   await prisma.user.deleteMany({ where: { id: kara } })
   await prisma.user.deleteMany({ where: { id: inviter } })
 }
@@ -107,6 +108,17 @@ beforeAll(async () => {
   await prisma.user.create({ data: { id: mia, name: 'DB Mia', depth: 2, joinedVia: 'INVITE', invitedById: kara, ...admitted } })
   await prisma.user.create({ data: { id: other, name: 'DB Other', depth: 1, joinedVia: 'INVITE', ...admitted } })
   await prisma.user.create({ data: { id: racer, name: 'DB Racer', depth: 1, joinedVia: 'INVITE', ...admitted } })
+  // Signed up with one Apple ID; her phone is on another by the time she deletes (#175).
+  await prisma.user.create({
+    data: {
+      id: switcher,
+      name: 'DB Switcher',
+      depth: 1,
+      joinedVia: 'INVITE',
+      ...admitted,
+      accounts: { create: { provider: 'apple', providerAccountId: `${RUN}-switcher-sub` } },
+    },
+  })
   // A requester who named Kara, and whom Kara vouched for with a note.
   await prisma.user.create({
     data: {
@@ -171,9 +183,9 @@ describe('deleteAccount (Postgres)', () => {
     expect(await signedIn()).not.toBeNull()
 
     const result = await deleteAccount(kara, now())
-    expect(result).toEqual({ ok: true, cancelled: [{ id: booked.booking.id, date: freeDay }], appleRevokeDue: true })
+    expect(result).toEqual({ ok: true, cancelled: [{ id: booked.booking.id, date: freeDay }], appleRevokeDue: true, appleSub })
     // The route runs this in after(), once the answer is sent.
-    expect(await revokeAppleTokens(kara, now(), 'c-123')).toBe('revoked')
+    expect(await revokeAppleTokens(kara, now(), 'c-123', appleSub)).toBe('revoked')
 
     const tomb = await prisma.user.findUniqueOrThrow({ where: { id: kara } })
     expect(tomb).toMatchObject({
@@ -294,10 +306,25 @@ describe('deleteAccount (Postgres)', () => {
   })
 
   it('a failed Apple revoke stays failed in the ledger but is never offered for retry: the code is single-use', async () => {
-    expect(await revokeAppleTokens(racer, now(), 'fail')).toBe('failed')
+    expect(await revokeAppleTokens(racer, now(), 'fail', `${RUN}-racer-sub`)).toBe('failed')
     const row = await prisma.notice.findUniqueOrThrow({ where: { key: `apple-revoke:${racer}` } })
     expect(row).toMatchObject({ status: 'failed', lastError: 'token_invalid_grant' })
     expect((await retryable()).map((n) => n.key)).not.toContain(`apple-revoke:${racer}`)
+  })
+
+  it("a code from another Apple ID revokes nothing and is recorded as sub_mismatch, spent; she is deleted all the same (#175)", async () => {
+    const deleted = await deleteAccount(switcher, now())
+    expect(deleted).toMatchObject({ ok: true, appleRevokeDue: true, appleSub: `${RUN}-switcher-sub` })
+    if (!deleted.ok || !deleted.appleSub) throw new Error('expected an Apple deletion')
+
+    // The fake reads this code as one Apple issued to a different Apple ID.
+    expect(await revokeAppleTokens(switcher, now(), 'other-apple-id', deleted.appleSub)).toBe('failed')
+
+    const row = await prisma.notice.findUniqueOrThrow({ where: { key: `apple-revoke:${switcher}` } })
+    expect(row).toMatchObject({ channel: 'apple', status: 'failed', lastError: 'sub_mismatch', attempts: MAX_ATTEMPTS, sentAt: null })
+    expect((await retryable()).map((n) => n.key)).not.toContain(`apple-revoke:${switcher}`)
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: switcher } })).toMatchObject({ status: 'DELETED', name: null })
+    expect(await prisma.account.count({ where: { userId: switcher } })).toBe(0)
   })
 })
 

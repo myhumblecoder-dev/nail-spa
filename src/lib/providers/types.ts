@@ -30,11 +30,16 @@ export type AppleRevokeResult = { ok: boolean; error?: string }
 
 /**
  * Sign in with Apple token revocation on account deletion (ADR 0041): the
- * app's fresh `authorizationCode` is exchanged and its token revoked. Never
- * throws: a failure is the caller's to record, and never blocks deletion.
+ * app's fresh `authorizationCode` is exchanged and its token revoked, but only
+ * if the exchanged `id_token`'s `sub` is `expectedSub`, the Apple sub on the
+ * account being deleted (#175). A code from another Apple ID (the phone has
+ * switched since sign-up) is `sub_mismatch` and that grant is left alone; an
+ * answer with no `id_token`, or one that can't be read, is `id_token_missing`
+ * / `id_token_invalid`, also not revoked. Never throws: a failure is the
+ * caller's to record, and never blocks deletion.
  */
 export interface AppleRevokeProvider {
-  revoke(authorizationCode: string, now: Date): Promise<AppleRevokeResult>
+  revoke(authorizationCode: string, now: Date, expectedSub: string): Promise<AppleRevokeResult>
 }
 
 /**

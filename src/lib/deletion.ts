@@ -35,8 +35,12 @@ export const TOMBSTONE = {
   smsOptedOutAt: null,
 } as const
 
-/** `appleRevokeDue`: the person signed in with Apple, so the route runs revokeAppleTokens after answering. */
-export type Deleted = { ok: true; cancelled: { id: string; date: string }[]; appleRevokeDue: boolean }
+/**
+ * `appleRevokeDue`: the person signed in with Apple, so the route runs
+ * revokeAppleTokens after answering, with `appleSub`, their Account's Apple
+ * sub (read here: the Account row is gone once the transaction commits).
+ */
+export type Deleted = { ok: true; cancelled: { id: string; date: string }[]; appleRevokeDue: boolean; appleSub: string | null }
 export type DeleteRefused = { ok: false; status: 400 | 404; error: 'owner_cannot_delete' | 'not_found'; message: string }
 
 const notFound = (): DeleteRefused => ({ ok: false, status: 404, error: 'not_found', message: "We couldn't find that account." })
@@ -63,7 +67,7 @@ export async function deleteAccount(userId: string, now: Date): Promise<Deleted 
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`
       const user = await tx.user.findUnique({
         where: { id: userId },
-        select: { id: true, role: true, status: true, name: true, isDemo: true, accounts: { select: { provider: true } } },
+        select: { id: true, role: true, status: true, name: true, isDemo: true, accounts: { select: { provider: true, providerAccountId: true } } },
       })
       if (!user || user.status === 'DELETED') return notFound()
       if (user.role === 'OWNER') return ownerRefused()
@@ -91,7 +95,9 @@ export async function deleteAccount(userId: string, now: Date): Promise<Deleted 
         ok: true as const,
         cancelled,
         name: user.name,
-        hadApple: user.accounts.some((a) => a.provider === 'apple'),
+        // One Apple Account per user: sign-in creates the user with it and
+        // nothing links a second.
+        appleSub: user.accounts.find((a) => a.provider === 'apple')?.providerAccountId ?? null,
       }
     },
     { timeout: 15_000, maxWait: 15_000 }
@@ -110,7 +116,7 @@ export async function deleteAccount(userId: string, now: Date): Promise<Deleted 
     }
   }
 
-  return { ok: true, cancelled: result.cancelled, appleRevokeDue: result.hadApple }
+  return { ok: true, cancelled: result.cancelled, appleRevokeDue: result.appleSub !== null, appleSub: result.appleSub }
 }
 
 /**
@@ -121,14 +127,25 @@ export async function deleteAccount(userId: string, now: Date): Promise<Deleted 
  * (`apple-revoke:<userId>`) with an error code only; a failure is written as
  * spent (attempts = MAX_ATTEMPTS), so it stays visible but is never offered
  * for a retry that could not work (ADR 0105).
+ *
+ * `appleSub` is the deleted account's Apple sub: the provider revokes only if
+ * the code's id_token names it, else records `sub_mismatch` (or
+ * `id_token_missing` / `id_token_invalid`) and leaves that grant alone, so a
+ * phone that switched Apple IDs never revokes someone else's (#175). Neither
+ * sub is logged or stored.
  */
-export async function revokeAppleTokens(userId: string, now: Date, code: string | null | undefined): Promise<'revoked' | 'failed'> {
+export async function revokeAppleTokens(
+  userId: string,
+  now: Date,
+  code: string | null | undefined,
+  appleSub: string
+): Promise<'revoked' | 'failed'> {
   let outcome: { ok: boolean; error?: string }
   if (!code) {
     outcome = { ok: false, error: 'no_code' }
   } else {
     try {
-      outcome = await getProviders().appleRevoke.revoke(code, now)
+      outcome = await getProviders().appleRevoke.revoke(code, now, appleSub)
     } catch {
       outcome = { ok: false, error: 'error' }
     }
