@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { studioMetadata } from './siteMetadata'
+import { DEFAULT_STUDIO_NAME, studioMetadata } from './siteMetadata'
+
+describe('DEFAULT_STUDIO_NAME', () => {
+  // The public name (owner decision, 2026-12-05): what the site shows when
+  // Settings can't be read.
+  it('is the public name, Yo Candy Nails', () => {
+    expect(DEFAULT_STUDIO_NAME).toBe('Yo Candy Nails')
+  })
+})
 
 describe('studioMetadata', () => {
   it('titles every page with the studio name from Settings', () => {

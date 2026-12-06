@@ -55,7 +55,7 @@ const JAMIE = 'seed_requester_jamie'
 const SEEDED_USERS = [...Object.values(P), JAMIE]
 const SEEDED_REQUESTS = ['req_priya', 'req_jamie']
 
-const STUDIO_TERMS = `Nail Spa studio terms (v1)
+const STUDIO_TERMS = `Yo Candy Nails studio terms (v1)
 
 - Visits are by appointment only, one client per day.
 - Please cancel or change in the app by the evening before.
@@ -89,7 +89,7 @@ async function main() {
         // Settings first: the studio's time zone decides what "today" is. The
         // rule fields are written out so a tester's edits are undone too.
         const studioSettings = {
-            studioName: 'Nail Spa',
+            studioName: 'Yo Candy Nails',
             ownerName: 'Yoyo',
             timezone: 'America/New_York',
             secretPhrase: 'babycakes',

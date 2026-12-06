@@ -23,7 +23,7 @@ const mockPrisma = vi.mocked(prisma, true)
 describe('getSettings', () => {
   beforeEach(() => vi.resetAllMocks())
 
-  it('reads row 1, creating it with the schema defaults if it is missing', async () => {
+  it('reads row 1, creating it with the public studio name if it is missing', async () => {
     const row = { id: 1, timezone: 'America/New_York' }
     mockPrisma.settings.upsert.mockResolvedValue(row as never)
 
@@ -32,7 +32,7 @@ describe('getSettings', () => {
     // fresh database must not both try to insert id 1.
     expect(mockPrisma.settings.upsert).toHaveBeenCalledWith({
       where: { id: 1 },
-      create: { id: 1 },
+      create: { id: 1, studioName: 'Yo Candy Nails' },
       update: {},
     })
   })
@@ -74,7 +74,7 @@ describe('getSettingsCached', () => {
     await expect(getSettingsCached()).resolves.toBe(row)
     expect(mockPrisma.settings.upsert).toHaveBeenCalledWith({
       where: { id: 1 },
-      create: { id: 1 },
+      create: { id: 1, studioName: 'Yo Candy Nails' },
       update: {},
     })
   })
@@ -230,6 +230,12 @@ describe('lockSettings', () => {
     tx.settings.findUniqueOrThrow.mockResolvedValue(current)
     await expect(lockSettings(tx as never)).resolves.toBe(current)
 
+    // A missing row gets the public name; an existing row is never touched.
+    expect(tx.settings.upsert).toHaveBeenCalledWith({
+      where: { id: 1 },
+      create: { id: 1, studioName: 'Yo Candy Nails' },
+      update: {},
+    })
     const [strings] = tx.$queryRaw.mock.calls[0] as [TemplateStringsArray]
     expect(strings.join('?')).toMatch(/SELECT .* FROM "Settings" WHERE "id" = 1 FOR UPDATE/)
     expect(tx.settings.upsert.mock.invocationCallOrder[0]).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[0])

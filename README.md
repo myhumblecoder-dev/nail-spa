@@ -1,4 +1,4 @@
-# Nail Spa
+# Yo Candy Nails
 
 Invite-only booking for a one-chair home nail studio. Clients join only through people the owner trusts, book one appointment per day, and pay in person. Developed by Thomas Gooch.
 

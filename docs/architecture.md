@@ -129,7 +129,8 @@ What exists (S5.1):
   frame is up to 64rem wide. The title comes from `Settings.studioName`, read per request
   (`connection()`, `getSettingsCached`, so pages reuse the same read), so every
   page renders dynamically and the build needs no database. If Settings can't
-  be read, the title falls back to "Nail Spa" rather than failing the page.
+  be read, the title falls back to "Yo Candy Nails" (`DEFAULT_STUDIO_NAME`)
+  rather than failing the page.
   Turning on `cacheComponents` means revisiting this runtime metadata read.
 - **404s** use `src/app/not-found.tsx` (a `Screen`, so one `h1`).
 - **Components** (`src/components/`): `Button` (primary / secondary / text /
@@ -1137,8 +1138,8 @@ the script with stubbed `prisma` and `next`.
    The owner creates a Resend account (resend.com), then either verifies a
    sending domain in Resend (Domains › Add domain, then the DNS records it
    lists at the domain's DNS host, until it shows Verified) and uses an
-   address on it, e.g. `Nail Spa <reports@<that domain>>`, or, until a domain
-   is verified, uses Resend's test sender `Nail Spa <onboarding@resend.dev>`,
+   address on it, e.g. `Yo Candy Nails <reports@<that domain>>`, or, until a domain
+   is verified, uses Resend's test sender `Yo Candy Nails <onboarding@resend.dev>`,
    which delivers only to the address the Resend account was created with,
    so that account must be `SUPPORT_EMAIL`'s address. Create an API key with
    "Sending access", then in Vercel, **Production** scope, set
@@ -1149,6 +1150,15 @@ the script with stubbed `prisma` and `next`.
    as `sent` in `Notice`; `failed` with `lastError` `email: not_configured`,
    `validation_error` or `http_<status>` says what to fix. Emails go to
    `SUPPORT_EMAIL` (step 4).
+6. **Studio name.** The app's public name is Yo Candy Nails (owner decision,
+   2026-12-05). After the first deploy, load `/` and check that the page
+   title reads "Yo Candy Nails". `getSettings` creates the Settings row with
+   that name (`SETTINGS_CREATE` in `src/lib/settings.ts`, from
+   `DEFAULT_STUDIO_NAME`); the schema's `@default("Nail Spa")` is the old
+   working name, kept only to avoid a schema edit. A title that says
+   "Nail Spa" means the row already existed with the old name: set it with
+   `PATCH /api/v1/owner/settings` `{"studioName": "Yo Candy Nails"}` as the
+   owner. An existing row is never overwritten by code.
 
 ### 8.6 Moderation: reporting messages (App Store guideline 1.2)
 
