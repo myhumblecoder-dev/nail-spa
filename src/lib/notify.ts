@@ -41,16 +41,18 @@
 // through. Otherwise it is `failed` and its channel narrowed to what is still
 // owed, so calling notify again with the same key sends only that: a retry
 // never writes a second line (and `Message.noticeKey` is unique besides) or
-// repeats a push that worked. Inline sends are attempted once and a failure
-// stays visible in the ledger; scheduled jobs retry by re-running their due
-// job. The member ask and the cron's decline are also re-sent by the tick
-// while still owed (jobs.ts, ADR 0098).
+// repeats a push that worked. The claim stores the rendered push and line
+// with the recipient (ADR 0117), so the cron tick resends any failed row, and
+// any row left `claimed` by a run that died, through resendNotice() under the
+// same key; scheduled jobs still also retry by re-running their due job.
+// Every push carries its key as `apns-collapse-id`, so a push resent after a
+// run died between APNs and markSent replaces the first on the phone.
 
-import { Prisma } from '@prisma/client'
+import { Prisma, type Notice } from '@prisma/client'
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
 import { getSettings } from '@/lib/settings'
-import { claim, markFailed, markSent, type NoticeChannel } from '@/lib/notices'
+import { claim, markFailed, markSent, type NoticeChannel, type NoticePayload } from '@/lib/notices'
 import { getProviders, type PushMessage } from '@/lib/providers'
 import { lockLiveUser } from '@/lib/liveUser'
 import { appRoute, isAppRoute } from '@/lib/links'
@@ -280,22 +282,48 @@ export async function notify<E extends NotifyEvent>(
   // stranding a claimed key that would block the real send.
   const studio = await getSettings()
   const line = record ? spec.record!(studio, data) : null
-  const message: PushMessage = { ...spec.push(studio, data), route: spec.route(data) }
+  const message: PushMessage = { ...spec.push(studio, data), route: spec.route(data), collapseId: key }
   if (!isAppRoute(message.route)) throw new Error(`${event}: push route ${message.route} is not in the route table`)
 
-  const notice = await claim(key, channels.join('+') as NoticeChannel)
+  // What the tick resends from if this attempt fails or its run dies (ADR 0117).
+  const payload: NoticePayload = { kind: 'notify', to, event, push: message, line }
+  const notice = await claim(key, channels.join('+') as NoticeChannel, payload)
   if (!notice) return { status: 'skipped', reason: 'duplicate' }
 
-  // A fresh claim owes every channel above. A re-claimed failed row owes only
-  // the channels that did not get through last time (ADR 0075), so a retry
-  // never repeats the one that worked.
+  return deliver(notice, target, line, message)
+}
+
+/**
+ * The tick's resend of a row it has taken back (`retake`, ADR 0117): the
+ * stored push and line, to the devices and thread `payload.to` has now. It
+ * owes what the row says, as a re-claim in notify() does. Nothing is rebuilt,
+ * so the words are the first attempt's.
+ */
+export async function resendNotice(
+  notice: Notice,
+  payload: Extract<NoticePayload, { kind: 'notify' }>
+): Promise<NotifyResult> {
+  const target = (await resolve(payload.to)) ?? { userId: payload.to, hasThread: false, devices: [] }
+  return deliver(notice, target, target.hasThread ? payload.line : null, payload.push)
+}
+
+/**
+ * Sends what a claimed row owes and records the outcome. `line`: the record
+ * line, or null when none can be written now (no thread, or the event leaves none).
+ */
+async function deliver(notice: Notice, target: Target, line: string | null, message: PushMessage): Promise<NotifyResult> {
+  const possible = CHANNEL_ORDER.filter((c) => (c === 'record' ? line !== null : target.devices.length > 0))
+
+  // A fresh claim owes every possible channel. A re-claimed failed row owes
+  // only the channels that did not get through last time (ADR 0075), so a
+  // retry never repeats the one that worked.
   const owed = owedChannels(notice.channel)
   const errors: string[] = []
   const delivered: Channel[] = []
   const undelivered: string[] = []
 
   for (const channel of owed) {
-    if (!channels.includes(channel as Channel)) {
+    if (!possible.includes(channel as Channel)) {
       // Owed, but no longer possible (device gone, no longer a client): never
       // send a different channel instead.
       errors.push(`${channel}: no longer reachable`)
@@ -304,7 +332,7 @@ export async function notify<E extends NotifyEvent>(
     }
     const ok =
       channel === 'record'
-        ? await writeRecord(target.userId, key, line!, errors)
+        ? await writeRecord(target.userId, notice.key, line!, errors)
         : await sendPushes(target, message, errors)
     if (ok) delivered.push(channel as Channel)
     else undelivered.push(channel)

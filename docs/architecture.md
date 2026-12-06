@@ -908,6 +908,7 @@ failed}}}`; a job that throws counts one `failed` and never stops the next
 | `requestDeadlines`: `CONFIRMING` past `deadlineAt` → `WITH_OWNER` (whether or not anyone matched or answered); `CONFIRMING` with every matched member answered → `WITH_OWNER` early (a lost `after()` hand-over); `FILTERED` past → `DECLINED` (`decidedAt` left null, [ADR 0097](adrs/0097-owner-request-decisions.md)) + neutral push to a requester still `PENDING`, re-sent while owed for 7 days; then `buildMissingCards` builds and pushes every card still owed ([ADR 0095](adrs/0095-request-card-built-in-two-idempotent-steps.md)) | any tick | `request-card:<id>`, `request-declined:<id>` |
 | `vouchAsks`: re-send each member ask still owed on a live request (the submit's `after()` was lost, or the send failed), to `ACTIVE` members only | any tick | `vouch-ask:<confirmationId>` |
 | `rateLimitCleanup`: delete `RateLimit` windows that started over 24 h ago (the longest window; `hit()` refuses a longer one) | any tick | — |
+| `noticeRetry` (last): resend, from its stored payload, each `failed` Notice with attempts left once 5 minutes have passed since its last attempt, and take back each Notice stuck `claimed` for over 10 minutes; up to 20 a tick ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md), §9) | any tick | the row's own key |
 
 Every move is a conditional update and every send a `Notice` key, so a second
 or overlapping tick moves and sends nothing twice; what another run already
@@ -929,11 +930,12 @@ re-running their due job, which calls `notify` again with the same key; that
 takes back only a `failed` row with attempts left. After a partial delivery
 the row's `channel` is narrowed to what did not get through (per ADR 0110 a
 notice owes its push and its in-app record, §9), so a retry sends only that ([ADR 0075](adrs/0075-notify-channels-retries-and-partial-delivery.md)).
-Inline sends are attempted once (the member ask excepted: `vouchAsks` re-sends
-it while owed); a failure stays visible in the ledger, and
-`retryable()` lists failed rows for the health check. Two
-overlapping ticks therefore cannot double-notify anyone, and a crashed tick leaves
-evidence instead of silence. Immediate sends (booking confirmation,
+Every claim also stores what it sends (`Notice.payload`), so `noticeRetry`
+resends any failed row, inline sends and the report email included, and takes
+back a row left `claimed` by a run that died; the attempt that spends a row's
+last try logs it once ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md), §9).
+Two overlapping ticks therefore cannot double-notify anyone, and a crashed run
+is picked up instead of leaving silence. Immediate sends (booking confirmation,
 "X says she knows you", the new-member alert) go out inline in the request with a key too.
 
 **Vercel plan:** hourly crons need Vercel **Pro** (Hobby allows a cron only once
@@ -1182,7 +1184,9 @@ it, a way to block abusive users, and timely action on reports. Here:
   report is emailed to `SUPPORT_EMAIL` (`src/lib/contact.ts`) and Yoyo is not
   pushed. Once per report: the Notice key `report-email:<reportId>` (channel
   `email`), so a repeat retries a failed send and never repeats a sent one,
-  and a failure never fails the report. The email is a fixed template of ids
+  and a failure never fails the report. It is sent after the response
+  (`after()`), and a failed or stuck one is resent by the cron tick, or its
+  give-up logged as `REPORT EMAIL GIVEN UP` ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md), §9). The email is a fixed template of ids
   and facts: report id, message id, reporter role and first name (after
   `personName`, else "name withheld"), reason, time in studio time and UTC,
   and the thread route; never the message text, the address, a phone or an
@@ -1262,6 +1266,28 @@ Notice key `report-email:<reportId>` with channel `email`
 (`sendEmailOnce` in `src/lib/email.ts`; §8.6,
 [ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md),
 [ADR 0115](adrs/0115-reports-email-only-demo-reports-emailed-demo-accounts-removable-by-script.md)). No user is ever emailed.
+
+**Retries and give-ups** ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md)).
+A claim stores the send's payload on its Notice row (`Notice.payload`): for
+`notify()` the recipient's user id, the event, the rendered push and the
+record line; for an email its `to`, `subject` and `text`. Never the address,
+which no push, line or email carries (a test renders every event with an
+address set and checks). The cron tick's `noticeRetry` job (§6.2) resends a
+`failed` row with attempts left once 5 minutes have passed since its last
+attempt, and takes back a row `claimed` for over 10 minutes, counting the
+attempt its dead run lost. One conditional update (`retake` in
+`notices.ts`) decides which run gets a row. The resend goes through the same
+code (`resendNotice`, `resendEmail`) under the same key, owing only what the
+row still owes, to the devices and thread the person has now; the words are
+the stored ones, not rebuilt. A stuck send may already have gone out, so a
+resend shows once: the line is unique per key, the email carries the key as
+Resend's `Idempotency-Key`, and every push carries the key as its
+`apns-collapse-id`. The payload is cleared once the row is `sent` or given
+up. The attempt that spends a row's third try logs one line with the
+notice id, key and channel only; a report email's reads
+`[notices] REPORT EMAIL GIVEN UP: …` so it stands out in Vercel's log.
+`POST /api/v1/reports` sends its email from `after()`, so a slow email service
+never holds the answer.
 
 Gone with ADR 0110: `invite` (the inviter shares the link), `removed` (the
 removed person's devices are deleted; the stage screen is the record),
@@ -1860,9 +1886,9 @@ model, [ADR 0111](adrs/0111-deterministic-only-no-ai.md)).
 
 | Seam | Interface | Real | Fake (local default) |
 |---|---|---|---|
-| Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` → `{ok, unregistered, error?}`, never throws | APNs (`providers/apns.ts` over `push.ts`, host per token) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing. The token `FAKE_PUSH_UNREGISTERED_TOKEN` (`dead` × 16) answers `410 Unregistered`, so the dead-token path runs locally |
+| Push | `sendPush(device, {title, body, route, threadId?, collapseId?})` → `{ok, unregistered, error?}`, never throws | APNs (`providers/apns.ts` over `push.ts`, host per token) | Console + dev outbox; with `SIM_PUSH=1` also runs `xcrun simctl push booted <bundle> <payload>` so the booted Simulator shows the real banner and tap routing. The token `FAKE_PUSH_UNREGISTERED_TOKEN` (`dead` × 16) answers `410 Unregistered`, so the dead-token path runs locally; `FAKE_PUSH_FAILING_TOKEN` (`fa11` × 16) fails every send and stays registered, so a retry and a give-up can be watched ([ADR 0117](adrs/0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md)) |
 | Apple revoke | `revoke(authorizationCode, now)` → `{ok, error?}`, never throws | Apple's `/auth/token` + `/auth/revoke` (`providers/appleRevoke.ts`, `fetch`, client secret minted per call) | Dev outbox entry of kind `revoke`; the code `fail` answers `token_invalid_grant`, so the failure path runs locally |
-| Email ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)) | `send({to, subject, text, idempotencyKey?})` → `{ok, error?}`, never throws | Resend's `POST /emails` (`providers/resend.ts`, `fetch`, `RESEND_API_KEY`, from `EMAIL_FROM`, the key as `Idempotency-Key`); `not_configured` without its variables | Dev outbox entry of kind `email`, `to` the address, body the subject and text; nothing is sent |
+| Email ([ADR 0114](adrs/0114-client-reports-emailed-to-the-developer.md)) | `send({to, subject, text, idempotencyKey?})` → `{ok, error?}`, never throws | Resend's `POST /emails` (`providers/resend.ts`, `fetch`, `RESEND_API_KEY`, from `EMAIL_FROM`, the key as `Idempotency-Key`); `not_configured` without its variables | Dev outbox entry of kind `email`, `to` the address, body the subject and text; nothing is sent. With `FAKE_EMAIL_FAIL=1` (read on each send) every send answers `fake_failure` and nothing is recorded |
 | Clock | `now()` | `new Date()` | `DEV_NOW` env, or `POST /api/dev/clock {now}` / `{reset:true}` at runtime |
 
 Selection (`PUSH_PROVIDER`, `APPLE_REVOKE_PROVIDER`, `EMAIL_PROVIDER` = `fake` | real):
@@ -1953,6 +1979,14 @@ and request deadlines are tested. Running it twice proves idempotency: the
 second run sends nothing (the outbox and the threads do not grow). A send it re-checks
 under an existing `Notice` key is counted `skipped`; a request the first run
 already moved is no longer due, so it is not counted at all.
+
+The `noticeRetry` job compares a row's `updatedAt` (the wall clock) with the
+tick's `clock.now()`, so moving the dev clock forward past the 5-minute
+backoff (or the 10-minute stuck timeout) makes a failed (or stuck) row due
+at once. Make a send fail with `FAKE_PUSH_FAILING_TOKEN` or
+`FAKE_EMAIL_FAIL=1` (§14.5), move the clock, and tick: the row is resent, or
+after its third attempt given up with one `[notices] …` line in the server
+log. Walkthrough: [local-testing.md](local-testing.md) §4.
 
 ### 14.8 iOS tests
 

@@ -9,7 +9,7 @@
  * per-run prefix, the client is made for the run, and only those rows are
  * removed: opening a seeded persona's thread would mark her messages read.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from 'dotenv'
@@ -22,7 +22,9 @@ config({ path: join(root, '.env'), quiet: true })
 const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const notices = await import('@/lib/notices')
-const { notify } = await import('@/lib/notify')
+const { notify, resendNotice } = await import('@/lib/notify')
+const { sendEmailOnce, resendEmail } = await import('@/lib/email')
+const { FAKE_PUSH_FAILING_TOKEN } = await import('@/lib/providers/fake/push')
 const { clientThread, countUnreadThreads, ownerThread, ownerThreads, postClientMessage } = await import('@/lib/messages')
 const outbox = await import('@/lib/outbox')
 
@@ -195,5 +197,118 @@ describe("Yoyo's inbox with system lines (Postgres, ADR 0110)", () => {
     await notify(LEE, 'booking_cancelled_by_owner', { key: key('inbox-later'), data: { bookingId: 'bk_y', date: '2026-12-04' } })
 
     expect(await row()).toMatchObject({ lastMessage: 'Sorry, can we sort it?', lastFromOwner: false, lastSystem: false, lastAt: mine!.createdAt, unread: 1 })
+  })
+})
+
+describe("the tick's resend from the stored payload (Postgres, ADR 0117)", () => {
+  const cancel = (k: string) =>
+    notify(KARA, 'booking_cancelled_by_owner', { key: k, data: { bookingId: 'bk_r', date: '2026-12-04' } })
+  const row = (k: string) => prisma.notice.findUniqueOrThrow({ where: { key: k } })
+  const minutesFromNow = (m: number) => new Date(Date.now() + m * 60_000)
+  const due = async (at: Date) => (await notices.dueForRetry(at)).map((n) => n.key)
+
+  /** One step of the sweep, as retryNotices takes it, for this row only. */
+  async function sweep(k: string) {
+    const taken = await notices.retake(await row(k))
+    if (!taken) return null
+    const payload = notices.readPayload(taken.payload)
+    if (payload?.kind === 'notify') return resendNotice(taken, payload)
+    if (payload?.kind === 'email') return resendEmail(taken, payload)
+    throw new Error('no payload')
+  }
+
+  afterAll(async () => {
+    await prisma.deviceToken.deleteMany({ where: { token: { in: [FAKE_PUSH_FAILING_TOKEN, DEVICE] } } })
+  })
+
+  it('a failed push is stored, due after the backoff, resent once to the device the client has now, and the payload dropped', async () => {
+    await prisma.deviceToken.create({ data: { token: FAKE_PUSH_FAILING_TOKEN, userId: KARA, apnsEnv: 'sandbox' } })
+    const k = key('retry-push')
+
+    expect(await cancel(k)).toMatchObject({ status: 'failed', delivered: ['record'] })
+    const failed = await row(k)
+    expect(failed).toMatchObject({ status: 'failed', channel: 'push', attempts: 1 })
+    expect(failed.payload).toMatchObject({ kind: 'notify', to: KARA, push: { route: '/bookings/bk_r', collapseId: k } })
+    const { address } = await prisma.settings.findFirstOrThrow()
+    if (address) expect(JSON.stringify(failed.payload)).not.toContain(address)
+
+    expect(await due(new Date())).not.toContain(k)
+    expect(await due(minutesFromNow(6))).toContain(k)
+
+    // The phone registers a working token in place of the failing one.
+    await prisma.deviceToken.deleteMany({ where: { token: FAKE_PUSH_FAILING_TOKEN } })
+    await prisma.deviceToken.create({ data: { token: DEVICE, userId: KARA, apnsEnv: 'sandbox' } })
+
+    expect(await sweep(k)).toEqual({ status: 'sent', channels: ['push'] })
+    expect(outbox.list({ to: DEVICE })).toHaveLength(1)
+    expect(await lines(k)).toHaveLength(1)
+    const sent = await row(k)
+    expect(sent).toMatchObject({ status: 'sent', attempts: 2, lastError: null })
+    expect(sent.payload).toBeNull()
+    expect(await sweep(k)).toBeNull()
+    await prisma.deviceToken.deleteMany({ where: { token: DEVICE } })
+  })
+
+  it('a push that keeps failing is given up after the limit, logged once, and never due again', async () => {
+    await prisma.deviceToken.create({ data: { token: FAKE_PUSH_FAILING_TOKEN, userId: KARA, apnsEnv: 'sandbox' } })
+    const k = key('give-up')
+    const errors: string[] = []
+    const spy = vi.spyOn(console, 'error').mockImplementation((line: unknown) => void errors.push(String(line)))
+    try {
+      await cancel(k)
+      expect(await sweep(k)).toMatchObject({ status: 'failed' })
+      expect(errors.filter((l) => l.includes('gave up'))).toHaveLength(0)
+      expect(await sweep(k)).toMatchObject({ status: 'failed' })
+
+      const spent = await row(k)
+      expect(spent).toMatchObject({ status: 'failed', attempts: notices.MAX_ATTEMPTS })
+      expect(spent.payload).toBeNull()
+      expect(errors.filter((l) => l.includes('gave up') && l.includes(k))).toHaveLength(1)
+      expect(await due(minutesFromNow(60))).not.toContain(k)
+      expect(await sweep(k)).toBeNull()
+    } finally {
+      spy.mockRestore()
+      await prisma.deviceToken.deleteMany({ where: { token: FAKE_PUSH_FAILING_TOKEN } })
+    }
+  })
+
+  it(`a row stuck in claimed is due after the timeout, taken back by exactly one of ${RACERS} sweeps, and its line goes out once`, async () => {
+    const k = key('stuck')
+    const stored = {
+      kind: 'notify' as const,
+      to: KARA,
+      event: 'booking_paused',
+      push: { title: 't', body: 'b', route: '/messages', collapseId: k },
+      line: 'Stuck line',
+    }
+    await notices.claim(k, 'record', stored)
+    expect(await due(minutesFromNow(5))).not.toContain(k)
+    expect(await due(minutesFromNow(11))).toContain(k)
+    const stuck = await row(k)
+
+    const taken = await Promise.all(Array.from({ length: RACERS }, () => notices.retake(stuck)))
+    const winners = taken.filter((n) => n !== null)
+    expect(winners).toHaveLength(1)
+    expect(winners[0]).toMatchObject({ status: 'claimed', attempts: 1, lastError: 'stuck: claimed past the timeout' })
+
+    expect(await resendNotice(winners[0]!, stored)).toEqual({ status: 'sent', channels: ['record'] })
+    expect((await lines(k)).map((l) => l.body)).toEqual(['Stuck line'])
+    expect(await row(k)).toMatchObject({ status: 'sent', attempts: 2, payload: null })
+  })
+
+  it('a report email that failed is resent under the same key and lands once', async () => {
+    const k = key('report-email')
+    vi.stubEnv('FAKE_EMAIL_FAIL', '1')
+    try {
+      const first = await sendEmailOnce(k, { to: 'dev@example.com', subject: 'Report r1', text: 'Report: r1' })
+      expect(first).toMatchObject({ status: 'failed' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    expect(await row(k)).toMatchObject({ status: 'failed', channel: 'email', attempts: 1, payload: { kind: 'email', subject: 'Report r1' } })
+
+    expect(await sweep(k)).toEqual({ status: 'sent' })
+    expect(outbox.list({ to: 'dev@example.com' }).filter((e) => e.key === k)).toHaveLength(1)
+    expect(await row(k)).toMatchObject({ status: 'sent', attempts: 2, payload: null })
   })
 })

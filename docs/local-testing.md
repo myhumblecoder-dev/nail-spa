@@ -518,6 +518,62 @@ The clock also drives booking rules (the window and "today"), so you can test
 "28 days ahead" or "today is never bookable" the same way. There is no
 minimum-notice rule in v1.
 
+### A failed send, retried by the tick
+
+Every tick ends with `noticeRetry` (ADR 0117): it resends a `failed` Notice
+from its stored payload once 5 minutes have passed since its last attempt,
+and takes back one stuck in `claimed` for over 10 minutes. The row's
+`updatedAt` is wall-clock time and the tick compares it with the dev clock, so
+moving the clock forward makes a row due at once. Two fakes fail on purpose:
+the push token `fa11` × 16 (`FAKE_PUSH_FAILING_TOKEN`) fails every send and
+stays registered, and `FAKE_EMAIL_FAIL=1` in `.env.local` makes the fake
+email refuse every send (`next dev` reloads the file on save; take the line
+out to let it through again).
+
+```bash
+B=localhost:3000; J='content-type: application/json'
+FAIL=$(printf 'fa11%.0s' {1..16}); GOOD=$(printf 'ab%.0s' {1..32})
+KARA=$(curl -s -X POST $B/api/dev/signin -H "$J" -d '{"persona":"persona_l1"}' | jq -r .token)
+tick() { curl -s -H "Authorization: Bearer dev-cron-secret" $B/api/cron/tick | jq -c .jobs.noticeRetry; }
+later() { curl -s -X POST $B/api/dev/clock -H "$J" -d "{\"now\":\"$(date -u -v+${1}M +%Y-%m-%dT%H:%M:%SZ)\"}"; }
+
+# Kara's only device fails: the push fails, and the row keeps what to resend.
+curl -s -X POST $B/api/v1/devices -H "$J" -H "authorization: Bearer $KARA" -d "{\"token\":\"$FAIL\",\"apnsEnv\":\"sandbox\"}"
+curl -s -X POST $B/api/dev/notify -H "$J" \
+  -d '{"to":"persona_l1","event":"message_from_owner","key":"retry-1","data":{"text":"Hi Kara"}}'
+# → {"status":"failed",…,"error":"push: fake_failure"}; Notice retry-1: failed, attempts 1, payload set
+tick              # → {"sent":0,…}: still inside the 5-minute backoff
+
+# Her phone registers a working token; five minutes on, the tick resends it.
+curl -s -X DELETE $B/api/v1/devices -H "$J" -H "authorization: Bearer $KARA" -d "{\"token\":\"$FAIL\"}"
+curl -s -X POST $B/api/v1/devices -H "$J" -H "authorization: Bearer $KARA" -d "{\"token\":\"$GOOD\",\"apnsEnv\":\"sandbox\"}"
+later 6; tick     # → {"sent":1,…}; /dev/outbox has "Yoyo: Hi Kara" to $GOOD; the row is sent, attempts 2, payload null
+tick              # → {"sent":0,…}: nothing twice
+```
+
+To see a give-up, keep only the failing token, send under a new key and tick
+twice more with the clock 6 and 12 minutes on: `{"failed":1}` each time,
+`attempts` reaches 3, the payload is cleared, and the server log has one
+`[notices] gave up on notice <id> (<key>, push) after 3 attempts`. Later ticks
+leave it alone.
+
+The report email works the same way: with `FAKE_EMAIL_FAIL=1`, report one of
+Yoyo's messages as Kara (`POST /api/v1/reports`, §3; still `200 {ok:true}`,
+and the email runs after the response). Its `report-email:<reportId>` row is
+`failed` with `email: fake_failure`. Take the line out of `.env.local`, move
+the clock 6 minutes on and tick: `{"sent":1}` and one `email` entry in the
+outbox. Left failing, the third attempt logs
+`[notices] REPORT EMAIL GIVEN UP: notice <id> (report-email:<reportId>) after 3 attempts; read the report in the database`.
+
+A row stuck in `claimed` (its function died between the claim and the
+outcome) is picked up once the clock is more than 10 minutes past its last
+write: insert one with `psql` (`status 'claimed'`, a `payload` like the one
+`retry-1` stored), move the clock 11 minutes on and tick. It is sent, with
+`attempts` 2 (the lost attempt counts) and `lastError` cleared.
+
+Reset the clock when done: `curl -s -X POST $B/api/dev/clock -H "$J" -d '{"reset":true}'`
+(`later` uses macOS `date -v`; on Linux, `date -u -d "+6 min" …`).
+
 ## 5. Pushes and the in-app record
 
 There are no texts (ADR 0110). Every notice is a push to each of the user's

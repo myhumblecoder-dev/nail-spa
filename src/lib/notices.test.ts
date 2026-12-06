@@ -1,6 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Prisma } from '@prisma/client'
-import { claim, emptyTally, markFailed, markSent, noticeKey, owedKeys, retryable, tally, MAX_ATTEMPTS } from './notices'
+import {
+  claim,
+  dueForRetry,
+  emptyTally,
+  markFailed,
+  markGivenUp,
+  markSent,
+  noticeKey,
+  owedKeys,
+  readPayload,
+  retake,
+  retryable,
+  tally,
+  MAX_ATTEMPTS,
+  RETRY_BACKOFF_MS,
+  STUCK_AFTER_MS,
+  type NoticePayload,
+} from './notices'
 import { prisma } from '@/lib/db'
 
 vi.mock('@/lib/db', () => ({
@@ -19,7 +36,19 @@ const p2002 = () =>
 
 const row = { id: 'n1', key: 'booking-confirm:b1', channel: 'record', status: 'claimed', attempts: 0 }
 
-beforeEach(() => vi.resetAllMocks())
+const payload: NoticePayload = {
+  kind: 'notify',
+  to: 'persona_l1',
+  event: 'booking_confirmed',
+  push: { title: 'Booked', body: "You're booked", route: '/bookings/b1', collapseId: 'booking-confirm:b1' },
+  line: "You're booked.",
+}
+
+let errorLog: ReturnType<typeof vi.spyOn>
+beforeEach(() => {
+  vi.resetAllMocks()
+  errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+})
 
 describe('claim', () => {
   it('inserts a claimed row and returns it', async () => {
@@ -53,6 +82,29 @@ describe('claim', () => {
     })
   })
 
+  it('stores what to resend with the claim, so the tick can retry the row (ADR 0117)', async () => {
+    db.notice.create.mockResolvedValue(row as never)
+
+    await claim('booking-confirm:b1', 'record+push', payload)
+
+    expect(db.notice.create).toHaveBeenCalledWith({
+      data: { key: 'booking-confirm:b1', channel: 'record+push', status: 'claimed', payload },
+    })
+  })
+
+  it('a retake stores the freshly built payload, still keeping the owed channel', async () => {
+    db.notice.create.mockRejectedValue(p2002())
+    db.notice.updateMany.mockResolvedValue({ count: 1 })
+    db.notice.findUnique.mockResolvedValue({ ...row, attempts: 1 } as never)
+
+    await claim('booking-confirm:b1', 'record+push', payload)
+
+    expect(db.notice.updateMany).toHaveBeenCalledWith({
+      where: { key: 'booking-confirm:b1', status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
+      data: { status: 'claimed', payload },
+    })
+  })
+
   it('rethrows anything that is not a unique violation', async () => {
     db.notice.create.mockRejectedValue(new Error('connection refused'))
 
@@ -61,16 +113,17 @@ describe('claim', () => {
 })
 
 describe('markSent / markFailed', () => {
-  it('markSent records the attempt and when it went out', async () => {
+  it('markSent records the attempt and when it went out, and drops the stored payload', async () => {
     await markSent('n1')
 
     expect(db.notice.update).toHaveBeenCalledWith({
       where: { id: 'n1' },
-      data: { status: 'sent', attempts: { increment: 1 }, sentAt: expect.any(Date), lastError: null },
+      data: { status: 'sent', attempts: { increment: 1 }, sentAt: expect.any(Date), lastError: null, payload: Prisma.DbNull },
     })
   })
 
   it('markFailed records the attempt and the error, trimmed to fit a log line', async () => {
+    db.notice.update.mockResolvedValue({ ...row, status: 'failed', attempts: 1 } as never)
     await markFailed('n1', 'x'.repeat(2000))
 
     expect(db.notice.update).toHaveBeenCalledWith({
@@ -80,12 +133,169 @@ describe('markSent / markFailed', () => {
   })
 
   it('markFailed narrows the channel to what is still owed after a partial delivery', async () => {
+    db.notice.update.mockResolvedValue({ ...row, status: 'failed', attempts: 1 } as never)
     await markFailed('n1', 'push: boom', 'push')
 
     expect(db.notice.update).toHaveBeenCalledWith({
       where: { id: 'n1' },
       data: { status: 'failed', attempts: { increment: 1 }, lastError: 'push: boom', channel: 'push' },
     })
+  })
+
+  it('markFailed with attempts left keeps the payload and logs no give-up', async () => {
+    db.notice.update.mockResolvedValue({ ...row, status: 'failed', attempts: MAX_ATTEMPTS - 1 } as never)
+    await markFailed('n1', 'push: boom')
+
+    expect(db.notice.update).toHaveBeenCalledTimes(1)
+    expect(errorLog).not.toHaveBeenCalled()
+  })
+
+  it('the last failed attempt gives up loudly, once: ids and the event only, and the payload is dropped', async () => {
+    db.notice.update.mockResolvedValue({ ...row, channel: 'push', status: 'failed', attempts: MAX_ATTEMPTS } as never)
+    await markFailed('n1', 'push: BadDeviceToken secret-ish detail')
+
+    expect(db.notice.update).toHaveBeenLastCalledWith({ where: { id: 'n1' }, data: { payload: Prisma.DbNull } })
+    expect(errorLog).toHaveBeenCalledTimes(1)
+    const line = String(errorLog.mock.calls[0][0])
+    expect(line).toBe('[notices] gave up on notice n1 (booking-confirm:b1, push) after 3 attempts')
+    expect(line).not.toContain('BadDeviceToken')
+  })
+
+  it('a report email given up says so in words that are easy to search for', async () => {
+    db.notice.update.mockResolvedValue({ id: 'n9', key: 'report-email:rep_1', channel: 'email', status: 'failed', attempts: MAX_ATTEMPTS } as never)
+    await markFailed('n9', 'email: timeout')
+
+    expect(String(errorLog.mock.calls[0][0])).toBe(
+      '[notices] REPORT EMAIL GIVEN UP: notice n9 (report-email:rep_1) after 3 attempts; read the report in the database'
+    )
+  })
+})
+
+describe('markGivenUp', () => {
+  it('spends the row at once, drops its payload and logs the give-up once', async () => {
+    await markGivenUp({ ...row, attempts: 1 } as never, 'payload unreadable')
+
+    expect(db.notice.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { status: 'failed', attempts: MAX_ATTEMPTS, lastError: 'payload unreadable', payload: Prisma.DbNull },
+    })
+    expect(errorLog).toHaveBeenCalledTimes(1)
+    expect(String(errorLog.mock.calls[0][0])).toContain('gave up on notice n1 (booking-confirm:b1, record)')
+  })
+})
+
+describe('readPayload', () => {
+  it('reads back what a notify() or email claim stored', () => {
+    const email = { kind: 'email', to: 'dev@example.com', subject: 'S', text: 'T' }
+    expect(readPayload(payload)).toEqual(payload)
+    expect(readPayload(email)).toEqual(email)
+    expect(readPayload({ ...payload, line: null })).toEqual({ ...payload, line: null })
+  })
+
+  it.each([
+    ['nothing stored', null],
+    ['an unknown kind', { kind: 'sms', to: '+1555', text: 'hi' }],
+    ['a push with no route', { ...payload, push: { title: 'a', body: 'b' } }],
+    ['an email with no subject', { kind: 'email', to: 'dev@example.com', text: 'T' }],
+  ])('%s is null: nothing to resend', (_label, json) => {
+    expect(readPayload(json as never)).toBeNull()
+  })
+})
+
+describe('dueForRetry: what the tick resends (ADR 0117)', () => {
+  const at = new Date('2026-12-05T18:00:00Z')
+
+  it('failed rows with attempts left and a stored payload, past the backoff; and rows stuck in claimed past the timeout', async () => {
+    db.notice.findMany.mockResolvedValue([row] as never)
+
+    await expect(dueForRetry(at)).resolves.toEqual([row])
+    expect(RETRY_BACKOFF_MS).toBe(5 * 60_000)
+    expect(STUCK_AFTER_MS).toBe(10 * 60_000)
+    expect(db.notice.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          {
+            status: 'failed',
+            attempts: { lt: MAX_ATTEMPTS },
+            payload: { not: Prisma.DbNull },
+            updatedAt: { lte: new Date(at.getTime() - RETRY_BACKOFF_MS) },
+          },
+          { status: 'claimed', updatedAt: { lte: new Date(at.getTime() - STUCK_AFTER_MS) } },
+        ],
+      },
+      orderBy: { createdAt: 'asc' },
+      take: 20,
+    })
+  })
+})
+
+describe('retake: one sweep wins a row, atomically (ADR 0117)', () => {
+  const updatedAt = new Date('2026-12-05T17:00:00Z')
+
+  it('a failed row is taken back by the same conditional update claim() uses', async () => {
+    const failed = { ...row, status: 'failed', attempts: 1, payload, updatedAt }
+    db.notice.updateMany.mockResolvedValue({ count: 1 })
+    db.notice.findUnique.mockResolvedValue({ ...failed, status: 'claimed' } as never)
+
+    await expect(retake(failed as never)).resolves.toMatchObject({ id: 'n1', status: 'claimed' })
+    expect(db.notice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'n1', status: 'failed', attempts: { lt: MAX_ATTEMPTS } },
+      data: { status: 'claimed' },
+    })
+  })
+
+  it('a row another run took first is null: nothing to send', async () => {
+    db.notice.updateMany.mockResolvedValue({ count: 0 })
+    await expect(retake({ ...row, status: 'failed', attempts: 1, payload, updatedAt } as never)).resolves.toBeNull()
+    expect(db.notice.findUnique).not.toHaveBeenCalled()
+  })
+
+  it('a stuck claimed row is taken only if untouched since it was read, and its lost attempt is counted', async () => {
+    const stuck = { ...row, status: 'claimed', attempts: 0, payload, updatedAt }
+    db.notice.updateMany.mockResolvedValue({ count: 1 })
+    db.notice.findUnique.mockResolvedValue({ ...stuck, attempts: 1 } as never)
+
+    await expect(retake(stuck as never)).resolves.toMatchObject({ status: 'claimed', attempts: 1 })
+    expect(db.notice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'n1', status: 'claimed', updatedAt },
+      data: { status: 'claimed', attempts: { increment: 1 }, lastError: 'stuck: claimed past the timeout' },
+    })
+  })
+
+  it('a stuck row with no payload (from before ADR 0117) is marked failed, for the job that owns its key', async () => {
+    const stuck = { ...row, status: 'claimed', attempts: 0, payload: null, updatedAt }
+    db.notice.updateMany.mockResolvedValue({ count: 1 })
+
+    await expect(retake(stuck as never)).resolves.toBeNull()
+    expect(db.notice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'n1', status: 'claimed', updatedAt },
+      data: { status: 'failed', attempts: { increment: 1 }, lastError: 'stuck: claimed past the timeout' },
+    })
+    expect(errorLog).not.toHaveBeenCalled()
+  })
+
+  it('a stuck row whose lost attempt was its last is given up, loudly, and sends nothing', async () => {
+    const stuck = { ...row, status: 'claimed', attempts: MAX_ATTEMPTS - 1, payload, updatedAt }
+    db.notice.updateMany.mockResolvedValue({ count: 1 })
+
+    await expect(retake(stuck as never)).resolves.toBeNull()
+    expect(db.notice.updateMany).toHaveBeenCalledWith({
+      where: { id: 'n1', status: 'claimed', updatedAt },
+      data: {
+        status: 'failed',
+        attempts: { increment: 1 },
+        lastError: 'stuck: claimed past the timeout',
+        payload: Prisma.DbNull,
+      },
+    })
+    expect(String(errorLog.mock.calls[0][0])).toContain('gave up on notice n1')
+  })
+
+  it('a stuck row another sweep took first is left alone and logs nothing', async () => {
+    db.notice.updateMany.mockResolvedValue({ count: 0 })
+    const stuck = { ...row, status: 'claimed', attempts: MAX_ATTEMPTS - 1, payload, updatedAt }
+    await expect(retake(stuck as never)).resolves.toBeNull()
+    expect(errorLog).not.toHaveBeenCalled()
   })
 })
 

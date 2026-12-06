@@ -473,6 +473,12 @@ model Notice {
   attempts  Int       @default(0)
   lastError String?
   sentAt    DateTime?
+  /// What the cron tick resends from (ADR 0117): for a notify() send the
+  /// recipient's user id, the event, the rendered push and the record line;
+  /// for an email its recipient, subject and text. Never the address (no
+  /// push, line or email carries it, ADR 0110). Cleared when the row is
+  /// sent or given up; null on rows from before ADR 0117.
+  payload   Json?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 

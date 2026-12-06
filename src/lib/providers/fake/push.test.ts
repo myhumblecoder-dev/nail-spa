@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 vi.mock('./simctl', () => ({ simctlPush: vi.fn(async () => {}) }))
 
-import { FAKE_PUSH_UNREGISTERED_TOKEN, fakePush } from './push'
+import { FAKE_PUSH_FAILING_TOKEN, FAKE_PUSH_UNREGISTERED_TOKEN, fakePush } from './push'
 import { simctlPush } from './simctl'
 import { clear, list } from '@/lib/outbox'
 
@@ -41,6 +41,17 @@ describe('fake push', () => {
 
     expect(FAKE_PUSH_UNREGISTERED_TOKEN).toBe('dead'.repeat(16))
     expect(result).toEqual({ ok: false, unregistered: true, error: 'Unregistered' })
+    expect(list()).toEqual([])
+  })
+
+  it(`refuses every send to the token "${'fa11'.repeat(2)}…" without unregistering it, so a retry can be watched locally (ADR 0117)`, async () => {
+    const result = await fakePush.sendPush(
+      { token: FAKE_PUSH_FAILING_TOKEN, apnsEnv: 'sandbox' },
+      { title: 'Nail Spa', body: 'x', route: '/messages' }
+    )
+
+    expect(FAKE_PUSH_FAILING_TOKEN).toBe('fa11'.repeat(16))
+    expect(result).toEqual({ ok: false, unregistered: false, error: 'fake_failure' })
     expect(list()).toEqual([])
   })
 

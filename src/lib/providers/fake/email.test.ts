@@ -35,4 +35,15 @@ describe('fake email', () => {
       }),
     ])
   })
+
+  it('with FAKE_EMAIL_FAIL=1 refuses every send and records nothing, so a retry can be watched locally (ADR 0117)', async () => {
+    vi.stubEnv('FAKE_EMAIL_FAIL', '1')
+    try {
+      const result = await fakeEmail.send({ to: 'dev@example.com', subject: 'S', text: 'T', idempotencyKey: 'k' })
+      expect(result).toEqual({ ok: false, error: 'fake_failure' })
+      expect(list()).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
 })

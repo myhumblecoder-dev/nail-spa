@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { after } from 'next/server'
 import { POST } from './route'
 import { prisma } from '@/lib/db'
 import { authenticate } from '@/lib/apiAuth'
@@ -6,6 +7,7 @@ import { reportMessage } from '@/lib/reports'
 
 vi.mock('@/lib/db', () => ({ prisma: { settings: { upsert: vi.fn() }, rateLimit: { upsert: vi.fn() } } }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
+vi.mock('next/server', () => ({ after: vi.fn() }))
 // The real body rule and limit; only the write is faked.
 vi.mock('@/lib/reports', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/reports')>()),
@@ -44,7 +46,9 @@ describe('POST /api/v1/reports', () => {
     expect(await res.json()).toEqual({ ok: true })
     expect(reportMessage).toHaveBeenCalledWith(
       { id: 'persona_l1', role: 'CLIENT', name: 'Kara Lee' },
-      { messageId: 'msg_kara_2', reason: 'offensive' }
+      { messageId: 'msg_kara_2', reason: 'offensive' },
+      // The developer's email goes out after the response (ADR 0117).
+      { defer: after }
     )
   })
 
@@ -53,7 +57,8 @@ describe('POST /api/v1/reports', () => {
     expect((await post({ messageId: 'msg_kara_1' })).status).toBe(200)
     expect(reportMessage).toHaveBeenCalledWith(
       { id: 'persona_owner', role: 'OWNER', name: 'Yoyo' },
-      { messageId: 'msg_kara_1' }
+      { messageId: 'msg_kara_1' },
+      { defer: after }
     )
   })
 

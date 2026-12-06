@@ -12,11 +12,22 @@ const DEFAULT_BUNDLE_ID = 'dev.myhumblecoder.nailspa'
  */
 export const FAKE_PUSH_UNREGISTERED_TOKEN = 'dead'.repeat(16)
 
+/**
+ * Every send to this token fails and the token stays, so the Notice stays
+ * `failed` and the tick's retry can be watched locally: add a good token to
+ * see the retry go out, or keep only this one to see it given up (ADR 0117).
+ */
+export const FAKE_PUSH_FAILING_TOKEN = 'fa11'.repeat(16)
+
 export const fakePush: PushProvider = {
   async sendPush(device, message) {
     if (device.token === FAKE_PUSH_UNREGISTERED_TOKEN) {
       console.info('[fake push] 410 Unregistered')
       return { ok: false, unregistered: true, error: 'Unregistered' }
+    }
+    if (device.token === FAKE_PUSH_FAILING_TOKEN) {
+      console.info('[fake push] refused (failing token)')
+      return { ok: false, unregistered: false, error: 'fake_failure' }
     }
     console.info(`[fake push] ${device.token} → ${message.route}: ${message.title}: ${message.body}`)
     record({ kind: 'push', to: device.token, body: `${message.title}: ${message.body}`, route: message.route })

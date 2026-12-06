@@ -1,3 +1,4 @@
+import { after } from 'next/server'
 import { requireMember } from '@/lib/authz'
 import { now } from '@/lib/clock'
 import { hit } from '@/lib/rateLimit'
@@ -33,7 +34,9 @@ export async function POST(request: Request) {
     )
   }
 
-  const result = await reportMessage({ id: user.id, role: user.role, name: user.name }, parsed.data)
+  // The developer's email runs after the response: a slow email service never
+  // holds the answer, and a failed or lost send is retried by the tick (ADR 0117).
+  const result = await reportMessage({ id: user.id, role: user.role, name: user.name }, parsed.data, { defer: after })
   if (!result.ok) return Response.json({ error: 'not_found' }, { status: 404, headers: NO_STORE })
   return Response.json({ ok: true }, { headers: NO_STORE })
 }
