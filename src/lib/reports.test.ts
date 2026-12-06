@@ -201,6 +201,55 @@ describe('reportMessage', () => {
     expect(line).not.toContain('Kara')
   })
 
+  describe('the email after the response (ADR 0117)', () => {
+    it('with a defer, the report is written and answered first; the email goes out when the deferred task runs', async () => {
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+      const tasks: (() => Promise<void>)[] = []
+
+      expect(await reportMessage(kara, { messageId: 'msg_kara_2' }, { defer: (task) => tasks.push(task) })).toEqual({
+        ok: true,
+      })
+      expect(db.contentReport.create).toHaveBeenCalledOnce()
+      expect(sendEmailOnce).not.toHaveBeenCalled()
+
+      expect(tasks).toHaveLength(1)
+      await tasks[0]()
+      expect(sendEmailOnce).toHaveBeenCalledWith('report-email:rep_1', expect.objectContaining({ to: 'myhumblecoder@gmail.com' }))
+    })
+
+    it('a repeat defers its retry the same way, under the stored report', async () => {
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+      db.contentReport.create.mockRejectedValue(uniqueViolation())
+      db.contentReport.findUnique.mockResolvedValue({ id: 'rep_1', createdAt: AT, reason: null } as never)
+      const tasks: (() => Promise<void>)[] = []
+
+      await reportMessage(kara, { messageId: 'msg_kara_2' }, { defer: (task) => tasks.push(task) })
+      expect(sendEmailOnce).not.toHaveBeenCalled()
+      await tasks[0]()
+      expect(sendEmailOnce).toHaveBeenCalledWith('report-email:rep_1', expect.anything())
+    })
+
+    it('a deferred email that throws is logged, never thrown out of the task', async () => {
+      db.message.findUnique.mockResolvedValue(yoyoToKara as never)
+      vi.mocked(sendEmailOnce).mockRejectedValue(new Error('db down'))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const tasks: (() => Promise<void>)[] = []
+
+      await reportMessage(kara, { messageId: 'msg_kara_2' }, { defer: (task) => tasks.push(task) })
+      await expect(tasks[0]()).resolves.toBeUndefined()
+      expect(console.error).toHaveBeenCalled()
+    })
+
+    it("Yoyo's report and a refused one defer nothing", async () => {
+      const defer = vi.fn()
+      db.message.findUnique.mockResolvedValue(karaToYoyo as never)
+      await reportMessage(yoyo, { messageId: 'msg_kara_1' }, { defer })
+      db.message.findUnique.mockResolvedValue(yoyoToMia as never)
+      await reportMessage(kara, { messageId: 'msg_mia_1' }, { defer })
+      expect(defer).not.toHaveBeenCalled()
+    })
+  })
+
   describe("emailing the developer about a client's report (ADR 0114, ADR 0115)", () => {
     it('a new client report is emailed once to the support address, keyed by the report', async () => {
       db.message.findUnique.mockResolvedValue(yoyoToKara as never)

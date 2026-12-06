@@ -1,6 +1,6 @@
 # 0055. Every send is idempotent through the `Notice` ledger
 
-- Status: Accepted; reminder key amended by [0071](0071-reminder-key-includes-visit-date.md); retry scope amended by [0075](0075-notify-channels-retries-and-partial-delivery.md); every send is a push plus an in-app record, no texts, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
+- Status: Accepted; reminder key amended by [0071](0071-reminder-key-includes-visit-date.md); retry scope amended by [0075](0075-notify-channels-retries-and-partial-delivery.md); every send is a push plus an in-app record, no texts, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md); a row `claimed` past a timeout is taken back and resent by the tick, amended by [0117](0117-notice-stores-its-payload-and-the-tick-retries-failed-and-stuck-sends.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §6.2](../architecture.md#62-one-hourly-cron-idempotent-jobs), [0054](0054-single-hourly-cron-tick.md)

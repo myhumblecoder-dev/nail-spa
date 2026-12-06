@@ -5,6 +5,7 @@ import { expireWindows } from '@/lib/rateLimit'
 import { sendReminders } from '@/lib/jobs/reminders'
 import { sendUnpaidNudge } from '@/lib/jobs/unpaidNudge'
 import { sendEveningBriefing } from '@/lib/jobs/eveningBriefing'
+import { retryNotices } from '@/lib/jobs/noticeRetry'
 import { anyTick, fromHour, isCronRequest, JOBS, runDueJobs, type Job } from './jobs'
 
 vi.mock('@/lib/settings', () => ({ getSettings: vi.fn() }))
@@ -13,6 +14,7 @@ vi.mock('@/lib/rateLimit', () => ({ expireWindows: vi.fn() }))
 vi.mock('@/lib/jobs/reminders', () => ({ REMINDER_HOUR: 17, sendReminders: vi.fn() }))
 vi.mock('@/lib/jobs/unpaidNudge', () => ({ sendUnpaidNudge: vi.fn() }))
 vi.mock('@/lib/jobs/eveningBriefing', () => ({ BRIEFING_HOUR: 19, sendEveningBriefing: vi.fn() }))
+vi.mock('@/lib/jobs/noticeRetry', () => ({ retryNotices: vi.fn() }))
 
 const NY = { timezone: 'America/New_York' }
 const zero = { sent: 0, skipped: 0, failed: 0 }
@@ -20,6 +22,7 @@ const zero = { sent: 0, skipped: 0, failed: 0 }
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(getSettings).mockResolvedValue(NY as never)
+  vi.mocked(retryNotices).mockResolvedValue(zero)
 })
 
 const job = (name: string, dueAt: Job['dueAt'], stats = { sent: 1, skipped: 0, failed: 0 }): Job => ({
@@ -114,11 +117,24 @@ describe('daily fallback at 01:00 UTC runs every evening job (ADR 0054, both DST
 describe('JOBS', () => {
   const anyTickJobs = ['requestDeadlines', 'vouchAsks', 'rateLimitCleanup']
 
-  it('registers the any-tick jobs, then the evening reminder (17:00), unpaid nudge (18:00) and briefing (19:00)', () => {
-    expect(JOBS.map((j) => j.name)).toEqual([...anyTickJobs, 'reminders', 'unpaidNudge', 'eveningBriefing'])
-    for (const j of JOBS.filter((j) => anyTickJobs.includes(j.name))) {
+  it('registers the any-tick jobs, the evening reminder (17:00), unpaid nudge (18:00) and briefing (19:00), then the notice retry', () => {
+    expect(JOBS.map((j) => j.name)).toEqual([...anyTickJobs, 'reminders', 'unpaidNudge', 'eveningBriefing', 'noticeRetry'])
+    for (const j of JOBS.filter((j) => [...anyTickJobs, 'noticeRetry'].includes(j.name))) {
       expect(j.dueAt({ date: '2026-12-01', minute: 0 }, NY as never)).toBe(true)
     }
+  })
+
+  // Last, so a job that owns its keys retries them first and the sweep only
+  // picks up what nothing else will (ADR 0117).
+  it('noticeRetry runs on every tick, after every other job, with now', async () => {
+    const at = new Date('2026-12-02T15:30:00Z')
+    vi.mocked(retryNotices).mockResolvedValue({ sent: 1, skipped: 0, failed: 1 })
+
+    const { jobs } = await runDueJobs(at)
+
+    expect(Object.keys(jobs).at(-1)).toBe('noticeRetry')
+    expect(jobs.noticeRetry).toEqual({ sent: 1, skipped: 0, failed: 1 })
+    expect(retryNotices).toHaveBeenCalledWith(at)
   })
 
   it.each([
@@ -142,6 +158,7 @@ describe('JOBS', () => {
       requestDeadlines: { sent: 1, skipped: 2, failed: 0 },
       vouchAsks: { sent: 0, skipped: 1, failed: 0 },
       rateLimitCleanup: zero,
+      noticeRetry: zero,
     })
     expect(runRequestDeadlines).toHaveBeenCalledWith(at)
     expect(resendMemberAsks).toHaveBeenCalledWith(at)
@@ -171,7 +188,7 @@ describe('JOBS', () => {
 
     const ran = Object.keys((await runDueJobs(at)).jobs)
 
-    expect(ran).toEqual([...anyTickJobs, ...evening])
+    expect(ran).toEqual([...anyTickJobs, ...evening, 'noticeRetry'])
     if (evening.includes('reminders')) expect(sendReminders).toHaveBeenCalledWith(at)
     if (evening.includes('unpaidNudge')) expect(sendUnpaidNudge).toHaveBeenCalledWith(at)
     else expect(sendUnpaidNudge).not.toHaveBeenCalled()

@@ -23,7 +23,7 @@ import { lockLiveUser } from '@/lib/liveUser'
 import { fakePush } from '@/lib/providers/fake/push'
 import { clear, list } from '@/lib/outbox'
 import { isAppRoute } from '@/lib/links'
-import { EVENTS, notify, notifyOwner, type NotifyEvent, type EventData } from './notify'
+import { EVENTS, notify, notifyOwner, resendNotice, type NotifyEvent, type EventData } from './notify'
 
 const db = vi.mocked(prisma, true)
 const sendPush = vi.fn(fakePush.sendPush)
@@ -109,7 +109,7 @@ describe('notify: the in-app record (ADR 0110, Q7)', () => {
     const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
 
     expect(result).toEqual({ status: 'sent', channels: ['record'] })
-    expect(claim).toHaveBeenCalledWith('booking-confirm:b1', 'record')
+    expect(claim).toHaveBeenCalledWith('booking-confirm:b1', 'record', expect.objectContaining({ kind: 'notify' }))
     expect(records()).toEqual([
       {
         clientId: 'persona_l1',
@@ -129,7 +129,7 @@ describe('notify: the in-app record (ADR 0110, Q7)', () => {
     const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
 
     expect(result).toEqual({ status: 'sent', channels: ['record', 'push'] })
-    expect(claim).toHaveBeenCalledWith('booking-confirm:b1', 'record+push')
+    expect(claim).toHaveBeenCalledWith('booking-confirm:b1', 'record+push', expect.objectContaining({ kind: 'notify' }))
     expect(list({ to: 'tok-kara' })[0]).toMatchObject({
       kind: 'push',
       body: "You're booked: Fri 4 Dec, 10:30am · Gel manicure",
@@ -176,7 +176,7 @@ describe('notify: the in-app record (ADR 0110, Q7)', () => {
     const result = await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
 
     expect(result).toMatchObject({ status: 'failed', delivered: ['push'], error: 'record: connection reset' })
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'record: connection reset', 'record')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'record: connection reset', 'record')
   })
 
   it.each([
@@ -311,7 +311,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
       delivered: ['record'],
       error: 'push: BadDeviceToken',
     })
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: BadDeviceToken', 'push')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: BadDeviceToken', 'push')
   })
 
   it('a retry owing only the push sends the push, and writes no second line', async () => {
@@ -333,7 +333,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
 
     expect(result.status).toBe('failed')
     expect(db.message.create).not.toHaveBeenCalled()
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: no longer reachable', 'push')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: no longer reachable', 'push')
   })
 
   // A Notice row from before ADR 0110 may still owe `sms`. Re-claimed, the
@@ -379,7 +379,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
 
     expect(result).toMatchObject({ status: 'failed', delivered: [] })
     expect(markSent).not.toHaveBeenCalled()
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'fax: no longer reachable', 'fax')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'fax: no longer reachable', 'fax')
   })
 
   it('a provider that throws is a failed send, not a crash that strands the claim', async () => {
@@ -388,7 +388,7 @@ describe('notify: failures leave evidence (ADR 0075)', () => {
     const result = await cancel()
 
     expect(result.status).toBe('failed')
-    expect(markFailed).toHaveBeenCalledWith(expect.any(String), 'push: socket hang up', 'push')
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: socket hang up', 'push')
   })
 
   it('drops a device token APNs says is gone', async () => {
@@ -423,7 +423,7 @@ describe('notify: owner_new_member (ADR 0110, Q5)', () => {
     const result = await notifyOwner('owner_new_member', { key: 'owner-new-member:inv1', data })
 
     expect(result).toEqual({ status: 'sent', channels: ['push'] })
-    expect(claim).toHaveBeenCalledWith('owner-new-member:inv1', 'push')
+    expect(claim).toHaveBeenCalledWith('owner-new-member:inv1', 'push', expect.objectContaining({ kind: 'notify' }))
     const [push] = list({ to: 'tok-owner' })
     expect(push).toMatchObject({ kind: 'push', body: 'New member: Lee, via Kara', route: '/owner/today' })
   })
@@ -547,7 +547,7 @@ describe('notify: messages (ADR 0093)', () => {
 
     expect(result).toEqual({ status: 'sent', channels: ['push'] })
     expect(list({ to: 'tok-kara' })[0]).toMatchObject({ body: 'Yoyo: Of course!', route: '/messages' })
-    expect(claim).toHaveBeenCalledWith('message:msg_2', 'push')
+    expect(claim).toHaveBeenCalledWith('message:msg_2', 'push', expect.objectContaining({ kind: 'notify' }))
   })
 
   it('a client with no device gets nothing more: the reply is already in their thread', async () => {
@@ -644,5 +644,108 @@ describe('notify: the channel table (architecture §9)', () => {
       expect(line.body).not.toContain(settings.addressNote)
       expect(line.body).not.toMatch(/\btap\b/i)
     }
+  })
+})
+
+describe('notify: what a row stores for a resend (ADR 0117)', () => {
+  it('claims with the recipient, the event, the rendered push and the record line', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'booking_confirmed', { key: 'booking-confirm:b1', data: confirmed })
+
+    expect(claim).toHaveBeenCalledWith('booking-confirm:b1', 'record+push', {
+      kind: 'notify',
+      to: 'persona_l1',
+      event: 'booking_confirmed',
+      push: {
+        title: "You're booked",
+        body: 'Fri 4 Dec, 10:30am · Gel manicure',
+        route: '/bookings/b1',
+        collapseId: 'booking-confirm:b1',
+      },
+      line: "You're booked for Fri 4 Dec at 10:30am — Gel manicure, $45.",
+    })
+  })
+
+  it('tickRetry: false stores no payload, so only the job that owns the key resends it', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, status: 'PENDING', deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'request_declined', { key: 'request-declined:r1', data: {}, tickRetry: false })
+
+    expect(claim).toHaveBeenCalledWith('request-declined:r1', 'push', undefined)
+  })
+
+  it('every push carries its notice key as the collapse id, so a resend after a lost outcome shows once', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    await notify('persona_l1', 'message_from_owner', { key: 'message:m1', data: { text: 'hi' } })
+
+    expect(sendPush).toHaveBeenCalledWith(device, expect.objectContaining({ collapseId: 'message:m1' }))
+  })
+
+  it.each(Object.keys(EVENTS) as NotifyEvent[])('%s: the stored payload never holds the address', async (event) => {
+    db.user.findUnique.mockImplementation((async (args: { where: { id?: string } }) =>
+      args.where.id === 'persona_l1' ? { ...kara } : { ...kara, id: 'u', deviceTokens: [device] }) as never)
+
+    await notify('u', event, { key: `k:${event}`, data: samples[event] } as never)
+
+    const stored = JSON.stringify(vi.mocked(claim).mock.calls[0][2])
+    expect(stored).toContain('"kind":"notify"')
+    expect(stored).not.toContain(settings.address)
+    expect(stored).not.toContain('123 Example Lane')
+    expect(stored).not.toContain(settings.addressNote)
+  })
+})
+
+describe('resendNotice: the tick resends from the stored payload (ADR 0117)', () => {
+  const stored = {
+    kind: 'notify' as const,
+    to: 'persona_l1',
+    event: 'booking_cancelled_by_owner',
+    push: { title: 'Visit cancelled', body: 'Stored body', route: '/bookings/b1', collapseId: 'booking-cancel:b1' },
+    line: 'Stored line',
+  }
+  const row = (channel: string) => ({ ...claimed('booking-cancel:b1', channel), attempts: 1, payload: stored })
+
+  it('sends the stored push to the devices the person has now, writes the stored line, and marks it sent', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    const result = await resendNotice(row('record+push') as never, stored)
+
+    expect(result).toEqual({ status: 'sent', channels: ['record', 'push'] })
+    expect(sendPush).toHaveBeenCalledWith(device, stored.push)
+    expect(records()).toEqual([expect.objectContaining({ clientId: 'persona_l1', noticeKey: 'booking-cancel:b1', body: 'Stored line' })])
+    expect(markSent).toHaveBeenCalledTimes(1)
+    // Nothing is rebuilt: the words are the ones the first attempt built.
+    expect(getSettings).not.toHaveBeenCalled()
+    expect(claim).not.toHaveBeenCalled()
+  })
+
+  it('sends only what the row still owes: a row owing the push writes no second line', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, deviceTokens: [device] } as never)
+
+    const result = await resendNotice(row('push') as never, stored)
+
+    expect(result).toEqual({ status: 'sent', channels: ['push'] })
+    expect(db.message.create).not.toHaveBeenCalled()
+  })
+
+  it('a person gone since is a failed attempt, never a different channel', async () => {
+    db.user.findUnique.mockResolvedValue(null)
+
+    const result = await resendNotice(row('push') as never, stored)
+
+    expect(result.status).toBe('failed')
+    expect(sendPush).not.toHaveBeenCalled()
+    expect(markFailed).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(String) }), 'push: no longer reachable', 'push')
+  })
+
+  it('a client no longer active gets no line, even if the row owes one', async () => {
+    db.user.findUnique.mockResolvedValue({ ...kara, status: 'REMOVED', deviceTokens: [] } as never)
+
+    const result = await resendNotice(row('record') as never, stored)
+
+    expect(result.status).toBe('failed')
+    expect(db.message.create).not.toHaveBeenCalled()
   })
 })

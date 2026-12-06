@@ -7,13 +7,15 @@ import { emptyTally, type NoticeTally } from '@/lib/notices'
 import { REMINDER_HOUR, sendReminders } from '@/lib/jobs/reminders'
 import { sendUnpaidNudge } from '@/lib/jobs/unpaidNudge'
 import { BRIEFING_HOUR, sendEveningBriefing } from '@/lib/jobs/eveningBriefing'
+import { retryNotices } from '@/lib/jobs/noticeRetry'
 
 // The scheduled jobs behind GET /api/cron/tick (architecture §6.2, ADRs 0054,
 // 0055, 0098). One hourly tick runs every job that is due and not yet done:
 // "due" is a studio-local test, "not yet done" is each job's own conditional
 // updates and Notice keys, so a late, repeated or overlapping tick catches up
 // without doing anything twice. A failed Notice is retried by the job that
-// owns its key, the next time that job runs.
+// owns its key, the next time that job runs, and any failed or stuck Notice,
+// inline sends included, by `noticeRetry` (ADR 0117).
 
 export type StudioNow = { date: string; minute: number }
 
@@ -54,6 +56,9 @@ export const JOBS: Job[] = [
   { name: 'reminders', dueAt: fromHour(REMINDER_HOUR), run: (now) => sendReminders(now) },
   { name: 'unpaidNudge', dueAt: fromHour(18), run: (now) => sendUnpaidNudge(now) },
   { name: 'eveningBriefing', dueAt: fromHour(BRIEFING_HOUR), run: (now) => sendEveningBriefing(now) },
+  // Last: the jobs above retry the keys they own first, so this resends only
+  // what nothing else will, failed or stuck, from the stored payload (ADR 0117).
+  { name: 'noticeRetry', dueAt: anyTick, run: (now) => retryNotices(now) },
 ]
 
 /**

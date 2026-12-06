@@ -157,8 +157,18 @@ async function emailDeveloper(reporter: Reporter, report: StoredReport, message:
  * Records `reporter`'s report of `input.messageId`. `{ok:true}` for a new
  * report and for a repeat (unique on reporter and message, so a repeat adds
  * nothing); `{ok:false}` for every refusal, the same whatever the reason.
+ *
+ * `defer`: where the developer's email runs. The route passes `after()`, so a
+ * slow email service never holds the answer (ADR 0117); without it the email
+ * is sent before returning. Either way the report row is written first, and
+ * an email lost with its function is resent by the tick (its Notice row is
+ * stuck `claimed`) or, if it died before the claim, by a repeat report.
  */
-export async function reportMessage(reporter: Reporter, input: ReportInput): Promise<{ ok: boolean }> {
+export async function reportMessage(
+  reporter: Reporter,
+  input: ReportInput,
+  { defer }: { defer?: (task: () => Promise<void>) => void } = {}
+): Promise<{ ok: boolean }> {
   const message = await prisma.message.findUnique({
     where: { id: input.messageId },
     select: { id: true, clientId: true, fromOwner: true, system: true },
@@ -185,15 +195,22 @@ export async function reportMessage(reporter: Reporter, input: ReportInput): Pro
     // After the write and never undoing it: a failed send is in the Notice
     // ledger, and a repeat finds the first row and its key, so it retries a
     // failed email and never repeats a sent one.
-    try {
-      report ??= await prisma.contentReport.findUnique({
-        where: { reporterId_messageId: { reporterId: reporter.id, messageId: message.id } },
-        select: reportSelect,
-      })
-      if (report) await emailDeveloper(reporter, report, message)
-    } catch (error) {
-      console.error('[reports] report email failed', error instanceof Error ? error.message : String(error))
+    const created = report
+    const email = async () => {
+      try {
+        const stored =
+          created ??
+          (await prisma.contentReport.findUnique({
+            where: { reporterId_messageId: { reporterId: reporter.id, messageId: message.id } },
+            select: reportSelect,
+          }))
+        if (stored) await emailDeveloper(reporter, stored, message)
+      } catch (error) {
+        console.error('[reports] report email failed', error instanceof Error ? error.message : String(error))
+      }
     }
+    if (defer) defer(email)
+    else await email()
   }
   return { ok: true }
 }
