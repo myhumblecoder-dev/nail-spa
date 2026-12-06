@@ -379,7 +379,8 @@ Removed clients drop out of the client list into a collapsed "Removed" section (
 2. Screen: "Delete your account? This cancels your upcoming visit (Thu 4 Dec), removes your details and messages, and signs you out. This can't be undone." Type-to-confirm is overkill — use a two-button confirm: **Delete account** (danger) / Keep my account.
 3. On success: signed out to Sign in with banner "Your account has been deleted."
 4. Level-1 deleting: add line "People you invited keep their accounts."
-- Removal of the Apple credential (Sign in with Apple revoke) happens server-side; no extra step for the user.
+- **Delete account** shows Apple's sheet once more, as the second confirmation: the server needs a fresh authorization code to revoke the Apple credential (per ADR 0116). Closing the sheet deletes nothing; if Apple fails, the account is deleted anyway.
+- Delete account is also a small link on every screen without tabs (terms, join, request sent, the closed screen), so removed and waiting people can delete too (per ADR 0116).
 
 ### 4.9 Venmo pay link
 

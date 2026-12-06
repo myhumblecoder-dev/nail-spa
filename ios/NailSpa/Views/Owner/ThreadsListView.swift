@@ -76,10 +76,11 @@ private struct ThreadRow: View {
                     Spacer()
                     Text(day).font(.caption).foregroundStyle(Theme.secondary)
                 }
-                Text(thread.lastFromOwner ? "You: \(thread.lastMessage)" : thread.lastMessage)
+                preview
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
                     .lineLimit(2)
+                    .accessibilityLabel(thread.preview.spoken)
                 if !thread.canReply {
                     Text("No longer a client · read-only")
                         .font(.caption)
@@ -88,6 +89,23 @@ private struct ThreadRow: View {
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// A notice reads as the thread's system lines do (SystemLine): a bell
+    /// and italics, so it never looks like something Yoyo typed (#161).
+    @ViewBuilder
+    private var preview: some View {
+        switch thread.preview {
+        case .notice(let line):
+            Label {
+                Text(line).italic()
+            } icon: {
+                Image(systemName: "bell")
+            }
+            .accessibilityIdentifier("threads.notice.\(thread.clientId)")
+        case .mine, .theirs:
+            Text(thread.preview.text)
+        }
     }
 }
 

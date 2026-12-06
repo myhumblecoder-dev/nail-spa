@@ -93,6 +93,10 @@ enum StageScreen {
         }
     }
 
+    /// Under "Thanks, Priya." (ux-design §4.2). The answer comes as a push
+    /// and a line in the app; there are no texts (ADR 0110).
+    static let requestSentMessage = "Your request is in. If it can go ahead, you'll hear from Yoyo in the app within a few days."
+
     /// "Thanks, Priya." on the request-sent screen (ux-design §4.2).
     static func thanks(name: String?) -> String {
         let first = name?.split(whereSeparator: \.isWhitespace).first.map(String.init)

@@ -71,6 +71,7 @@ struct JoinRequestView: View {
 
                     SignOutButton()
                         .padding(.top, 8)
+                    DeleteAccountLink()
                 }
                 .padding(Theme.gutter)
             }

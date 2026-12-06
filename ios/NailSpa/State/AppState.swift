@@ -131,6 +131,7 @@ final class AppState {
     /// persona picker) and loads who it belongs to.
     func signIn(token: String) async {
         appleAuthorizationCode = nil
+        signedOutNotice = nil
         nameRequest = nil
         // Whoever was signed in before may not be who signs in now: their
         // address goes, and this phone's token is registered afresh.
@@ -153,6 +154,7 @@ final class AppState {
     func adoptSignIn(_ reply: SignInReply, appleAuthorizationCode code: String?) async {
         tokenStore.write(reply.token)
         appleAuthorizationCode = code
+        signedOutNotice = nil
         nameRequest = nil
         addresses.clear()
         push.sessionStarted()
@@ -176,6 +178,35 @@ final class AppState {
         }
         tokenStore.clear()
         sessionEnded()
+    }
+
+    // MARK: - The account (S12.3, ADR 0040, 0105)
+
+    /// A line the sign-in screen shows after the session ended on purpose:
+    /// "Your account has been deleted." (ux-design §4.8). Memory only, and
+    /// gone with the next sign-in.
+    private(set) var signedOutNotice: String?
+
+    /// Deletes the account. Everything this phone holds of the person goes
+    /// only once the server confirms (architecture §10.5): a failure throws
+    /// and leaves the session, so the app never says an account is gone that
+    /// still exists. The device rows went with the account on the server, so
+    /// the phone's saved push token goes too, as on a confirmed sign-out.
+    func deleteAccount(appleAuthorizationCode code: String?) async throws {
+        try await api.deleteAccount(appleAuthorizationCode: code)
+        push.accountDeleted()
+        tokenStore.clear()
+        sessionEnded()
+        signedOutNotice = DeleteCopy.deleted
+    }
+
+    /// `PATCH /api/v1/me {name}`: the server's `meDto` replaces `me`, so the
+    /// name shown is the one it kept.
+    func updateName(_ name: String) async throws {
+        let me = try await api.updateName(name)
+        // Signed out meanwhile (a 401 elsewhere): nothing to show it on.
+        guard self.me != nil else { return }
+        phase = .signedIn(me)
     }
 
     /// The app left the screen: the address goes (ADR 0110, ux-design

@@ -33,25 +33,7 @@ struct ClientTabs: View {
         case .visit: VisitView(api: appState.api) { router.clientTab = .messages }
         case .messages: MessagesTab(api: appState.api)
         case .invite: InviteView(api: appState.api) { [appState] in await appState.refresh() }
-        case .account: ClientAccountView()
+        case .account: AccountView(appState: appState)
         }
-    }
-}
-
-/// Account (placeholder): enough to sign out, and in Debug to switch persona.
-private struct ClientAccountView: View {
-    @Environment(AppState.self) private var appState
-
-    var body: some View {
-        List {
-            Section {
-                if let name = appState.me?.name { LabeledContent("Name", value: name) }
-                Button("Sign out") { Task { await appState.signOut() } }
-            }
-            #if DEBUG
-            DeveloperSection()
-            #endif
-        }
-        .navigationTitle("Account")
     }
 }

@@ -85,4 +85,14 @@ final class StageScreenTests: XCTestCase {
         XCTAssertEqual(StageScreen.thanks(name: nil), "Thanks.")
         XCTAssertEqual(StageScreen.thanks(name: " "), "Thanks.")
     }
+
+    /// The answer comes as a push and a line in the app, never a text
+    /// (ADR 0110; ux-design §4.2).
+    func testRequestSentSaysTheAnswerComesInTheApp() {
+        XCTAssertEqual(
+            StageScreen.requestSentMessage,
+            "Your request is in. If it can go ahead, you'll hear from Yoyo in the app within a few days."
+        )
+        XCTAssertFalse(StageScreen.requestSentMessage.contains("text"))
+    }
 }

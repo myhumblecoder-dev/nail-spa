@@ -160,6 +160,18 @@ final class PushRegistration {
         tokens.token = nil
     }
 
+    /// The server confirmed an account deletion, which deleted every device
+    /// row the account had (src/lib/deletion.ts). The token the phone kept
+    /// is the one it last registered, normally for that account, so it is on
+    /// no account now: keeping it would only send a stale token with the next
+    /// sign-out, the same reason a confirmed sign-out forgets the one it sent.
+    /// (If an earlier account's unconfirmed sign-out left its token here and
+    /// this account never registered one, that earlier row stays until the
+    /// phone registers again, which moves the token: "phone wins".)
+    func accountDeleted() {
+        tokens.token = nil
+    }
+
     /// Where the signed-in person is now (nil: signed out).
     func update(stage: Stage?) {
         self.stage = stage

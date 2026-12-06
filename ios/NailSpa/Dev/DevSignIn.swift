@@ -59,12 +59,28 @@ enum DevLaunch {
         )
     }
 
+    /// Deleting asks Apple's sheet for a fresh code (ADR 0041). A launch with
+    /// `-DevAppleIdentityToken` already stands in for the sheet at sign-in,
+    /// so it stands in here too, with the same stand-in code; the local
+    /// server's fake revoke accepts it and writes a `revoke` outbox entry.
+    @MainActor
+    static func appleReauthorizer(in arguments: [String]) -> AppleReauthorizing? {
+        guard value(after: "-DevAppleIdentityToken", in: arguments) != nil else { return nil }
+        return DevAppleReauthorization()
+    }
+
     private static func value(after flag: String, in arguments: [String]) -> String? {
         guard let index = arguments.firstIndex(of: flag),
               arguments.indices.contains(index + 1),
               !arguments[index + 1].isEmpty else { return nil }
         return arguments[index + 1]
     }
+}
+
+/// What Apple's reauthorization sheet would hand back, without the sheet.
+@MainActor
+private struct DevAppleReauthorization: AppleReauthorizing {
+    func authorizationCode() async throws -> String? { "dev-authorization-code" }
 }
 
 extension APIClient {

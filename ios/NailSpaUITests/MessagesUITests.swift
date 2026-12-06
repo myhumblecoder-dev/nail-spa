@@ -106,6 +106,31 @@ final class MessagesUITests: XCTestCase {
     // MARK: -
 
     /// Kara writes through the API, as if from her own phone.
+    /// A thread whose only line is a notice's record (ADR 0110) previews it
+    /// as a notice in Yoyo's inbox, never "You: …" (issue #161): she never
+    /// wrote it, though it is stored `fromOwner`.
+    func testASystemLinePreviewsAsANoticeInYoyosInbox() throws {
+        // Yoyo's invite: Kara's 10 a day go to the invite tests.
+        let invite = try UITestInvites.create(from: "persona_owner", name: "Noor Vale")
+        let person = try UITestNewcomer.signUp(name: "Noor Vale")
+        try person.acceptThroughTheAPI(code: invite.code)
+        addTeardownBlock { person.delete() }
+        let id = try XCTUnwrap(person.api.call("GET", "/api/v1/me").json["id"] as? String)
+        // The real notify(), in the dev server: the push and its record line.
+        let sent = try UITestAPI.anonymous("POST", "/api/dev/notify", body: [
+            "to": id, "event": "request_approved", "key": "uitest-approved:\(id)", "data": [String: Any](),
+        ])
+        XCTAssertEqual(sent.status, 200, "dev notify: \(sent.json)")
+
+        let app = UITestApp.launch(as: "persona_owner")
+        openMessages(app)
+        let row = app.buttons["threads.row.\(id)"]
+        XCTAssertTrue(row.waitForExistence(timeout: UITestApp.timeout), "no inbox row for the new client")
+        XCTAssertTrue(row.label.contains("Notice: Welcome! You can book your first visit now."), row.label)
+        XCTAssertFalse(row.label.contains("You:"), row.label)
+        attachScreenshot("owner-inbox-notice")
+    }
+
     private func post(_ body: String, as persona: String) throws {
         // An IP literal: ATS leaves those alone, and the runner has no
         // localhost exception of its own.
