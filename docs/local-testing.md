@@ -677,7 +677,7 @@ To see pushes **in the Simulator**, including what a tap opens:
   `scripts/ios-test.sh ui` does this for you (PushRouteUITests). To ask
   again, reset the permission: `xcrun simctl privacy booted reset all
   dev.myhumblecoder.nailspa`, or delete the app.
-- Turn them off in Settings › Notifications › Nail Spa and come back: Visit
+- Turn them off in Settings › Notifications › YoCandy and come back: Visit
   (client) and Today (Yoyo) show "Notifications are off", and the app sends
   `DELETE /api/v1/devices` for this phone's token. While allowed, each launch
   sends `POST /api/v1/devices {token, apnsEnv}` (Debug: `sandbox`); sign-out
@@ -694,7 +694,7 @@ To see pushes **in the Simulator**, including what a tap opens:
   in Yoyo's view of the thread (ux-design §6.1). `POST /api/dev/notify`
   with `request_approved` for `persona_l2` makes one.
 - `xcrun simctl openurl booted nailspa://<route>` (any push route, `i/<code>`
-  or `m/<id>`) asks "Open in “Nail Spa”?" first; tap Open. A link or push
+  or `m/<id>`) asks "Open in “YoCandy”?" first; tap Open. A link or push
   while signed out is held and opens after sign-in.
 
 Tap the banner: the app should open that screen. That is the notification-routing

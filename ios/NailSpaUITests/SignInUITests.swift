@@ -17,6 +17,8 @@ final class SignInUITests: XCTestCase {
         let apple = app.buttons["signIn.apple"]
         XCTAssertTrue(apple.waitForExistence(timeout: UITestApp.timeout), "no Sign in with Apple button")
         XCTAssertTrue(apple.isEnabled)
+        // The public name since 2026-12-05 (PR #183); "Nail Spa" was the working name.
+        XCTAssertTrue(app.staticTexts["Yo Candy Nails"].exists, "the sign-in title is not the studio's name")
 
         let google = NSPredicate(format: "label CONTAINS[c] 'Google'")
         XCTAssertEqual(app.descendants(matching: .any).matching(google).count, 0, "a Google control is still there")

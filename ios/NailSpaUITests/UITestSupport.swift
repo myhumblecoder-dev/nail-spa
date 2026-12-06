@@ -61,8 +61,8 @@ enum UITestApp {
     }
 
     /// Opens a link the way `xcrun simctl openurl` does. iOS asks "Open in
-    /// “Nail Spa”?" for a custom scheme opened from outside the app; the
-    /// test answers it as a person would.
+    /// “YoCandy”?" (the display name) for a custom scheme opened from outside
+    /// the app; the test answers it as a person would.
     static func open(_ link: String, in app: XCUIApplication) {
         app.open(URL(string: link)!)
         let confirm = springboard.buttons["Open"]
