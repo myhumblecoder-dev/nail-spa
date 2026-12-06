@@ -11,6 +11,16 @@ const HOUR = 60 * 60 * 1000
 export const SIGNIN_LIMIT = { limit: 30, windowMs: HOUR, key: (ip: string) => `signin:ip:${ip}` }
 
 /**
+ * The sign-in limit to apply: SIGNIN_LIMIT's 30, or 300 when dev tools are on.
+ * A full local iOS UI suite signs in from one IP about 30 times an hour (#179);
+ * the caller passes `devToolsEnabled()`, the one switch, so every production
+ * build keeps 30 (ADR 0058).
+ */
+export function signInLimit(devTools: boolean): number {
+  return devTools ? 300 : SIGNIN_LIMIT.limit
+}
+
+/**
  * `join-request:ip:<ip>`, 20 a day. Never refused out loud (ADR 0037): an
  * attempt over the limit still gets the same 202 and is stored FILTERED.
  * 20, not 5, so a shared home or office IP does not filter honest requesters

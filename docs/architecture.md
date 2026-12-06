@@ -1037,7 +1037,7 @@ step; the rest are unchanged (Q4).
 |---|---|---|
 | `join-request:ip:<ip>` | 20 / day ([ADR 0087](adrs/0087-join-request-name-rules-and-deferred-asks.md)) | still `202` — counted, filtered, never revealed |
 | `invite-preview:ip:<ip>` | 30 / hour (`INVITE_PREVIEW_LIMIT`, one constant for the API and the page) | 429 (the `/i/[code]` page counts in the same bucket and shows its one neutral message instead, ADR 0091) |
-| `signin:ip:<ip>` | 30 / hour | 429 |
+| `signin:ip:<ip>` | 30 / hour (300 only while `devToolsEnabled()`, so a full local UI suite from one IP fits; never in any build, #179) | 429 |
 | `invites:create:user:<id>` | 10 / day | 429 |
 | `reports:user:<id>` | 20 / day (`REPORT_LIMIT`) | 429, before the message is looked up |
 

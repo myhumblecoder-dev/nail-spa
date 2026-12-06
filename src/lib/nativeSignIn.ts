@@ -7,7 +7,8 @@ import { getSettings } from '@/lib/settings'
 import { ME_SELECT, meDto, type MeUser } from '@/lib/dto'
 import { InvalidIdTokenError, verifyIdToken, type Provider } from '@/lib/identity'
 import { signInWithIdentity } from '@/lib/signIn'
-import { SIGNIN_LIMIT, clientIp, hit } from '@/lib/rateLimit'
+import { SIGNIN_LIMIT, clientIp, hit, signInLimit } from '@/lib/rateLimit'
+import { devToolsEnabled } from '@/lib/devTools'
 
 // The handler behind POST /api/v1/auth/apple (architecture §2.2, §4; Sign in
 // with Apple is the only provider, ADR 0110): the iOS app posts Apple's ID
@@ -49,7 +50,7 @@ export async function nativeSignIn(request: Request, provider: Provider): Promis
 
   // Counted first, so bad and garbage tokens use up the window too.
   const ip = clientIp(request)
-  const limit = await hit(SIGNIN_LIMIT.key(ip), SIGNIN_LIMIT.limit, SIGNIN_LIMIT.windowMs, at)
+  const limit = await hit(SIGNIN_LIMIT.key(ip), signInLimit(devToolsEnabled()), SIGNIN_LIMIT.windowMs, at)
   if (!limit.allowed) return fail(429, 'too_many_attempts')
 
   const parsed = route.body.safeParse(await request.json().catch(() => null))
