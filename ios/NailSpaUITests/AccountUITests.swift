@@ -87,7 +87,7 @@ final class AccountUITests: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: UITestApp.timeout))
         tab.tap()
         let line = app.staticTexts["settings.ownerCannotDelete"]
-        XCTAssertTrue(line.waitForExistence(timeout: UITestApp.timeout))
+        XCTAssertTrue(app.scrollTo(line), "no owner-cannot-delete line")
         XCTAssertTrue(line.label.contains("can't be deleted in the app"), line.label)
         XCTAssertFalse(app.buttons["account.delete"].exists)
     }

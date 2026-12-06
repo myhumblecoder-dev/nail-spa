@@ -75,7 +75,15 @@ struct AccountView: View {
 /// Next.js project.
 struct LegalLinksSection: View {
     var body: some View {
-        Section {
+        Section { LegalLinkRows() }
+    }
+}
+
+/// The rows of `LegalLinksSection`, for a section that holds more (Yoyo's
+/// Settings › Legal, next to her studio terms).
+struct LegalLinkRows: View {
+    var body: some View {
+        Group {
             ForEach(LegalLink.allCases, id: \.self) { link in
                 if let url = link.url(base: AppConfig.apiBaseURL) {
                     Link(destination: url) {

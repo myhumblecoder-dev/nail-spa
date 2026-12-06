@@ -44,6 +44,9 @@ enum Destination: Hashable {
     /// Client detail (S8.2): from People › Clients, a thread's "View client"
     /// (S10.3), or another client's Invited by / People they invited.
     case client(id: String)
+    /// A page of Yoyo's Settings (S9.8). In-app only: no link or push parses
+    /// to one, so the Router never lands a route here.
+    case settings(SettingsPage)
 
     var isRequest: Bool {
         switch self {
@@ -61,6 +64,7 @@ enum Destination: Hashable {
         case .thread: "That conversation is no longer available."
         case .client: "That client is no longer available."
         case .day, .briefing: "That day is no longer available."
+        case .settings: "That page is no longer available."
         }
     }
 }
