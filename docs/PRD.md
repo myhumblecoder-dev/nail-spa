@@ -1,4 +1,4 @@
-# Nail Spa — Product Requirements
+# Yo Candy Nails — Product Requirements
 
 **Developer:** Thomas Gooch · **First customer:** Yoyo (home nail studio) · **Status:** v1 planning, 2026-11-30; iPhone only, Apple sign-in only, no phone numbers or SMS per [ADR 0110](adrs/0110-iphone-only-apple-sign-in-no-phone-no-sms.md), 2026-12-04; deterministic, no AI, per [ADR 0111](adrs/0111-deterministic-only-no-ai.md), 2026-12-04
 

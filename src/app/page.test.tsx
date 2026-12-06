@@ -71,7 +71,7 @@ describe('/ — the landing page (ADR 0091)', () => {
     settings.mockRejectedValue(new Error('database down'))
     render(await Home())
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Book with Yoyo — by invitation.')
-    expect(screen.getAllByText('Nail Spa').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Yo Candy Nails').length).toBeGreaterThan(0)
   })
 
   // ADR 0110 and ADR 0111: the steps also show on /i/<code>.

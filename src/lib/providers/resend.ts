@@ -11,8 +11,8 @@ const TIMEOUT_MS = 10_000
 
 /**
  * `RESEND_API_KEY` (Sensitive) and `EMAIL_FROM`, an address on a domain
- * verified in Resend (or Resend's test sender), e.g. `Nail Spa
- * <reports@example.com>`. The production build refuses without them
+ * verified in Resend (or Resend's test sender), e.g. `Yo Candy
+ * Nails <reports@example.com>`. The production build refuses without them
  * (scripts/vercel-build.mjs repeats this list; resend.test.ts fails if it drifts).
  */
 export const RESEND_ENV_VARS = ['RESEND_API_KEY', 'EMAIL_FROM'] as const

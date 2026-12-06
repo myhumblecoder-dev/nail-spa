@@ -370,7 +370,7 @@ describe('reportEmail: a fixed template of ids and facts (ADR 0111, ADR 0114)', 
 
   it('names the report, the message, who reported, why, when in studio time, and where to look', () => {
     expect(reportEmail(facts)).toEqual({
-      subject: 'Nail Spa: a client reported a message (report rep_1)',
+      subject: 'Yo Candy Nails: a client reported a message (report rep_1)',
       text: [
         "A client reported one of Yoyo's messages. Look within 24 hours.",
         '',
@@ -388,7 +388,7 @@ describe('reportEmail: a fixed template of ids and facts (ADR 0111, ADR 0114)', 
 
   it('marks a report from the App Review demo account in the subject and the first line (ADR 0115)', () => {
     const { subject, text } = reportEmail({ ...facts, demo: true })
-    expect(subject).toBe('Nail Spa: a client reported a message (App Review demo account) (report rep_1)')
+    expect(subject).toBe('Yo Candy Nails: a client reported a message (App Review demo account) (report rep_1)')
     expect(text.split('\n')[0]).toBe("A client reported one of Yoyo's messages (App Review demo account). Look within 24 hours.")
     // Otherwise the same template: the same ids and facts, and nothing more.
     expect(text.split('\n').slice(1)).toEqual(reportEmail(facts).text.split('\n').slice(1))

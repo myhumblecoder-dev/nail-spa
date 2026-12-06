@@ -1137,8 +1137,8 @@ the script with stubbed `prisma` and `next`.
    The owner creates a Resend account (resend.com), then either verifies a
    sending domain in Resend (Domains › Add domain, then the DNS records it
    lists at the domain's DNS host, until it shows Verified) and uses an
-   address on it, e.g. `Nail Spa <reports@<that domain>>`, or, until a domain
-   is verified, uses Resend's test sender `Nail Spa <onboarding@resend.dev>`,
+   address on it, e.g. `Yo Candy Nails <reports@<that domain>>`, or, until a domain
+   is verified, uses Resend's test sender `Yo Candy Nails <onboarding@resend.dev>`,
    which delivers only to the address the Resend account was created with,
    so that account must be `SUPPORT_EMAIL`'s address. Create an API key with
    "Sending access", then in Vercel, **Production** scope, set
@@ -1149,6 +1149,17 @@ the script with stubbed `prisma` and `next`.
    as `sent` in `Notice`; `failed` with `lastError` `email: not_configured`,
    `validation_error` or `http_<status>` says what to fix. Emails go to
    `SUPPORT_EMAIL` (step 4).
+6. **Studio name.** The app's public name is Yo Candy Nails (owner decision,
+   2026-12-05). `getSettings` creates the Settings row with the schema
+   defaults (`create: { id: 1 }`), and the schema default for `studioName`
+   is still the working name "Nail Spa" (schema changes need the owner's OK).
+   So after the first deploy, Yoyo (or the owner) sets the studio name in
+   Settings to "Yo Candy Nails": `PATCH /api/v1/owner/settings` with
+   `{"studioName": "Yo Candy Nails"}` signed in as the owner, or the app's
+   owner Settings screen once it has one. The website's titles and pages and
+   the app's studio name read it from there. Check by loading `/`: the page
+   title reads "Yo Candy Nails". The code's fallback when Settings can't be
+   read (`DEFAULT_STUDIO_NAME`) is already "Yo Candy Nails".
 
 ### 8.6 Moderation: reporting messages (App Store guideline 1.2)
 

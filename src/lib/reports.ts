@@ -29,6 +29,7 @@ import { personName } from '@/lib/personName'
 import { getSettings } from '@/lib/settings'
 import { sendEmailOnce } from '@/lib/email'
 import { SUPPORT_EMAIL } from '@/lib/contact'
+import { DEFAULT_STUDIO_NAME } from '@/lib/siteMetadata'
 import { appRoute } from '@/lib/links'
 import { formatTime, studioDateAndMinute } from '@/lib/studioTime'
 
@@ -104,7 +105,7 @@ export function reportEmail(f: ReportEmailFacts): { subject: string; text: strin
   const client = f.reporterRole === 'CLIENT'
   const demo = f.demo ? ' (App Review demo account)' : ''
   return {
-    subject: `Nail Spa: ${client ? 'a client' : 'Yoyo'} reported a message${demo} (report ${f.reportId})`,
+    subject: `${DEFAULT_STUDIO_NAME}: ${client ? 'a client' : 'Yoyo'} reported a message${demo} (report ${f.reportId})`,
     text: [
       `${client ? "A client reported one of Yoyo's messages" : "Yoyo reported a client's message"}${demo}. Look within 24 hours.`,
       '',

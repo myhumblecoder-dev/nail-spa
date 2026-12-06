@@ -20,12 +20,12 @@ describe('root layout metadata', () => {
     })
   })
 
-  it('falls back to "Nail Spa" instead of failing the page when Settings cannot be read', async () => {
+  it('falls back to "Yo Candy Nails" instead of failing the page when Settings cannot be read', async () => {
     // A preview database without the schema, or the database down: the page
     // itself may still render, so the title must not take it down.
     read.mockRejectedValue(new Error('relation "Settings" does not exist'))
     await expect(generateMetadata()).resolves.toMatchObject({
-      title: { default: 'Nail Spa', template: '%s · Nail Spa' },
+      title: { default: 'Yo Candy Nails', template: '%s · Yo Candy Nails' },
       robots: { index: false, follow: false },
     })
     expect(console.error).toHaveBeenCalled()
