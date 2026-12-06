@@ -214,6 +214,11 @@ enum MessageTime {
         return SlotFormatter.date(date, in: calendar)
     }
 
+    /// The studio date ("YYYY-MM-DD") an instant falls on.
+    static func studioDate(_ iso: String, in calendar: StudioCalendar) -> String? {
+        studio(iso, in: calendar)?.0
+    }
+
     private static func studio(_ iso: String, in calendar: StudioCalendar) -> (String, Int)? {
         guard let instant = parse(iso) else { return nil }
         let c = calendar.calendar.dateComponents([.hour, .minute], from: instant)

@@ -30,6 +30,14 @@ struct RouteDestinationView: View {
                 // the composer's and the bubbles' inside it.
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("route.\(identifier)")
+        case .client(let id):
+            // S8.2: from People › Clients, a thread's "View client", or
+            // another client's Invited by / People they invited.
+            ClientDetailView(id: id)
+                .id(destination)
+                // A container, so the rows' own identifiers survive.
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("route.\(identifier)")
         case .confirmation(let id):
             // S7.6: "Does Priya know you?", from a Visit card or the push
             // (`/confirmations/<id>`).

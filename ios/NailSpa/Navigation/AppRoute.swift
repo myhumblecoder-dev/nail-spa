@@ -41,8 +41,8 @@ enum Destination: Hashable {
     case thread(clientId: String)
     case briefing(date: String)
     case confirmation(id: String)
-    /// A client, from a thread's "View client" (S10.3). Shows a placeholder
-    /// until Client detail (S8.2) replaces it.
+    /// Client detail (S8.2): from People › Clients, a thread's "View client"
+    /// (S10.3), or another client's Invited by / People they invited.
     case client(id: String)
 
     var isRequest: Bool {
