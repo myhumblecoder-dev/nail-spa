@@ -416,7 +416,13 @@ export function ownerClientDto(row: OwnerClientRow, today: string): OwnerClientD
     id: row.id,
     name: row.name ?? FORMER_CLIENT,
     status: row.status,
-    levelLabel: levelLabel({ depth: row.depth, joinedVia: row.joinedVia, inviterName: row.invitedBy?.name ?? null }),
+    // A deleted inviter or confirmer is still a row, with no name; only a
+    // request approved without a YES has no invitedBy at all (#139).
+    levelLabel: levelLabel({
+      depth: row.depth,
+      joinedVia: row.joinedVia,
+      inviterName: row.invitedBy ? (row.invitedBy.name ?? FORMER_CLIENT) : null,
+    }),
     depth: row.depth,
     joinedVia: row.joinedVia,
     memberSince: row.admittedAt ? row.admittedAt.toISOString() : null,

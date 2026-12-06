@@ -284,6 +284,17 @@ describe('DELETE /api/v1/me (delete account)', () => {
     expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, 'c-123', '001234.kara.0042')
   })
 
+  it('schedules the revoke whenever deleteAccount says it is due: one condition, appleSub !== null, in both places', async () => {
+    // An Account row with an empty providerAccountId is still an Apple
+    // sign-in: deleteAccount calls the revoke due, so the route must run it
+    // and let the ledger record the outcome, not silently skip it.
+    mockDelete.mockResolvedValue({ ok: true, cancelled: [], appleRevokeDue: true, appleSub: '' })
+    expect((await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 'c-123' })).status).toBe(200)
+    expect(mockAfter).toHaveBeenCalledTimes(1)
+    await runAfter()
+    expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, 'c-123', '')
+  })
+
   it('schedules no revoke for someone with no Apple sign-in', async () => {
     mockDelete.mockResolvedValue({ ok: true, cancelled: [], appleRevokeDue: false, appleSub: null })
     expect((await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 'c-123' })).status).toBe(200)

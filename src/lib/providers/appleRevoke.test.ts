@@ -146,7 +146,9 @@ describe('appleRevoke.revoke (real)', () => {
 
     it('never puts either sub in the error', async () => {
       fetchMock.mockResolvedValueOnce(await exchanged('009999.someone-else.0001'))
-      const { error } = await appleRevoke.revoke('c-123', NOW, SUB)
+      const { ok, error } = await appleRevoke.revoke('c-123', NOW, SUB)
+      // Without this, a revoke that wrongly succeeded (error undefined) would pass.
+      expect(ok).toBe(false)
       expect(error).not.toContain(SUB)
       expect(error).not.toContain('someone-else')
     })

@@ -143,7 +143,10 @@ describe('POST /api/v1/auth/apple', () => {
     expect(res.status).toBe(401)
   })
 
-  it('is 429 too_many_attempts over the per-IP limit, counted before the token is read', async () => {
+  it('is 429 too_many_attempts over the per-IP limit of 30 an hour in production, counted before the token is read', async () => {
+    // A production build with DEV_AUTH leaked into its environment: dev tools
+    // stay off, so the production limit holds (ADR 0058).
+    vi.stubEnv('NODE_ENV', 'production')
     mockHit.mockResolvedValue({ allowed: false, count: 31, resetAt: new Date() })
 
     const res = await post({ identityToken: 'anything' })
@@ -152,6 +155,24 @@ describe('POST /api/v1/auth/apple', () => {
     await expect(res.json()).resolves.toEqual({ error: 'too_many_attempts' })
     expect(mockHit).toHaveBeenCalledWith('signin:ip:203.0.113.7', 30, 60 * 60 * 1000, expect.any(Date))
     expect(mockSignIn).not.toHaveBeenCalled()
+  })
+
+  it('keeps 30 an hour outside production when DEV_AUTH is off (#179)', async () => {
+    vi.stubEnv('DEV_AUTH', '')
+    mockHit.mockResolvedValue({ allowed: false, count: 31, resetAt: new Date() })
+
+    await post({ identityToken: 'anything' })
+
+    expect(mockHit).toHaveBeenCalledWith('signin:ip:203.0.113.7', 30, 60 * 60 * 1000, expect.any(Date))
+  })
+
+  it('allows 300 an hour only when dev tools are on, so a full UI suite fits (#179)', async () => {
+    mockHit.mockResolvedValue({ allowed: false, count: 301, resetAt: new Date() })
+
+    const res = await post({ identityToken: 'anything' })
+
+    expect(res.status).toBe(429)
+    expect(mockHit).toHaveBeenCalledWith('signin:ip:203.0.113.7', 300, 60 * 60 * 1000, expect.any(Date))
   })
 
   it.each([

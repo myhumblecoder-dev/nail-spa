@@ -4,12 +4,12 @@ import { Field } from './Field'
 
 describe('Field', () => {
   it('has a visible label tied to its input', () => {
-    render(<Field label="Phone number" type="tel" autoComplete="tel" name="phone" />)
-    const input = screen.getByRole('textbox', { name: 'Phone number' })
-    expect(input).toHaveAttribute('type', 'tel')
-    expect(input).toHaveAttribute('autocomplete', 'tel')
-    expect(input).toHaveAttribute('name', 'phone')
-    expect(screen.getByText('Phone number').tagName).toBe('LABEL')
+    render(<Field label="Your name" type="text" autoComplete="name" name="name" />)
+    const input = screen.getByRole('textbox', { name: 'Your name' })
+    expect(input).toHaveAttribute('type', 'text')
+    expect(input).toHaveAttribute('autocomplete', 'name')
+    expect(input).toHaveAttribute('name', 'name')
+    expect(screen.getByText('Your name').tagName).toBe('LABEL')
   })
 
   it('is valid and has no description when there is no error or hint', () => {
@@ -20,17 +20,17 @@ describe('Field', () => {
   })
 
   it('announces an error and links it to the input', () => {
-    render(<Field label="Code" error="That code didn't work. Try again." />)
-    const input = screen.getByRole('textbox', { name: 'Code' })
+    render(<Field label="Phrase" error="Use letters only." />)
+    const input = screen.getByRole('textbox', { name: 'Phrase' })
     expect(input).toHaveAttribute('aria-invalid', 'true')
-    expect(input).toHaveAccessibleDescription("That code didn't work. Try again.")
-    expect(screen.getByRole('alert')).toHaveTextContent("That code didn't work. Try again.")
+    expect(input).toHaveAccessibleDescription('Use letters only.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Use letters only.')
   })
 
   it('describes the input with its hint, and with the hint and error together', () => {
-    render(<Field label="Code" hint="We texted it to you." error="Too short." />)
-    expect(screen.getByRole('textbox', { name: 'Code' })).toHaveAccessibleDescription(
-      'We texted it to you. Too short.'
+    render(<Field label="Phrase" hint="A member can tell you." error="Too short." />)
+    expect(screen.getByRole('textbox', { name: 'Phrase' })).toHaveAccessibleDescription(
+      'A member can tell you. Too short.'
     )
   })
 
@@ -57,11 +57,11 @@ describe('Field', () => {
     render(
       <>
         <p id="terms-note">See the studio terms.</p>
-        <Field label="Code" aria-describedby="terms-note" hint="We texted it to you." error="Too short." />
+        <Field label="Phrase" aria-describedby="terms-note" hint="A member can tell you." error="Too short." />
       </>
     )
-    expect(screen.getByRole('textbox', { name: 'Code' })).toHaveAccessibleDescription(
-      'See the studio terms. We texted it to you. Too short.'
+    expect(screen.getByRole('textbox', { name: 'Phrase' })).toHaveAccessibleDescription(
+      'See the studio terms. A member can tell you. Too short.'
     )
   })
 
@@ -77,7 +77,7 @@ describe('Field', () => {
 
   it('reports invalid from its error, whatever aria-invalid the caller spreads in', () => {
     const stray = { 'aria-invalid': false } as object
-    render(<Field label="Code" error="Too short." {...stray} />)
-    expect(screen.getByRole('textbox', { name: 'Code' })).toHaveAttribute('aria-invalid', 'true')
+    render(<Field label="Phrase" error="Too short." {...stray} />)
+    expect(screen.getByRole('textbox', { name: 'Phrase' })).toHaveAttribute('aria-invalid', 'true')
   })
 })

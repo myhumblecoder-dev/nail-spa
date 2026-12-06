@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { hit, windowStart, clientIp, expireWindows, SIGNIN_LIMIT, LONGEST_WINDOW_MS, JOIN_REQUEST_LIMIT, INVITE_PREVIEW_LIMIT } from './rateLimit'
+import { hit, windowStart, clientIp, expireWindows, SIGNIN_LIMIT, signInLimit, LONGEST_WINDOW_MS, JOIN_REQUEST_LIMIT, INVITE_PREVIEW_LIMIT } from './rateLimit'
 import { INVITE_CREATE_LIMIT } from './invites'
 import { prisma } from '@/lib/db'
 
@@ -81,6 +81,17 @@ describe('SIGNIN_LIMIT', () => {
   it('is 30 an hour per IP (architecture §8.1)', () => {
     expect(SIGNIN_LIMIT).toMatchObject({ limit: 30, windowMs: HOUR })
     expect(SIGNIN_LIMIT.key('1.2.3.4')).toBe('signin:ip:1.2.3.4')
+  })
+})
+
+describe('signInLimit (#179)', () => {
+  it('is the production 30 whenever dev tools are off', () => {
+    expect(signInLimit(false)).toBe(30)
+    expect(signInLimit(false)).toBe(SIGNIN_LIMIT.limit)
+  })
+
+  it('is 300 only when dev tools are on, so a full local UI suite from one IP fits', () => {
+    expect(signInLimit(true)).toBe(300)
   })
 })
 

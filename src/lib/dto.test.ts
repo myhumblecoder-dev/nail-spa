@@ -545,6 +545,25 @@ describe('ownerClientDto', () => {
   it('no visits yet: lastVisit and nextVisit are null', () => {
     expect(ownerClientDto({ ...mia, bookings: [] } as never, today)).toMatchObject({ lastVisit: null, nextVisit: null })
   })
+
+  // A deleted member is a nameless tombstone row (deletion.ts), so invitedBy
+  // is still there with name null; no confirmer at all is invitedBy null.
+  const deleted = { id: 'persona_gone', name: null }
+  const priya = { ...mia, id: 'persona_req', name: 'Priya Shah', joinedVia: 'REQUEST' }
+
+  it('a requester whose confirmer deleted their account was "confirmed by Former client", like an invitee (#180, #139)', () => {
+    expect(ownerClientDto({ ...priya, invitedBy: deleted } as never, today).levelLabel).toBe(
+      'via request (confirmed by Former client)'
+    )
+  })
+
+  it('a requester approved with no confirmer is plain "via request"', () => {
+    expect(ownerClientDto({ ...priya, invitedBy: null } as never, today).levelLabel).toBe('via request')
+  })
+
+  it('an invitee whose inviter deleted their account is "Friend of Former client"', () => {
+    expect(ownerClientDto({ ...mia, invitedBy: deleted } as never, today).levelLabel).toBe('Friend of Former client')
+  })
 })
 
 describe('ownerNoteDto', () => {

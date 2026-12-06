@@ -50,14 +50,9 @@ export default async function DevUi() {
         <Card title="Fields">
           <form className="flex flex-col gap-4">
             <Field label="Your name" autoComplete="name" />
-            <Field label="Phone number" type="tel" autoComplete="tel" placeholder="(555) 555-0100" />
-            <Field
-              label="Code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              hint="We texted it to you."
-              error="That code didn't work. Try again."
-            />
+            {/* No phone or texted code: the app has neither (ADR 0110). */}
+            <Field label="The studio's phrase" autoComplete="off" hint="A member can tell you." />
+            <Field label="A member you know" autoComplete="off" error="Use their first and last name." />
           </form>
         </Card>
 
