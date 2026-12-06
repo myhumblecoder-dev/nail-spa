@@ -255,7 +255,12 @@ describe('PATCH /api/v1/me (change name)', () => {
 describe('DELETE /api/v1/me (delete account)', () => {
   beforeEach(() => {
     mockAuthenticate.mockResolvedValue({ user: karaUser, via: 'bearer' } as never)
-    mockDelete.mockResolvedValue({ ok: true, cancelled: [{ id: 'bk_kara_tomorrow', date: '2026-12-04' }], appleRevokeDue: true })
+    mockDelete.mockResolvedValue({
+      ok: true,
+      cancelled: [{ id: 'bk_kara_tomorrow', date: '2026-12-04' }],
+      appleRevokeDue: true,
+      appleSub: '001234.kara.0042',
+    })
   })
 
   /** Runs whatever the route handed to after(), as Next does once the response is sent. */
@@ -275,11 +280,12 @@ describe('DELETE /api/v1/me (delete account)', () => {
     expect(mockAfter).toHaveBeenCalledTimes(1)
 
     await runAfter()
-    expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, 'c-123')
+    // With her Apple sub, so only a grant that is hers is revoked (#175).
+    expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, 'c-123', '001234.kara.0042')
   })
 
   it('schedules no revoke for someone with no Apple sign-in', async () => {
-    mockDelete.mockResolvedValue({ ok: true, cancelled: [], appleRevokeDue: false })
+    mockDelete.mockResolvedValue({ ok: true, cancelled: [], appleRevokeDue: false, appleSub: null })
     expect((await send('DELETE', { confirm: 'DELETE', appleAuthorizationCode: 'c-123' })).status).toBe(200)
     expect(mockAfter).not.toHaveBeenCalled()
   })
@@ -287,7 +293,7 @@ describe('DELETE /api/v1/me (delete account)', () => {
   it('deletes without an Apple code too (the website): the revoke records no_code, best effort', async () => {
     expect((await send('DELETE', { confirm: 'DELETE' })).status).toBe(200)
     await runAfter()
-    expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, null)
+    expect(revokeAppleTokens).toHaveBeenCalledWith('persona_l1', NOW, null, '001234.kara.0042')
   })
 
   it('ignores an Apple code that is not a usable string rather than refusing the deletion', async () => {

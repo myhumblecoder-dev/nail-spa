@@ -1,9 +1,10 @@
-import { importPKCS8, SignJWT } from 'jose'
+import { decodeJwt, importPKCS8, SignJWT } from 'jose'
 import type { AppleRevokeProvider, AppleRevokeResult } from './types'
 
 // Sign in with Apple token revocation on account deletion (ADR 0041,
 // architecture §10.5). The app sends a fresh `authorizationCode`; we exchange
-// it at /auth/token and revoke what comes back at /auth/revoke. Both calls
+// it at /auth/token, check the id_token in the answer is the deleted
+// account's, and revoke what came back at /auth/revoke. Both calls
 // need a client secret: a JWT signed with the SIWA key (.p8). Apple lets that
 // JWT live up to six months; we mint one per call for a few minutes, so there
 // is nothing to rotate and nothing that silently expires.
@@ -67,8 +68,29 @@ function failure(step: 'token' | 'revoke', res: { status: number; body: Record<s
   return { ok: false, error: `${step}_${known ? name : res.status}` }
 }
 
+/**
+ * The `sub` of the `id_token` Apple's /auth/token returned: whose grant the
+ * code opened. Read without checking the signature, on purpose. This token is
+ * not one a client handed us (those are verified against Apple's keys in
+ * src/lib/identity.ts); it is in Apple's own answer to a request we made over
+ * TLS to appleid.apple.com, authenticated with our client secret, for a
+ * single-use code. OpenID Connect Core §3.1.3.7 lets TLS stand in for the
+ * signature in exactly that case. Verifying would add a fetch of Apple's key
+ * set to an after() task and prove nothing TLS hasn't already.
+ */
+function idTokenSub(idToken: unknown): { ok: true; sub: string } | { ok: false; error: string } {
+  if (idToken === undefined || idToken === null) return { ok: false, error: 'id_token_missing' }
+  if (typeof idToken !== 'string') return { ok: false, error: 'id_token_invalid' }
+  try {
+    const { sub } = decodeJwt(idToken)
+    return typeof sub === 'string' && sub.length > 0 ? { ok: true, sub } : { ok: false, error: 'id_token_invalid' }
+  } catch {
+    return { ok: false, error: 'id_token_invalid' }
+  }
+}
+
 export const appleRevoke: AppleRevokeProvider = {
-  async revoke(authorizationCode, now) {
+  async revoke(authorizationCode, now, expectedSub) {
     if (missingAppleRevokeEnv(process.env).length > 0) return { ok: false, error: 'not_configured' }
     const config = Object.fromEntries(APPLE_REVOKE_ENV.map((n) => [n, process.env[n]!.trim()])) as AppleRevokeConfig
 
@@ -83,6 +105,12 @@ export const appleRevoke: AppleRevokeProvider = {
     try {
       const token = await post('/auth/token', { ...client, code: authorizationCode, grant_type: 'authorization_code' })
       if (!token.ok) return failure('token', token)
+
+      // Revoke only the grant of the account being deleted (#175): if the
+      // phone has switched Apple IDs, the fresh code is the other ID's.
+      const owner = idTokenSub(token.body?.id_token)
+      if (!owner.ok) return owner
+      if (owner.sub !== expectedSub) return { ok: false, error: 'sub_mismatch' }
 
       // Revoking the refresh token ends the whole grant; an access token is
       // the fallback when Apple returned none.

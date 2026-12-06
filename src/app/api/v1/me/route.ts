@@ -68,7 +68,8 @@ const APPLE_CODE_MAX = 2048
  * `200 {ok: true}` only once the tombstone is committed: the app clears its
  * token on that answer. Every session is gone, so the website's cookie is
  * cleared as well. The Apple revoke (two calls to Apple) runs in after(),
- * once the answer is sent; its outcome is in the Notice ledger (ADR 0105).
+ * once the answer is sent, and revokes only if the code is this account's
+ * Apple ID (#175); its outcome is in the Notice ledger (ADR 0105).
  */
 export async function DELETE(request: Request) {
   const caller = await requireSignedIn(request, { allowRemoved: true })
@@ -88,7 +89,8 @@ export async function DELETE(request: Request) {
     if (result.error === 'not_found') return fail(401, 'signed_out')
     return fail(result.status, result.error, result.message)
   }
-  if (result.appleRevokeDue) after(() => revokeAppleTokens(caller.id, at, appleAuthorizationCode))
+  const { appleSub } = result
+  if (appleSub) after(() => revokeAppleTokens(caller.id, at, appleAuthorizationCode, appleSub))
 
   // authenticate() decides by the Authorization header alone when present, so
   // without one this request came in on the website's cookie.

@@ -1483,6 +1483,20 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   `token_invalid_grant`, never the code). A failure never blocks or undoes
   the deletion and is not retried: the code is single-use, so a failure is
   written with `attempts = MAX_ATTEMPTS` and `retryable()` never lists it.
+  **Only the account's own grant is revoked** (#175): `deleteAccount` reads
+  the Apple `Account`'s `providerAccountId` (its `sub`) before deleting the
+  row and hands it to the revoke. After the exchange, the provider reads the
+  `sub` of the `id_token` in Apple's answer and revokes only if it matches.
+  If the phone has switched Apple IDs since sign-up, the fresh code is the
+  other ID's: nothing is revoked and the row records `sub_mismatch`. An answer
+  with no `id_token` records `id_token_missing`, and one that can't be read
+  records `id_token_invalid`. Nothing is revoked in either case. All three are
+  `failed` and spent, like `no_code`, and the account is deleted all the same.
+  The `id_token`'s signature isn't checked here: it arrives in Apple's
+  own answer, over TLS, to a request we authenticated with our client secret,
+  which OpenID Connect Core §3.1.3.7 accepts in place of the signature (tokens
+  a client hands us are still verified against Apple's keys, §2). Neither
+  `sub` is logged or stored.
 - `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
   name, email, user content (messages), customer support. No phone number
   (per ADR 0110). Declare
