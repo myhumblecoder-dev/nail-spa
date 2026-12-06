@@ -11,7 +11,7 @@
  * before anything seeded, picked per run so that nobody holds them. Rows carry
  * a per-run id and only those (and the Notice keys naming them) are removed.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { config } from 'dotenv'
@@ -27,7 +27,7 @@ const { getSettings } = await import('@/lib/settings')
 const { studioInstant } = await import('@/lib/studioTime')
 const { addDays, dayHoldFor } = await import('@/lib/booking')
 const outbox = await import('@/lib/outbox')
-const { setNow, resetNow } = await import('@/lib/clock')
+const { now, setNow, resetNow } = await import('@/lib/clock')
 const { createBooking, changeBooking } = await import('@/lib/bookingService')
 
 const RUN = `dbtest-remind-${process.pid}-${Date.now()}`
@@ -49,6 +49,18 @@ const pushes = () => outbox.list({ to: TOKEN })
 const lines = (clientId: string) =>
   prisma.message.findMany({ where: { clientId, system: true }, select: { noticeKey: true, body: true } })
 const reminderLines = async (clientId: string) => (await lines(clientId)).filter((l) => l.noticeKey?.startsWith('reminder:'))
+/**
+ * Moves the dev clock for createBooking/changeBooking, which read now().
+ * setNow is ignored unless devToolsEnabled(), and then now() is the real
+ * time, years after these 2025 dates, so the booking is refused. That is how
+ * these tests failed on a machine whose environment lacked DEV_AUTH=1 while
+ * CI (which sets it) passed: beforeAll turns dev tools on, and this fails
+ * loudly if the clock still did not move.
+ */
+function clockAt(instant: Date) {
+  setNow(instant)
+  expect(now(), 'the dev clock is off: setNow was ignored').toEqual(instant)
+}
 const noAddress = (text: string) => {
   expect(text).not.toContain(address)
   if (addressNote) expect(text).not.toContain(addressNote)
@@ -90,6 +102,9 @@ async function book(clientId: string, date: string, opts: { demo?: boolean; stat
 
 beforeAll(async () => {
   assertLocalDatabase(process.env.DATABASE_URL)
+  // The dev clock (setNow) needs dev tools on, whatever the shell or .env.local says.
+  vi.stubEnv('NODE_ENV', 'test')
+  vi.stubEnv('DEV_AUTH', '1')
   const settings = await getSettings()
   tz = settings.timezone
   address = settings.address ?? ''
@@ -112,6 +127,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   resetNow()
+  vi.unstubAllEnvs()
   // The booking service's rows have their own ids: find them by client.
   const mine = { OR: [{ id: { startsWith: RUN } }, { clientId: { startsWith: RUN } }] }
   const ids = (await prisma.booking.findMany({ where: mine, select: { id: true } })).map((b) => b.id)
@@ -215,7 +231,7 @@ describe('a visit booked or moved onto tomorrow after 17:00 is reminded inline (
     const visit = addDays(evening, 1)
     touchedDates.push(visit)
     const late = await client(`${RUN}-late`)
-    setNow(at(evening, 23, 30))
+    clockAt(at(evening, 23, 30))
 
     const result = await createBooking(late.id, { serviceId: 'svc_gel', date: visit, startMinute: 600 })
     expect(result).toMatchObject({ ok: true })
@@ -239,12 +255,12 @@ describe('a visit booked or moved onto tomorrow after 17:00 is reminded inline (
     const visit = addDays(evening, 1)
     touchedDates.push(visit, addDays(day, 9))
     const mover = await client(`${RUN}-mover`)
-    setNow(at(evening, 12, 0))
+    clockAt(at(evening, 12, 0))
     const booked = await createBooking(mover.id, { serviceId: 'svc_gel', date: addDays(day, 9), startMinute: 600 })
     const id = (booked as { booking: { id: string } }).booking.id
     expect(await reminderLines(mover.id)).toEqual([])
 
-    setNow(at(evening, 18, 0))
+    clockAt(at(evening, 18, 0))
     expect(await changeBooking(mover.id, id, { date: visit })).toMatchObject({ ok: true })
 
     const [reminder] = await reminderLines(mover.id)
