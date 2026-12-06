@@ -120,6 +120,21 @@ enum UITestOnboarding {
     }
 }
 
+extension XCUIApplication {
+    /// Swipes up until `element` is on screen. A SwiftUI List makes its rows
+    /// only as they scroll in, so a row below the fold (Yoyo's Settings ›
+    /// Developer, say) doesn't exist until then.
+    @discardableResult
+    func scrollTo(_ element: XCUIElement, maxSwipes: Int = 10) -> Bool {
+        if element.waitForExistence(timeout: 3), element.isHittable { return true }
+        for _ in 0..<maxSwipes {
+            swipeUp()
+            if element.exists, element.isHittable { return true }
+        }
+        return element.waitForExistence(timeout: 2) && element.isHittable
+    }
+}
+
 extension XCTestCase {
     func assertTabSelected(
         _ app: XCUIApplication, _ title: String, file: StaticString = #filePath, line: UInt = #line

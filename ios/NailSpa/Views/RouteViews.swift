@@ -46,6 +46,12 @@ struct RouteDestinationView: View {
                 // A container, so the form's own identifiers survive.
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("route.\(identifier)")
+        case .settings(let page):
+            // S9.8: a page of Yoyo's Settings. A container, so its fields keep
+            // their own identifiers.
+            page.view
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("route.\(identifier)")
         default:
             TabPlaceholder(title: title, detail: detail)
                 .accessibilityIdentifier("route.\(identifier)")
@@ -60,6 +66,7 @@ struct RouteDestinationView: View {
         case .briefing: "Briefing"
         case .confirmation: "Quick question"
         case .client: "Client"
+        case .settings(let page): page.title
         }
     }
 
@@ -71,6 +78,7 @@ struct RouteDestinationView: View {
         case .briefing(let date): "Briefing for \(date)"
         case .confirmation(let id): "Member confirmation \(id)"
         case .client(let id): "Client \(id)"
+        case .settings(let page): "Settings \(page.title)"
         }
     }
 
@@ -83,6 +91,7 @@ struct RouteDestinationView: View {
         case .briefing(let date): "briefing.\(date)"
         case .confirmation(let id): "confirmation.\(id)"
         case .client(let id): "client.\(id)"
+        case .settings(let page): "settings.\(page.identifier)"
         }
     }
 }

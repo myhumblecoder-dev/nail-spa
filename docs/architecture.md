@@ -1430,7 +1430,13 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   opened from Visit, not a tab. The booking card shows **Show address** only
   when `canShowAddress` is true (per ADR 0110, §3); the fetched address lives
   in memory only and is cleared on background and sign-out. The Invite tab is
-  a name field, **Create link**, then the share sheet.
+  a name field, **Create link**, then the share sheet. Yoyo's Settings (S9.8)
+  load `owner/settings`, which carries the phrase and the address, into
+  `OwnerSettingsStore` on `AppState`: memory only, cleared on background and
+  at the end of a session like a client's shown address. The address is shown
+  only on Settings › Home, and only while the app is in front. A save sends
+  only the changed fields; new studio terms are confirmed first and then
+  reload `/me`, since they put Yoyo at `needs_terms` too.
 - Pure logic (slot formatting, stage → screen, route parsing) in plain types
   with XCTest coverage.
 - The API base URL is a per-configuration build setting (Debug:

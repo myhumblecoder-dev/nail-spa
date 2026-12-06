@@ -34,6 +34,11 @@ final class AppState {
     /// forget it wherever it is shown. Unwrapped for the same reason as `api`.
     @ObservationIgnored private(set) var addresses: AddressReveal!
 
+    /// Yoyo's settings row (S9.8): the phrase and the studio address, so it
+    /// goes on background and at the session's end with the shown address
+    /// (ADR 0110). Unwrapped for the same reason as `api`.
+    @ObservationIgnored private(set) var ownerSettings: OwnerSettingsStore!
+
     /// The `authorizationCode` from this launch's Sign in with Apple, for
     /// account deletion to send so the server can revoke Apple's tokens
     /// (ADR 0041). Memory only, never the Keychain: it is a credential, it is
@@ -63,6 +68,7 @@ final class AppState {
         }
         let client: APIClient = api
         addresses = AddressReveal { id in try await client.address(for: id) }
+        ownerSettings = OwnerSettingsStore { client }
         push = PushRegistration(
             system: system, environment: apnsEnvironment, tokens: deviceTokens,
             register: { token, environment in try await client.registerDevice(token: token, environment: environment) },
@@ -77,6 +83,7 @@ final class AppState {
     private func sessionEnded() {
         appleAuthorizationCode = nil
         addresses.clear()
+        ownerSettings.clear()
         push.sessionEnded()
         nameRequest = nil
         invite = InviteFlow()
@@ -136,6 +143,7 @@ final class AppState {
         // Whoever was signed in before may not be who signs in now: their
         // address goes, and this phone's token is registered afresh.
         addresses.clear()
+        ownerSettings.clear()
         push.sessionStarted()
         tokenStore.write(token)
         signedInFromLanding()
@@ -157,6 +165,7 @@ final class AppState {
         signedOutNotice = nil
         nameRequest = nil
         addresses.clear()
+        ownerSettings.clear()
         push.sessionStarted()
         signedInFromLanding()
         phase = .signedIn(reply.me)
@@ -214,6 +223,7 @@ final class AppState {
     /// afresh. The session stays.
     func wentToBackground() {
         addresses.clear()
+        ownerSettings.clear()
     }
 
     // MARK: - The name (ADR 0110, ux-design §4.2a)

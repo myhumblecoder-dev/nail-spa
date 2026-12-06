@@ -143,31 +143,43 @@ struct DayDetailView: View {
     }
 }
 
-/// Close a run of days from the chosen one. One PUT per day, stopping at the
-/// first day a client holds (`RangeCloser`), and saying where it stopped.
-/// Days already closed are left alone, so their notes survive.
-private struct CloseRangeSheet: View {
+/// Close a run of days. From a Calendar day it starts on that day; from
+/// Settings › Days off (`pickStart`) Yoyo picks the first day too, from
+/// `from` on. One PUT per day, stopping at the first day a client holds
+/// (`RangeCloser`), and saying where it stopped. Days already closed are
+/// left alone, so their notes survive.
+struct CloseRangeSheet: View {
     @Environment(AppState.self) private var appState
     @Environment(\.dismiss) private var dismiss
     let from: String
+    var pickStart = false
     let done: (String) -> Void
 
+    @State private var start: Date = .now
     @State private var through: Date = .now
     @State private var running = false
 
-    /// In the phone's zone, as the picker shows days (`PickerDates`).
-    private var bounds: ClosedRange<Date> {
-        let first = PickerDates.date(for: from) ?? .now
-        // 92 days: the most one calendar read returns, plenty for a holiday.
-        let last = PickerDates.date(for: StudioDates.adding(days: 91, to: from)) ?? first
+    /// 92 days from `day`: the most one calendar read returns, plenty for a
+    /// holiday. In the phone's zone, as the picker shows days (`PickerDates`).
+    private func range(from day: String) -> ClosedRange<Date> {
+        let first = PickerDates.date(for: day) ?? .now
+        let last = PickerDates.date(for: StudioDates.adding(days: 91, to: day)) ?? first
         return first...last
     }
+
+    private var firstDay: String { pickStart ? PickerDates.string(from: start) : from }
+    private var bounds: ClosedRange<Date> { range(from: firstDay) }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("From", value: OwnerFormat.date(from))
+                    if pickStart {
+                        DatePicker("From", selection: $start, in: range(from: from), displayedComponents: .date)
+                            .accessibilityIdentifier("range.from")
+                    } else {
+                        LabeledContent("From", value: OwnerFormat.date(from))
+                    }
                     DatePicker("Through", selection: $through, in: bounds, displayedComponents: .date)
                         .datePickerStyle(.graphical)
                         .accessibilityIdentifier("range.through")
@@ -185,7 +197,14 @@ private struct CloseRangeSheet: View {
                         .accessibilityIdentifier("range.confirm")
                 }
             }
-            .onAppear { through = bounds.lowerBound }
+            .onAppear {
+                start = range(from: from).lowerBound
+                through = bounds.lowerBound
+            }
+            // A later first day pulls "through" along, so the range is never backwards.
+            .onChange(of: start) {
+                if !bounds.contains(through) { through = bounds.lowerBound }
+            }
         }
         .presentationDetents([.large])
     }
@@ -193,11 +212,12 @@ private struct CloseRangeSheet: View {
     private func run() async {
         running = true
         defer { running = false }
+        let first = firstDay
         let last = PickerDates.string(from: through)
-        let dates = StudioDates.dates(from: from, through: last)
+        let dates = StudioDates.dates(from: first, through: last)
         let alreadyClosed: Set<String>
         do {
-            let days = try await appState.api.ownerCalendar(from: from, to: last)
+            let days = try await appState.api.ownerCalendar(from: first, to: last)
             alreadyClosed = Set(days.filter(\.closed).map(\.date))
         } catch {
             // Without knowing which days are off, a PUT could wipe a note: close nothing.

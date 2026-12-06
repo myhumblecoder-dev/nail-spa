@@ -68,39 +68,7 @@ struct OwnerTabs: View {
         case .calendar: CalendarView()
         case .people: PeopleView()
         case .messages: ThreadsListView()
-        case .settings: OwnerSettingsView()
+        case .settings: SettingsView()
         }
-    }
-}
-
-/// Settings (placeholder until the studio settings land): Account › Sign
-/// out, the legal pages, why there is no Delete account, and Developer in
-/// Debug.
-private struct OwnerSettingsView: View {
-    @Environment(AppState.self) private var appState
-
-    var body: some View {
-        List {
-            Section("Account") {
-                Button("Sign out") { Task { await appState.signOut() } }
-                    .accessibilityIdentifier("settings.signOut")
-            }
-            LegalLinksSection()
-            // The server refuses the owner (`owner_cannot_delete`, ADR 0105):
-            // the studio would be left with no owner for good. Saying so
-            // beats a button that can only fail.
-            Section {
-                Text(DeleteCopy.ownerCannotDelete)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondary)
-                    .accessibilityIdentifier("settings.ownerCannotDelete")
-            } header: {
-                Text("Delete account")
-            }
-            #if DEBUG
-            DeveloperSection()
-            #endif
-        }
-        .navigationTitle("Settings")
     }
 }

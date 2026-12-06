@@ -98,7 +98,7 @@ final class NotificationsUITests: XCTestCase {
 
         app.tabBars.buttons["Settings"].tap()
         let signOut = app.buttons["developer.signOut"]
-        XCTAssertTrue(signOut.waitForExistence(timeout: UITestApp.timeout))
+        XCTAssertTrue(app.scrollTo(signOut), "no Developer sign-out in Settings")
         signOut.tap()
         XCTAssertTrue(app.staticTexts["Developer: sign in as…"].waitForExistence(timeout: UITestApp.timeout))
 
@@ -121,7 +121,7 @@ final class NotificationsUITests: XCTestCase {
         assertTabSelected(app, "Today")
         app.tabBars.buttons["Settings"].tap()
         let signOut = app.buttons["developer.signOut"]
-        XCTAssertTrue(signOut.waitForExistence(timeout: UITestApp.timeout))
+        XCTAssertTrue(app.scrollTo(signOut), "no Developer sign-out in Settings")
         signOut.tap()
         XCTAssertTrue(app.staticTexts["Developer: sign in as…"].waitForExistence(timeout: UITestApp.timeout))
 

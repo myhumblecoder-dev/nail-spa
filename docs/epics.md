@@ -1980,6 +1980,8 @@ Feature: Change, cancel, pay
 ### S9.8 — iOS owner Settings: menu, hours and rules, days off, joining, money, home, legal
 <!-- issue: milestone="M3 Booking" labels="story,ios" depends="S9.4,S9.6" -->
 
+> **Changed by [ADR 0111](adrs/0111-deterministic-only-no-ai.md):** there is no AI usage row; `owner/ai-usage` is gone.
+
 **As** Yoyo **I want** one grouped Settings screen **so that** I change my menu, hours, phrase, Venmo and address myself.
 
 **Scenarios**
