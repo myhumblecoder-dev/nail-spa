@@ -90,7 +90,8 @@ export async function DELETE(request: Request) {
     return fail(result.status, result.error, result.message)
   }
   const { appleSub } = result
-  if (appleSub) after(() => revokeAppleTokens(caller.id, at, appleAuthorizationCode, appleSub))
+  // The same test deleteAccount uses for appleRevokeDue, so the two never disagree.
+  if (appleSub !== null) after(() => revokeAppleTokens(caller.id, at, appleAuthorizationCode, appleSub))
 
   // authenticate() decides by the Authorization header alone when present, so
   // without one this request came in on the website's cookie.
