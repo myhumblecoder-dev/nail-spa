@@ -663,14 +663,17 @@ no limit carries over between runs):
   `OnboardingUITests`; run alone, it drives the terms screen itself.
 - `VouchUITests` answers Kara's one ask (`conf_priya_kara`), which is final and
   hands Priya's request to Yoyo.
-- `RemoveClientUITests` removes a throwaway client (signed up with a test
-  Apple ID, invited by Kara, then deleted), not Mia, because later classes
-  still sign in as Mia. It spends one of Kara's ten invites a day; a full run
-  uses eight.
+- `YoyoRemovesMiaUITests` (in `RemoveClientUITests.swift`) clears Mia's
+  pause, books her a visit and removes her, then opens the app as Mia on the
+  closed screen. Its name makes it the last class, because every earlier one
+  that signs in as Mia needs her as seeded; the seed puts her back. It uses
+  no Apple sign-in: the classes before it already use all 30 of an hour's
+  `signin:ip` window.
 - They depend on XCTest running classes in name order (the default; the scheme
   does not randomise): `OnboardingUITests` needs Nina still at the terms,
-  so it runs before anything moves her on, and `OwnerApprovesUITests`
-  and `PushRouteUITests` read `req_priya` before `VouchUITests` answers it.
+  so it runs before anything moves her on, `OwnerApprovesUITests`
+  and `PushRouteUITests` read `req_priya` before `VouchUITests` answers it,
+  and `YoyoRemovesMiaUITests` removes Mia after everything else.
   Running one of those classes alone, or the suite twice without re-seeding,
   fails for that reason, not because of a bug. Re-run `pnpm db:seed` (or
   `scripts/ios-test.sh ui`) first.
