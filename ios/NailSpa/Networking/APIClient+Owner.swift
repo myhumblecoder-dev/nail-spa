@@ -68,3 +68,64 @@ extension APIClient {
         let closed: Bool
     }
 }
+
+// MARK: - Clients (S8.2, architecture §4 "Owner")
+
+extension APIClient {
+    /// Sorted and searched by the server (by name only, ADR 0110). Its
+    /// order is kept as it is, ties included (#151).
+    func ownerClients(query: String, sort: ClientSort) async throws -> OwnerClientList {
+        var path = "/api/v1/owner/clients?sort=\(sort.rawValue)"
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            path += "&q=\(q.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")"
+        }
+        return try await send(path)
+    }
+
+    /// `404 not_found` when they aren't a client (deleted, never admitted).
+    func ownerClient(_ id: String) async throws -> ClientDetail {
+        let reply: ClientDetailReply = try await send("/api/v1/owner/clients/\(Self.encoded(id))")
+        return reply.client
+    }
+
+    /// Count and pause both back to zero (ADR 0006, 0088). The detail is
+    /// reloaded after, so the reply's fields aren't read.
+    func clearPause(_ id: String) async throws {
+        let _: IgnoredReply = try await send("/api/v1/owner/clients/\(Self.encoded(id))/clear-pause", method: "POST")
+    }
+
+    /// Remove and block (architecture §5.5, ADR 0110). A repeat answers 200
+    /// and changes nothing; the owner herself is `400 cannot_remove_owner`.
+    func removeClient(_ id: String) async throws -> RemovedClient {
+        try await send("/api/v1/owner/clients/\(Self.encoded(id))/remove", method: "POST")
+    }
+
+    func addNote(to clientId: String, body: String) async throws -> OwnerNote {
+        let reply: OwnerNoteReply = try await send(
+            "/api/v1/owner/clients/\(Self.encoded(clientId))/notes", method: "POST", body: NoteBody(body: body)
+        )
+        return reply.note
+    }
+
+    func updateNote(_ id: String, body: String) async throws -> OwnerNote {
+        let reply: OwnerNoteReply = try await send(
+            "/api/v1/owner/notes/\(Self.encoded(id))", method: "PATCH", body: NoteBody(body: body)
+        )
+        return reply.note
+    }
+
+    /// `204` with no body.
+    func deleteNote(_ id: String) async throws {
+        let _: NoContent = try await send("/api/v1/owner/notes/\(Self.encoded(id))", method: "DELETE")
+    }
+
+    private struct NoteBody: Encodable {
+        let body: String
+    }
+
+    /// A reply whose body the app does not need: decodes from any JSON object.
+    private struct IgnoredReply: Decodable {
+        init(from decoder: Decoder) throws {}
+    }
+}

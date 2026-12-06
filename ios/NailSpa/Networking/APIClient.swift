@@ -151,6 +151,9 @@ final class APIClient {
         let request = try makeRequest(path, method: method, body: body, token: sentToken)
         let (data, response) = try await session.data(for: request)
         try await validate(response, data, sentToken: sentToken)
+        // A 204 has no body to decode; only a caller that asked for nothing
+        // gets past here without one.
+        if T.self == NoContent.self, data.isEmpty, let none = NoContent() as? T { return none }
         return try JSONDecoder.api.decode(T.self, from: data)
     }
 
@@ -202,4 +205,11 @@ final class APIClient {
         let error: String
         let message: String?
     }
+}
+
+/// The reply of a call that answers `204` with no body (deleting a note).
+/// Decodes from any JSON too, in case a server ever sends one.
+struct NoContent: Decodable {
+    init() {}
+    init(from decoder: Decoder) throws {}
 }

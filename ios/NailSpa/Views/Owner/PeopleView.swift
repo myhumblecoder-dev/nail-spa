@@ -5,6 +5,8 @@ import SwiftUI
 /// and a decided card's banner all land on Requests.
 struct PeopleView: View {
     @Environment(Router.self) private var router
+    @Environment(AppState.self) private var appState
+    @State private var inviting = false
 
     var body: some View {
         @Bindable var router = router
@@ -21,13 +23,35 @@ struct PeopleView: View {
 
             switch router.peopleSection {
             case .clients:
-                // Client list and detail arrive with S8.2.
-                TabPlaceholder(title: "People", detail: "Your clients will be listed here.")
+                ClientsListView()
             case .requests:
                 RequestsListView()
             }
         }
         .background(Theme.bg.ignoresSafeArea())
         .navigationTitle("People")
+        .toolbar {
+            // ux-design §3.4: "Invite a friend" (+) adds a level-1 friend.
+            ToolbarItem(placement: .primaryAction) {
+                Button { inviting = true } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Invite a friend")
+                .accessibilityIdentifier("people.invite")
+            }
+        }
+        // The same Invite screen a level-1 client has (S6.3); the server
+        // makes Yoyo's invitee level 1 (her depth + 1).
+        .sheet(isPresented: $inviting) {
+            NavigationStack {
+                InviteView(api: appState.api)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { inviting = false }
+                                .accessibilityIdentifier("invite.done")
+                        }
+                    }
+            }
+        }
     }
 }

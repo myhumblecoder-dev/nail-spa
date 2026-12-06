@@ -347,9 +347,17 @@ never count as unread. Yoyo's inbox lists every thread with any line (it is
 her way in); its preview is the latest line a person wrote, or the latest
 system line when there is none.
 
-**Removal** — as Yoyo: People › Clients → Mia → Remove client. Mia's bookings are cancelled, her
-sessions end, and signing in as Mia shows the removed screen. The block list
-gains her email and any Apple `sub`, never a phone (ADR 0110).
+**Clients** — as Yoyo: People › Clients lists every client (search by name,
+sort by name or last visit; removed clients in a collapsed "Removed"
+section, the demo account never). Mia's detail shows "Booking paused" with
+**Clear** (re-seed to pause her again); add, edit or delete a private note on
+Kara; **Message** opens the client's thread; "+" opens the Invite screen.
+
+**Removal** — as Yoyo: People › Clients → Mia → Remove client. The sheet lists
+what happens; **Remove and block** cancels Mia's bookings, ends her
+sessions, and moves her under Removed; signing in as Mia shows the removed
+screen. The block list gains her email and any Apple `sub`, never a phone
+(ADR 0110). A re-seed puts Mia back and lifts her blocks.
 
 **Account deletion** — as any client: Account → Delete account. With `curl`,
 as Kara:
@@ -655,6 +663,10 @@ no limit carries over between runs):
   `OnboardingUITests`; run alone, it drives the terms screen itself.
 - `VouchUITests` answers Kara's one ask (`conf_priya_kara`), which is final and
   hands Priya's request to Yoyo.
+- `RemoveClientUITests` removes a throwaway client (signed up with a test
+  Apple ID, invited by Kara, then deleted), not Mia, because later classes
+  still sign in as Mia. It spends one of Kara's ten invites a day; a full run
+  uses eight.
 - They depend on XCTest running classes in name order (the default; the scheme
   does not randomise): `OnboardingUITests` needs Nina still at the terms,
   so it runs before anything moves her on, and `OwnerApprovesUITests`
