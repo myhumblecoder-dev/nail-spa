@@ -25,9 +25,10 @@ enum AppConfig {
     static let linkHosts: Set<String> = linkHosts(apiBaseURL: apiBaseURL, appDomain: appDomain)
 
     /// The API host and APP_DOMAIN. Both, because the entitlement claims
-    /// APP_DOMAIN whatever host the API answers on: a Release build whose
-    /// API_BASE_URL is still a placeholder must still route the invite links
-    /// iOS hands it (S13.2). Pure so it can be tested without the bundle.
+    /// APP_DOMAIN whatever host the API answers on: if the API ever moves off
+    /// the domain, the invite links iOS hands the app must still route
+    /// (S13.2). In Release today they are one host, which the set holds
+    /// once. Pure so it can be tested without the bundle.
     static func linkHosts(apiBaseURL: URL, appDomain: String?) -> Set<String> {
         var hosts = Set([apiBaseURL.host?.lowercased()].compactMap { $0 })
         if let domain = appDomain.flatMap(bareHost) { hosts.insert(domain) }

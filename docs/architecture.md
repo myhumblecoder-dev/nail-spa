@@ -1470,7 +1470,8 @@ whichever comes first) and shows a "Notifications are off" banner while they are
 - Pure logic (slot formatting, stage → screen, route parsing) in plain types
   with XCTest coverage.
 - The API base URL is a per-configuration build setting (Debug:
-  `http://localhost:3000`, Release: the production domain; §14.2). Changing the
+  `http://localhost:3000`, Release: `https://yocandynails.beauty`, the same
+  domain as the website and `APP_DOMAIN`; §14.2). Changing the
   domain later means only new builds follow it (Roughly's "domain is in more
   places than the code").
 
@@ -1498,8 +1499,9 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   `active` (signed out, onboarding, a cold-launch tap) is held and applied
   once it is; routes for the other role open the landing tab like unknown
   ones. `https` URLs count only on the API base URL's host and on
-  `APP_DOMAIN` (`AppConfig.linkHosts`, ADR 0118), so links route even while
-  Release's API host is a placeholder; `www.` and `http` are not ours.
+  `APP_DOMAIN` (`AppConfig.linkHosts`, ADR 0118), so links would still route
+  if the API moved off the domain; in Release today the two are one host.
+  `www.` and `http` are not ours.
   `nailspa://` is handed to the Router only in Debug. `NotificationDelegate` is set in
   `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
   app is not lost, and shows banners in the foreground. A detail screen's 404
@@ -1812,7 +1814,7 @@ cannot be pointed at a local server. Here the base URL is a **build setting**:
 # ios/project.yml (NailSpa target)
 configs:
   Debug:   { API_BASE_URL: "http://localhost:3000", APS_ENVIRONMENT: development }
-  Release: { API_BASE_URL: "https://<domain>",      APS_ENVIRONMENT: production }
+  Release: { API_BASE_URL: "https://yocandynails.beauty", APS_ENVIRONMENT: production }
 ```
 
 `Info.plist` carries `NSApiBaseURL = $(API_BASE_URL)`, read once by
@@ -1828,7 +1830,10 @@ signing). The same phase adds the `nailspa` URL scheme (§14.6). The checked-in
 `Info.plist` has neither, so a Release build cannot carry them by mistake;
 `ios.yml` builds Release for the simulator and fails if the built `Info.plist`
 contains `NSAppTransportSecurity` or the `nailspa` scheme, or if the bundle
-contains the string `/api/dev/`.
+contains the string `/api/dev/`. The same check refuses a Release
+`NSApiBaseURL` that is not an `https` origin or sits on a reserved name
+(`.invalid`, `.test`, `.example`, `localhost`), such as the `nailspa.invalid`
+placeholder Release carried before the production domain was set.
 
 Dev API calls are kept out of Release by the source tree, not only by
 `#if DEBUG`:
