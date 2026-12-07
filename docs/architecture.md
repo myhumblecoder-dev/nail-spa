@@ -335,6 +335,10 @@ nothing else.
   (`FILTERED` looks live until it is declined; `APPROVED` alone never admits —
   only `status ACTIVE` does). There is no `needs_phone` stage; a user who was
   at it (local or preview data only) simply moves on to the next stage.
+- **Withdrawing** (`DELETE /api/v1/join-request`, [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)): a requester at
+  `request_pending` may take the request back while `me.canWithdrawRequest`
+  (under three requests sent), which deletes it and puts them back at
+  `needs_door` to send a corrected one. `request_declined` is final.
 - **Order follows the PRD:** sign in → terms → admitted. An invite code is
   held by the app until then (in memory, from the universal link) and redeemed
   by `POST /api/v1/invites/redeem` as the last step.
@@ -473,7 +477,7 @@ binds in full.
 |---|---|---|
 | `POST /api/v1/auth/apple` | — (iOS) | `{identityToken, fullName?}` → `{token, expires, me}`. Owner bootstrap (§2.4) runs here |
 | `POST /api/v1/auth/signout` | S | Delete this session (and clear the cookie, if one was sent). Optional `{deviceToken}`: also deletes that token if it is the caller's, so the phone stops getting this account's pushes; a missing or malformed one never refuses the sign-out |
-| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, isDemo, bookingPaused, requestSentOn}` (`meDto`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`; `requestSentOn` is the studio date (`"YYYY-MM-DD"`) the caller's own join request was sent, for "Sent Mon 30 Nov", at `request_pending` only (a filtered request included, ADR 0037), else `null`). No phone field |
+| `GET /api/v1/me` | S | `{id, name, role, stage, canInvite, termsVersionRequired, isDemo, bookingPaused, requestSentOn}` (`meDto`; `bookingPaused` is the caller's own no-show pause, never `noShowCount`; `requestSentOn` is the studio date (`"YYYY-MM-DD"`) the caller's own join request was sent, for "Sent Mon 30 Nov", at `request_pending` only (a filtered request included, ADR 0037), else `null`; `canWithdrawRequest` (additive, [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)) is true at `request_pending` while the caller has sent fewer than `JOIN_REQUEST_CAP` (3) requests, the same whatever the request's status, else `false`). No phone field |
 | `PATCH /api/v1/me` | S | `{name}` (text-safe per `personName`, 1–60) → `200` `meDto`; only the name is written. `400 bad_name`. Not for removed members. The terms screen uses it when `me.name` is null (§2.3) |
 | `DELETE /api/v1/me` | S | `{confirm: "DELETE", appleAuthorizationCode?}` → `200 {ok: true}` once the tombstone is committed (§5.1). `400 confirm_required` without that exact `confirm`; `400 owner_cannot_delete` for the owner; a removed member may delete. An Apple code that isn't a string (≤ 2048 characters) is ignored, not refused; Apple's tokens are revoked in `after()`, once the answer is sent, best effort (§10.5, [ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)) |
 | `GET /api/v1/terms` | S | `{version, studioTerms, platformTermsUrl: "/terms", privacyUrl: "/privacy"}` (`termsDto`), `private, no-store`. Any stage except removed |
@@ -493,7 +497,8 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `GET /api/v1/invites` | C | `{invites: [{id, name, state, expiresAt}], inviteTtlDays}` (`inviteDto`), newest first; state `sent` / `joined` / `expired` / `revoked`. `inviteTtlDays` is the studio's `Settings.inviteTtlDays`, so the Invite tab can say how long a link lasts before the first one exists (ux-design §4.1a); a studio setting, not owner-only, and the same for every member |
 | `POST /api/v1/invites` | C (depth < 2) | `{name}` → `201 {invite, link}`: returns the link once, for the share sheet. Nothing is sent. A `phone` key is ignored, not refused. `403 cannot_invite` (level 2), `400 bad_name` (name must pass `personName`), `429 too_many_invites` (`invites:create:user`, 10/day). The row stores `toPhone: ""` (the column stays required, schema additive only) |
 | `DELETE /api/v1/invites/[id]` | C | Revoke my unused invite → `200 {invite}`; anyone else's, used or unknown → one `404 not_found` |
-| `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}`. A caller whose own name is still null gets `409 needs_name` instead, before anything is counted or stored (§2.3; it depends only on their own row) |
+| `POST /api/v1/join-request` | S (needs_door) | `{phrase, name, knownMembers: [a, b]}` → always `202 {stage: "request_pending"}`. A caller whose own name is still null gets `409 needs_name` instead, before anything is counted or stored (§2.3; it depends only on their own row). Each stored request counts on `User.joinRequestCount`; one past the cap (3) is stored `FILTERED` with the same `202` ([ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)) |
+| `DELETE /api/v1/join-request` | S (request_pending) | Withdraw my pending request so I can send a corrected one ([ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)): deletes it (its confirmations cascade) → `200 {stage: "needs_door"}`, byte for byte the same whether it was `CONFIRMING`, `WITH_OWNER` or `FILTERED`, and for a double tap with nothing left to withdraw. `409 {error: "request_limit", message}` once I have sent 3 requests (`me.canWithdrawRequest` false; the request stays), `409 {error: "not_pending", stage, message}` at any other stage (a decline is final), `401 signed_out`. Both refusals depend on my own row only. `private, no-store` |
 | `GET /api/v1/confirmations` | C | `{confirmations: [{id, requesterName, askedAt}]}`, oldest first: my unanswered asks on requests still `CONFIRMING` and before their deadline. Only the requester's name as typed; never the other named member, the phrase result or match confidence |
 | `GET /api/v1/confirmations/[id]` | C | `{id, requesterName, state}`; `state` is `answered` once I answered, else `closed` if the request left `CONFIRMING` or its deadline passed, else `open` ([ADR 0094](adrs/0094-vouch-answers-once-while-confirming.md)). Anyone else's id, or one whose request was deleted, is the same `404 not_found` |
 | `POST /api/v1/confirmations/[id]` | C | `{answer: YES/NO, note?}` (note ≤ 280, trimmed; only Yoyo reads it) → `200 {id, requesterName, state: "answered"}`. Only the matched member (`memberId` = caller, else `404 not_found`); `409 already_answered`; `409 closed` once sorted or past the deadline; `400 invalid_body`. The last matched answer moves the request to `WITH_OWNER` after the response (`maybeHandToOwner`) |
@@ -532,9 +537,9 @@ There is no Google route, no web sign-in route, and no `phone/start` or
 | `POST owner/clients/[id]/remove` | Remove + block (§5.5) |
 | `POST owner/clients/[id]/clear-pause` | Clear no-show pause: resets `noShowCount` to 0 and `bookingPaused` to false, and records `pauseClearedAt` ([ADR 0088](adrs/0088-clear-pause-timestamp-and-owner-clients-scope.md)) |
 | `GET owner/tree` | The invite tree, nested by `invitedBy`; each node shows its stored `depth`, not its nesting level (an approved requester confirmed by a level-2 member nests three deep but is depth 2, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)) |
-| `GET owner/requests?status=with_owner\|confirming\|decided` | `{requests: [{id, name, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount}]}` (`ownerRequestCardDto`). Default `with_owner`, oldest first; `confirming` (read-only cards, counts from the rows as they stand); `decided` = Yoyo's decisions in the last 30 days, latest first. `warningsCount` = warnings + similar names. `FILTERED` requests are in none of them, nor is one the cron declined (`decidedAt` null). Other `status` → `400 invalid_status` ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
-| `GET owner/requests/[id]` | `{request: {…card, facts, summary, summaryIsAi}}` (`ownerRequestDto`; no phone, per ADR 0110): `facts` as stored with the card (computed live while `CONFIRMING`), without `summarySource`; `summary` is `templateSummary(facts)` once the card is built (null before), never the stored text, and `summaryIsAi` is always `false` ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)). Missing or filtered → `404 not_found` |
-| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` (strict: no other keys, no `block`) → `200 {request}`. Only from `WITH_OWNER` ([ADR 0003](adrs/0003-secret-phrase-request-door.md)): `409 not_ready` while `CONFIRMING`, `409 already_decided`, `409 requester_unavailable` (requester no longer `PENDING`), `404 not_found`, `400 invalid_body`. Approve admits at depth 2 via `REQUEST` under the earliest YES and pushes "welcome!" with its in-app record (`request-approved:<id>`); decline pushes the neutral line (`request-declined:<id>`) to a still-`PENDING` requester, whose record is the stage screen ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
+| `GET owner/requests?status=with_owner\|confirming\|decided` | `{requests: [{id, name, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount, canDecide}]}` (`ownerRequestCardDto`). Default `with_owner`, oldest first; `confirming` (counts from the rows as they stand; Yoyo may decide these too, [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)); `decided` = Yoyo's decisions in the last 30 days, latest first. `warningsCount` = warnings + similar names. `canDecide` (additive) is true while `CONFIRMING` or `WITH_OWNER`: the app shows Approve and Decline from it. `FILTERED` requests are in none of them, nor is one the cron declined (`decidedAt` null). Other `status` → `400 invalid_status` ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
+| `GET owner/requests/[id]` | `{request: {…card, facts, summary, summaryIsAi}}` (`ownerRequestDto`; no phone, per ADR 0110): `facts` as stored with the card (computed live while `CONFIRMING`), without `summarySource`; `summary` is `templateSummary(facts)` once the card is built (null before), never the stored text, and `summaryIsAi` is always `false` ([ADR 0111](adrs/0111-deterministic-only-no-ai.md)). `canDecide` as on the card. Missing, withdrawn or filtered → `404 not_found` |
+| `POST owner/requests/[id]/decision` | `{decision: approve\|decline}` (strict: no other keys, no `block`) → `200 {request}`. From `WITH_OWNER`, or early while `CONFIRMING` ([ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md); `not_ready` is no longer sent): `409 already_decided`, `409 requester_unavailable` (requester no longer `PENDING`), `404 not_found` (missing, withdrawn or `FILTERED`), `400 invalid_body`. An early decision closes the members' open asks (they count only while `CONFIRMING`), and nothing later cards Yoyo or declines it. Approve admits at depth 2 via `REQUEST` under the earliest YES and pushes "welcome!" with its in-app record (`request-approved:<id>`); decline pushes the neutral line (`request-declined:<id>`) to a still-`PENDING` requester, whose record is the stage screen ([ADR 0097](adrs/0097-owner-request-decisions.md)) |
 | `GET/POST owner/services`, `PATCH owner/services/[id]` | Menu, inactive items included; no delete (`active: false`). Duration a positive multiple of 15 and, while active, no longer than the working day; edits never touch bookings' snapshots ([ADR 0046](adrs/0046-booking-snapshots-price-and-service.md), [0085](adrs/0085-owner-settings-edits-never-move-bookings.md)). `400 invalid_service`, `404 not_found` |
 | `GET/PATCH owner/settings` | Settings row (phrase, window, address, terms...); the only route that returns the address outside the client's window (§3). PATCH bodies must contain only the changed, editable fields (read-only `termsVersion`/`updatedAt` and unknown keys are refused; `timezone` only unchanged; blank `studioTerms` refused); bounds in [ADR 0085](adrs/0085-owner-settings-edits-never-move-bookings.md), else `400 invalid_settings` with nothing written. New `studioTerms` bump `termsVersion` in the same write, so every member, the owner too, is at `needs_terms` ([ADR 0034](adrs/0034-versioned-terms-acceptance.md)). Never moves or cancels an existing booking. Settings and menu writes each run in one transaction that first locks the Settings row (`FOR UPDATE`), so they serialise and the terms comparison is against the latest text |
 | `GET owner/payments?from&to` | Payments log: completed visits (demo account excluded) from `from` to `to` inclusive (at most 366 days counting both ends) with `paid`/`paidAt` and snapshot prices, plus totals (`count`, `totalCents`, `paidCount`, `paidCents`, `unpaidCount`, `unpaidCents`); `400 invalid_range` |
@@ -602,7 +607,10 @@ The invariants that matter:
   touched. The owner can't delete herself (`owner_cannot_delete`): the
   bootstrap is inert once an owner existed, so the studio would have none
   ([ADR 0105](adrs/0105-account-api-deletion-details-and-apple-revoke-ledger.md)).
-- One `JoinRequest` per user, ever (`requesterId @unique`).
+- One `JoinRequest` per user at a time (`requesterId @unique`). A pending one
+  may be withdrawn (deleted) and sent again; `User.joinRequestCount` counts
+  every one stored, and at three the withdraw is refused and a further submit
+  is `FILTERED` ([ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)).
 
 ### 5.2 Booking
 
@@ -745,9 +753,23 @@ The invariants that matter:
   identity is blocked. A wrong phrase or a block creates the request as
   `FILTERED`: it never notifies a member or reaches Yoyo's queue, and at the
   deadline it becomes `DECLINED` — the same neutral outcome, on the same clock,
-  as a real decline. One request per identity, and a new identity needs a new
-  Apple ID, so guessing costs an Apple ID per attempt (per ADR 0110; it used
-  to cost a verified phone number). The limits stay as they are (§8.1).
+  as a real decline. One request per identity at a time, and at most three per
+  identity ever: a pending request may be withdrawn and resent, but
+  `User.joinRequestCount` caps it, so guessing costs an Apple ID per three
+  attempts (per ADR 0110 and [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md); it used to cost a verified phone
+  number per attempt). The limits stay as they are (§8.1).
+- **Withdrawing** (`withdrawJoinRequest`, [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)): one transaction under
+  the user row's `FOR NO KEY UPDATE` lock (`lockLiveUserForWrite`, which the
+  submit takes too, so a resend, a double tap and an account deletion
+  serialise). It reads the stage and the count, refuses at the cap
+  (`request_limit`) or outside `request_pending` (`not_pending`), and deletes
+  the request `WHERE status IN ('CONFIRMING', 'WITH_OWNER', 'FILTERED')`. The
+  confirmations cascade, so a member's ask leaves her list and its push opens
+  `404`; Yoyo's card, if any, leaves her lists and its push opens `404`. Every
+  pending status takes the same queries and gets the same answer. A decision
+  that commits first wins: the delete then finds nothing and the answer gives
+  the new stage. A row from before the count existed reads 0 with one request,
+  and the withdraw writes 1.
 - The phrase is compared trimmed and case-folded with `timingSafeEqual`. It is
   stored plainly in `Settings` because Yoyo reads and edits it; it appears in no
   client response.
@@ -801,10 +823,17 @@ The invariants that matter:
   `ownerNotifiedAt` null (a build that threw, a failed push, or a hand-over
   before S7.3); the hourly cron calls it.
 - **Yoyo decides** (`decideRequest`, [ADR 0097](adrs/0097-owner-request-decisions.md)),
-  only from `WITH_OWNER`. Approve is one transaction: admit the requester
+  from `WITH_OWNER`, or early from `CONFIRMING` ([ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md): she need not
+  wait out the deadline for a request nobody can vouch for; never from
+  `FILTERED`). An early decision ends the confirming stage by the existing
+  rules: asks count only while `CONFIRMING`, the hand-over and the cron move
+  only `CONFIRMING`, and a card is built only for `WITH_OWNER`. Its facts stay
+  live and its summary null. It tells the requester before 48 hours that the
+  phrase was right (a filtered request always runs the full window), which the
+  owner accepted. Approve is one transaction: admit the requester
   `WHERE status = 'PENDING'` (depth 2, `joinedVia REQUEST`, `invitedById` =
   the earliest YES from the confirmation rows, [ADR 0070](adrs/0070-approved-requester-invited-by-first-confirmer.md)),
-  then `WITH_OWNER → APPROVED`; either finding no row rolls both back. The user
+  then `CONFIRMING`/`WITH_OWNER → APPROVED`; either finding no row rolls both back. The user
   row goes first, as in an invite redeem, so the two serialise instead of
   deadlocking, and a requester an invite already admitted is never moved.
   Decline is one conditional update. **`decidedAt` is set only by her
@@ -1057,6 +1086,10 @@ step; the rest are unchanged (Q4).
 | `invites:create:user:<id>` | 10 / day | 429 |
 | `reports:user:<id>` | 20 / day (`REPORT_LIMIT`) | 429, before the message is looked up |
 
+Per account, not a window: `User.joinRequestCount` caps join requests at
+three ever ([ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)). A withdraw at the cap is `409 request_limit` (about
+the caller's own row only); a submit past it is still `202`, stored `FILTERED`.
+
 IP from `x-forwarded-for`'s first hop (Vercel sets it). Nothing the server
 sends costs per message any more, so invite creation and join requests are the
 limits to test.
@@ -1066,7 +1099,8 @@ limits to test.
 *Per ADR 0110.*
 
 `invites/preview` says only valid/invalid. `join-request` always says pending
-(§5.4). The address route answers the same `404 not_found` in every refused
+(§5.4), and withdrawing it answers the same for a filtered request as for a
+real one ([ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)). The address route answers the same `404 not_found` in every refused
 case (§3). The report route answers the same `404 not_found` for a missing
 message, one in another thread, your own and a system line (§8.6). Owner-only 404s and "not yours" 404s are indistinguishable (§3).
 

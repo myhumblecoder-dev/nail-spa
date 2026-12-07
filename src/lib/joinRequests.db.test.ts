@@ -19,8 +19,20 @@ config({ path: join(root, '.env'), quiet: true })
 const { prisma } = await import('@/lib/db')
 const { assertLocalDatabase } = await import('@/lib/localDbGuard')
 const { getSettings } = await import('@/lib/settings')
-const { submitJoinRequest, answerConfirmation, maybeHandToOwner, decideRequest, listOwnerRequests, getOwnerRequest } =
-  await import('@/lib/joinRequests')
+const {
+  submitJoinRequest,
+  answerConfirmation,
+  maybeHandToOwner,
+  decideRequest,
+  listOwnerRequests,
+  getOwnerRequest,
+  withdrawJoinRequest,
+  listOpenAsks,
+  runRequestDeadlines,
+} = await import('@/lib/joinRequests')
+
+type WithdrawResult = Awaited<ReturnType<typeof withdrawJoinRequest>>
+type SubmitResult = Awaited<ReturnType<typeof submitJoinRequest>>
 
 const RUN = `dbtest-jr-${process.pid}-${Date.now()}`
 const NOW = new Date('2026-12-01T15:00:00Z')
@@ -341,11 +353,80 @@ describe("Yoyo's decision (Postgres, S7.4, ADRs 0070, 0090, 0097)", () => {
     expect(await request(r.id)).toEqual({ status: 'DECLINED', decidedAt: LATER })
   })
 
-  it('CONFIRMING: 409 not_ready and nothing changes', async () => {
-    const r = await withOwner('CONFIRMING')
-    expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ status: 409, error: 'not_ready' })
+  // ADR 0119: nobody named can vouch, so Yoyo decides without waiting 48 hours.
+  async function unvouched() {
+    const u = await requester()
+    decideSeq += 1
+    const id = `${RUN}-early-${decideSeq}`
+    await prisma.joinRequest.create({
+      data: {
+        id,
+        requesterId: u.id,
+        status: 'CONFIRMING',
+        nameGiven: 'Test Requester',
+        phraseOk: true,
+        createdAt: NOW,
+        deadlineAt: new Date(NOW.getTime() + timeoutHours * HOUR),
+        confirmations: {
+          create: [
+            { id: `${id}-ours`, namedAs: MEMBER_NAME, memberId, createdAt: NOW },
+            { namedAs: 'Made Up Person', memberId: null, createdAt: NOW },
+          ],
+        },
+      },
+    })
+    return { id, userId: u.id, confirmationId: `${id}-ours` }
+  }
+
+  it('CONFIRMING, declined early: DECLINED with decidedAt, the neutral notice, and the confirming stage is over for good', async () => {
+    const r = await unvouched()
+    expect(await decideRequest(r.id, 'decline', LATER)).toMatchObject({
+      ok: true,
+      request: { status: 'DECLINED', canDecide: false, summary: null },
+    })
+    expect(await request(r.id)).toEqual({ status: 'DECLINED', decidedAt: LATER })
     expect((await user(r.userId)).status).toBe('PENDING')
-    expect(await request(r.id)).toEqual({ status: 'CONFIRMING', decidedAt: null })
+    // (The requester has no device here, so the decline notice is skipped
+    // unclaimed; that it is sent is proven in joinRequests.test.ts.)
+    const notices = () => prisma.notice.count({ where: { key: { in: [`request-card:${r.id}`, `request-declined:${r.id}`] } } })
+    const before = await notices()
+
+    // The member's ask stops counting: gone from her list, an answer is closed.
+    expect((await listOpenAsks(memberId, LATER)).map((c) => c.id)).not.toContain(r.confirmationId)
+    expect(await answerConfirmation(memberId, r.confirmationId, { answer: 'YES', note: null }, LATER)).toMatchObject({
+      ok: false,
+      error: 'closed',
+    })
+    expect(await maybeHandToOwner(r.id, LATER, async () => {})).toBe(false)
+
+    // Past the deadline the cron leaves it alone: no hand-over, no card, no second decline.
+    const built: string[] = []
+    await runRequestDeadlines(new Date(NOW.getTime() + (timeoutHours + 1) * HOUR), async (id) => {
+      built.push(id)
+      return 'skipped'
+    })
+    expect(built).not.toContain(r.id)
+    expect(await request(r.id)).toEqual({ status: 'DECLINED', decidedAt: LATER })
+    expect(await notices()).toBe(before)
+    expect(await prisma.notice.count({ where: { key: `request-card:${r.id}` } })).toBe(0)
+    expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ status: 409, error: 'already_decided' })
+  })
+
+  it('CONFIRMING, approved early: ACTIVE at depth 2 via REQUEST with no YES to hang under; APPROVED', async () => {
+    const r = await unvouched()
+    expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ ok: true, request: { status: 'APPROVED' } })
+    expect(await user(r.userId)).toEqual({ status: 'ACTIVE', depth: 2, joinedVia: 'REQUEST', invitedById: null, admittedAt: LATER })
+    expect(await request(r.id)).toEqual({ status: 'APPROVED', decidedAt: LATER })
+    expect(await answerConfirmation(memberId, r.confirmationId, { answer: 'NO', note: null }, LATER)).toMatchObject({
+      ok: false,
+      error: 'closed',
+    })
+  })
+
+  it('the confirming list offers the buttons: canDecide on a CONFIRMING card', async () => {
+    const r = await unvouched()
+    const card = (await listOwnerRequests('confirming', LATER)).find((c) => c.id === r.id)
+    expect(card).toMatchObject({ status: 'CONFIRMING', canDecide: true })
   })
 
   it('two YES answers in the same instant: invitedBy and the card both name the lower confirmation id (#117)', async () => {
@@ -408,7 +489,7 @@ describe("Yoyo's decision (Postgres, S7.4, ADRs 0070, 0090, 0097)", () => {
     expect((await user(u.id)).invitedById).toBe(gone.id)
   })
 
-  it('FILTERED, and FILTERED declined at the deadline: never listed, never shown, never decided', async () => {
+  it('FILTERED, and FILTERED declined at the deadline: never listed, never shown, never decided, early or not (ADR 0119)', async () => {
     const filtered = await withOwner('FILTERED')
     const lapsed = await withOwner('FILTERED')
     // What the deadline cron does to a FILTERED request: DECLINED, decidedAt left null.
@@ -429,5 +510,108 @@ describe("Yoyo's decision (Postgres, S7.4, ADRs 0070, 0090, 0097)", () => {
       expect(await decideRequest(r.id, 'approve', LATER)).toMatchObject({ status: 404, error: 'not_found' })
       expect((await user(r.userId)).status).toBe('PENDING')
     }
+  })
+})
+
+// ADR 0119: a pending request may be withdrawn and sent again, up to the cap.
+describe('withdrawing a request (Postgres, ADR 0119)', () => {
+  const count = (userId: string) =>
+    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { joinRequestCount: true } }).then((u) => u.joinRequestCount)
+
+  it('withdraw: the request and its confirmations go, the ask leaves the member\'s list, and a corrected one can be sent', async () => {
+    const u = await requester()
+    const first = await submitJoinRequest(u, body(), NOW, ip(40))
+    expect(first.asks).toHaveLength(1)
+    const { confirmationId } = first.asks[0]
+    expect(await count(u.id)).toBe(1)
+
+    expect(await withdrawJoinRequest(u.id)).toEqual({ ok: true, stage: 'needs_door' })
+    expect(await prisma.joinRequest.count({ where: { requesterId: u.id } })).toBe(0)
+    expect(await prisma.joinConfirmation.count({ where: { id: confirmationId } })).toBe(0)
+    expect((await listOpenAsks(memberId, NOW)).map((c) => c.id)).not.toContain(confirmationId)
+    expect(await answerConfirmation(memberId, confirmationId, { answer: 'YES', note: null }, NOW)).toMatchObject({
+      ok: false,
+      error: 'not_found',
+    })
+
+    const again = await submitJoinRequest(u, body(), NOW, ip(40))
+    expect(again).toMatchObject({ stage: 'request_pending' })
+    expect(again.asks).toHaveLength(1)
+    expect(await count(u.id)).toBe(2)
+  })
+
+  it('a FILTERED request withdraws with the same answer as a real one', async () => {
+    const real = await requester()
+    const filtered = await requester()
+    await submitJoinRequest(real, body(), NOW, ip(41))
+    await submitJoinRequest(filtered, body({ phrase: 'letmein' }), NOW, ip(41))
+    expect(await withdrawJoinRequest(filtered.id)).toEqual(await withdrawJoinRequest(real.id))
+    expect(await prisma.joinRequest.count({ where: { requesterId: { in: [real.id, filtered.id] } } })).toBe(0)
+  })
+
+  it('a request with Yoyo withdraws too: the card is gone from her list and its detail is 404', async () => {
+    const u = await requester()
+    await submitJoinRequest(u, body(), NOW, ip(42))
+    const { id } = await prisma.joinRequest.update({ where: { requesterId: u.id }, data: { status: 'WITH_OWNER' } })
+    expect(await withdrawJoinRequest(u.id)).toEqual({ ok: true, stage: 'needs_door' })
+    expect((await listOwnerRequests('with_owner', NOW)).map((c) => c.id)).not.toContain(id)
+    expect(await getOwnerRequest(id, NOW)).toBeNull()
+    expect(await decideRequest(id, 'approve', NOW)).toMatchObject({ status: 404, error: 'not_found' })
+  })
+
+  it('three requests at most: the third cannot be withdrawn, and a fourth would be FILTERED', async () => {
+    const u = await requester()
+    for (let i = 0; i < 2; i += 1) {
+      await submitJoinRequest(u, body(), NOW, ip(43))
+      expect(await withdrawJoinRequest(u.id)).toEqual({ ok: true, stage: 'needs_door' })
+    }
+    await submitJoinRequest(u, body(), NOW, ip(43))
+    expect(await count(u.id)).toBe(3)
+    expect(await withdrawJoinRequest(u.id)).toMatchObject({ ok: false, status: 409, error: 'request_limit' })
+    expect((await prisma.joinRequest.findUniqueOrThrow({ where: { requesterId: u.id } })).status).toBe('CONFIRMING')
+
+    // Should the third ever go some other way, the fourth try of the phrase tells nothing.
+    await prisma.joinRequest.delete({ where: { requesterId: u.id } })
+    const fourth = await submitJoinRequest(u, body(), NOW, ip(43))
+    expect(fourth).toEqual({ stage: 'request_pending', asks: [] })
+    expect(await prisma.joinRequest.findUniqueOrThrow({ where: { requesterId: u.id } })).toMatchObject({
+      status: 'FILTERED',
+      phraseOk: true,
+    })
+  })
+
+  it('a request from before the count existed counts as one when withdrawn', async () => {
+    const u = await requester()
+    await submitJoinRequest(u, body(), NOW, ip(44))
+    await prisma.user.update({ where: { id: u.id }, data: { joinRequestCount: 0 } })
+    await withdrawJoinRequest(u.id)
+    expect(await count(u.id)).toBe(1)
+  })
+
+  it('a declined request is final: not_pending, and it stays', async () => {
+    const u = await requester()
+    await submitJoinRequest(u, body(), NOW, ip(45))
+    await prisma.joinRequest.update({ where: { requesterId: u.id }, data: { status: 'DECLINED', decidedAt: NOW } })
+    expect(await withdrawJoinRequest(u.id)).toMatchObject({ ok: false, status: 409, error: 'not_pending', stage: 'request_declined' })
+    expect(await prisma.joinRequest.count({ where: { requesterId: u.id } })).toBe(1)
+  })
+
+  it('concurrent withdraws and resends serialise on the user row: no deadlock, one request or none, counted right', async () => {
+    const u = await requester()
+    await submitJoinRequest(u, body(), NOW, ip(46))
+    const results = await Promise.all([
+      withdrawJoinRequest(u.id),
+      submitJoinRequest(u, body(), NOW, ip(46)),
+      withdrawJoinRequest(u.id),
+      submitJoinRequest(u, body(), NOW, ip(46)),
+    ])
+    const [w1, s1, w2, s2] = results as [WithdrawResult, SubmitResult, WithdrawResult, SubmitResult]
+    // Each withdraw either took the request back or found none (a success either way).
+    expect(w1).toEqual({ ok: true, stage: 'needs_door' })
+    expect(w2).toEqual({ ok: true, stage: 'needs_door' })
+    expect(await prisma.joinRequest.count({ where: { requesterId: u.id } })).toBeLessThanOrEqual(1)
+    // Every stored request was counted (a stored one asks our member), and nothing else.
+    const stored = [s1, s2].filter((r) => r.asks.length === 1).length
+    expect(await count(u.id)).toBe(1 + stored)
   })
 })

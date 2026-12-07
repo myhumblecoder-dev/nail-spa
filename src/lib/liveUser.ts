@@ -17,3 +17,17 @@ export async function lockLiveUser(tx: Prisma.TransactionClient, userId: string)
     SELECT "id" FROM "User" WHERE "id" = ${userId} AND "status" <> 'DELETED' FOR SHARE`
   return rows.length > 0
 }
+
+/**
+ * Like lockLiveUser, but FOR NO KEY UPDATE: for a write that then updates the
+ * user row itself (a join request counts itself on it, ADR 0119). Two share
+ * locks that both go on to update the row would deadlock; taking the update
+ * lock first serialises a double tap, a withdraw and a resend on the user row
+ * instead. It conflicts with account deletion's lock the same way, so a write
+ * racing a deletion waits, reads DELETED and refuses.
+ */
+export async function lockLiveUserForWrite(tx: Prisma.TransactionClient, userId: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "User" WHERE "id" = ${userId} AND "status" <> 'DELETED' FOR NO KEY UPDATE`
+  return rows.length > 0
+}

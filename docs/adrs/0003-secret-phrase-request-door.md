@@ -1,6 +1,6 @@
 # 0003. Second door: secret phrase, two member confirmations, owner approval
 
-- Status: Accepted; requesters need no verified phone, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
+- Status: Accepted; requesters need no verified phone, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md); Yoyo may decide while confirming, and a pending request may be withdrawn and resent (three per account), amended by [0119](0119-early-request-decisions-withdraw-and-request-cap.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [PRD §4.3](../PRD.md#43-door-2--request-with-the-secret-phrase), [architecture §5.4](../architecture.md#54-join-requests), [0004](0004-ai-informs-never-decides.md), [0037](0037-no-enumeration.md), [0048](0048-name-matching-code-first.md)

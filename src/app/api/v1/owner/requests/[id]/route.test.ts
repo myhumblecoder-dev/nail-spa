@@ -29,6 +29,7 @@ const detail = {
   confirmedCount: 1,
   namedCount: 2,
   warningsCount: 1,
+  canDecide: true,
   facts: {
     version: 1 as const,
     requesterName: 'Jamie Ortiz',
