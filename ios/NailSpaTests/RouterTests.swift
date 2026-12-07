@@ -138,14 +138,25 @@ final class RouterTests: XCTestCase {
 
     // MARK: - Universal links on the studio domain (S13.2, #54)
 
-    /// The hosts a Release build hands the Router: its API host (still the
-    /// `.invalid` placeholder) and APP_DOMAIN, the domain the
-    /// associated-domains entitlement claims. Links must not depend on the
-    /// two being the same host.
+    /// The hosts a Release build hands the Router: its API host and
+    /// APP_DOMAIN, the domain the associated-domains entitlement claims. In
+    /// Release today they are the same host (project.yml).
     private func releaseRouter() -> Router {
         Router(webHosts: AppConfig.linkHosts(
-            apiBaseURL: URL(string: "https://nailspa.invalid")!, appDomain: "yocandynails.beauty"
+            apiBaseURL: URL(string: "https://yocandynails.beauty")!, appDomain: "yocandynails.beauty"
         ))
+    }
+
+    /// Links must not depend on the API and the domain being the same host:
+    /// if the API moves, invite links on the domain still route.
+    func testInviteLinkOnTheStudioDomainRoutesWhenTheAPIIsElsewhere() {
+        let split = Router(webHosts: AppConfig.linkHosts(
+            apiBaseURL: URL(string: "https://api.example")!, appDomain: "yocandynails.beauty"
+        ))
+        XCTAssertEqual(
+            split.parse(url: URL(string: "https://yocandynails.beauty/i/DEVINVITE0000000000000")!),
+            .invite(code: "DEVINVITE0000000000000")
+        )
     }
 
     func testInviteLinkOnTheStudioDomainRoutesLikeTheDevScheme() {

@@ -39,8 +39,17 @@ final class AppConfigTests: XCTestCase {
             AppConfig.linkHosts(apiBaseURL: URL(string: "https://API.example")!, appDomain: "YoCandyNails.beauty"),
             ["api.example", "yocandynails.beauty"]
         )
+    }
+
+    /// Release's API_BASE_URL and APP_DOMAIN are the same host (project.yml):
+    /// the Router gets it once, and an upper-case setting changes nothing.
+    func testReleaseHostsCollapseToOneWhenTheAPIIsOnTheAppDomain() {
         XCTAssertEqual(
             AppConfig.linkHosts(apiBaseURL: URL(string: "https://yocandynails.beauty")!, appDomain: "yocandynails.beauty"),
+            ["yocandynails.beauty"]
+        )
+        XCTAssertEqual(
+            AppConfig.linkHosts(apiBaseURL: URL(string: "https://YoCandyNails.beauty/")!, appDomain: "yocandynails.BEAUTY"),
             ["yocandynails.beauty"]
         )
     }
@@ -49,9 +58,9 @@ final class AppConfigTests: XCTestCase {
     /// Neither is a host: links then fall back to the API host alone, as
     /// before the domain existed.
     func testAMissingOrUnexpandedAppDomainIsIgnored() {
-        let api = URL(string: "https://nailspa.invalid")!
+        let api = URL(string: "https://api.example")!
         for value in [nil, "", "  ", "$(APP_DOMAIN)", "https://yocandynails.beauty", "yocandynails.beauty/i"] {
-            XCTAssertEqual(AppConfig.linkHosts(apiBaseURL: api, appDomain: value), ["nailspa.invalid"], "\(value ?? "nil")")
+            XCTAssertEqual(AppConfig.linkHosts(apiBaseURL: api, appDomain: value), ["api.example"], "\(value ?? "nil")")
         }
     }
 

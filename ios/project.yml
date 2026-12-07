@@ -82,10 +82,12 @@ targets:
           # ios/scripts/check-dev-sources.sh keeps /api/dev out of every other
           # file (architecture §14.2, ADR 0058).
           EXCLUDED_SOURCE_FILE_NAMES: "*/NailSpa/Dev/*"
-          # PLACEHOLDER until the owner picks the production domain. `.invalid`
-          # is reserved (RFC 2606) and never resolves, so a Release build made
-          # before then fails loudly instead of talking to someone else's host.
-          API_BASE_URL: "https://nailspa.invalid"
+          # Production: the website and the API share the studio's domain, so
+          # this is the same host as APP_DOMAIN below and AppConfig.linkHosts
+          # holds it once. Changing it reaches only builds made afterwards;
+          # check-release-build.sh refuses http, a path, or a reserved host
+          # such as the old `nailspa.invalid` placeholder.
+          API_BASE_URL: "https://yocandynails.beauty"
           APS_ENVIRONMENT: production
           # Must be a host whose /.well-known/apple-app-site-association
           # names this app (src/app/.well-known/…, APNS_TEAM_ID), with no

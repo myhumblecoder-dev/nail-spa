@@ -14,6 +14,10 @@
 #     CODE_SIGNING_ALLOWED=NO build is not.)
 #   - the app icon: an empty AppIcon set builds with only a warning, and the
 #     home screen shows a blank grid.
+#   - NSApiBaseURL an https URL on a real host: not the old `nailspa.invalid`
+#     placeholder or any other reserved name (RFC 2606/6761), which never
+#     resolves, so a store build carrying one could not reach the server at
+#     all and every screen would fail.
 #
 #   ios/scripts/check-release-build.sh path/to/NailSpa.app
 #
@@ -78,6 +82,19 @@ if ! printf '%s' "$DOMAIN" | grep -qE '^[a-z0-9-]+(\.[a-z0-9-]+)+$'; then
   failed=1
 fi
 
+API=$(/usr/libexec/PlistBuddy -c "Print :NSApiBaseURL" "$PLIST" 2>/dev/null || true)
+# https only: ATS has no exception in Release, so http would fail anyway, but
+# later and less clearly. An origin, no path: APIClient resolves its
+# absolute /api/v1/… paths against it, which would silently drop a path.
+API_HOST=$(printf '%s' "$API" | sed -nE 's#^https://([a-z0-9-]+(\.[a-z0-9-]+)+)/?$#\1#p')
+if [ -z "$API_HOST" ]; then
+  echo "FAIL: Info.plist NSApiBaseURL is not an https origin: \"$API\" (API_BASE_URL unset?)" >&2
+  failed=1
+elif printf '%s' "$API_HOST" | grep -qE '(^|\.)(invalid|test|example|localhost)$'; then
+  echo "FAIL: Info.plist NSApiBaseURL is on a reserved host that never resolves: \"$API\"" >&2
+  failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then exit 1; fi
 echo "OK: $APP carries no Debug-only keys, scheme, /api/dev/ strings or persona picker,"
-echo "    and has its app icon, privacy manifest and app domain ($DOMAIN)."
+echo "    and has its app icon, privacy manifest, app domain ($DOMAIN) and API ($API)."
