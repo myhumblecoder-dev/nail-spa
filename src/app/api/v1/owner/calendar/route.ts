@@ -7,8 +7,10 @@ const noStore = { 'cache-control': 'private, no-store' }
 
 /**
  * `?from&to` (both optional: today through the booking window) →
- * `{days: [{date, closed, closedNote?, booking?}]}` for every date in the
- * range, past days included. `booking` carries the client's name (owner-only).
+ * `{days: [{date, closed, closedNote?, booking?}], menuIssue}` for every date
+ * in the range, past days included. `booking` carries the client's name
+ * (owner-only). `menuIssue` (`no_services`, `none_fit_hours` or null) says why
+ * clients can't book any day although her calendar looks open (ADR 0120).
  */
 export async function GET(request: Request) {
   const user = await requireOwner(request)

@@ -9,6 +9,7 @@ vi.mock('@/lib/db', () => ({
     settings: { upsert: vi.fn() },
     closedDay: { findMany: vi.fn() },
     booking: { findMany: vi.fn() },
+    service: { findMany: vi.fn() },
   },
 }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
@@ -20,7 +21,14 @@ const mockAuthenticate = vi.mocked(authenticate)
 const admitted = { status: 'ACTIVE', termsVersion: 1 }
 const yoyo = { id: 'persona_owner', role: 'OWNER', ...admitted }
 const kara = { id: 'persona_l1', role: 'CLIENT', ...admitted }
-const settings = { timezone: 'America/New_York', bookingWindowDays: 28, termsVersion: 1 }
+const settings = {
+  timezone: 'America/New_York',
+  bookingWindowDays: 28,
+  termsVersion: 1,
+  dayStartMinute: 540,
+  dayEndMinute: 840,
+  slotStepMinutes: 30,
+}
 
 const TODAY = '2026-12-01'
 const PLUS3 = '2026-12-04'
@@ -49,6 +57,7 @@ beforeEach(() => {
   mockAuthenticate.mockResolvedValue({ user: yoyo, via: 'bearer' } as never)
   db.closedDay.findMany.mockResolvedValue([])
   db.booking.findMany.mockResolvedValue([])
+  db.service.findMany.mockResolvedValue([{ id: 'svc_gel', name: 'Gel', priceCents: 4500, durationMinutes: 60 }] as never)
 })
 
 describe('GET /api/v1/owner/calendar', () => {
@@ -123,6 +132,22 @@ describe('GET /api/v1/owner/calendar', () => {
     db.booking.findMany.mockResolvedValue([row({ client: { name: null }, status: 'COMPLETED' })] as never)
     const { days } = await (await get(`?from=${TODAY}&to=${PLUS3}`)).json()
     expect(days[3].booking.clientName).toBe('Former client')
+  })
+
+  it('says menuIssue: null when clients can book something (#197)', async () => {
+    const body = await (await get(`?from=${TODAY}&to=${PLUS3}`)).json()
+    expect(body.menuIssue).toBeNull()
+    expect(db.service.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { active: true } }))
+  })
+
+  it('says menuIssue: no_services with nothing active on the menu (#197)', async () => {
+    db.service.findMany.mockResolvedValue([] as never)
+    expect((await (await get(`?from=${TODAY}&to=${PLUS3}`)).json()).menuIssue).toBe('no_services')
+  })
+
+  it('says menuIssue: none_fit_hours when every active service is longer than the day (#197)', async () => {
+    db.service.findMany.mockResolvedValue([{ id: 'svc_long', name: 'Long', priceCents: 9000, durationMinutes: 330 }] as never)
+    expect((await (await get(`?from=${TODAY}&to=${PLUS3}`)).json()).menuIssue).toBe('none_fit_hours')
   })
 
   it('defaults to today through the booking window', async () => {

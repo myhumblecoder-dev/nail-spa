@@ -9,6 +9,7 @@ vi.mock('@/lib/db', () => ({
     settings: { upsert: vi.fn() },
     closedDay: { findUnique: vi.fn() },
     booking: { findMany: vi.fn() },
+    service: { findMany: vi.fn() },
     clientNote: { count: vi.fn() },
     joinRequest: { count: vi.fn() },
     user: { count: vi.fn() },
@@ -23,7 +24,14 @@ const mockAuthenticate = vi.mocked(authenticate)
 const admitted = { status: 'ACTIVE', termsVersion: 1 }
 const yoyo = { id: 'persona_owner', role: 'OWNER', ...admitted }
 const mia = { id: 'persona_l2', role: 'CLIENT', ...admitted }
-const settings = { timezone: 'America/New_York', bookingWindowDays: 28, termsVersion: 1 }
+const settings = {
+  timezone: 'America/New_York',
+  bookingWindowDays: 28,
+  termsVersion: 1,
+  dayStartMinute: 540,
+  dayEndMinute: 840,
+  slotStepMinutes: 30,
+}
 
 // 11:00 in New York on Tue 1 Dec.
 const TODAY = '2026-12-01'
@@ -54,6 +62,7 @@ beforeEach(() => {
   db.clientNote.count.mockResolvedValue(0)
   db.joinRequest.count.mockResolvedValue(0)
   db.user.count.mockResolvedValue(0)
+  db.service.findMany.mockResolvedValue([{ id: 'svc_gel', name: 'Gel', priceCents: 4500, durationMinutes: 60 }] as never)
 })
 
 describe('GET /api/v1/owner/today', () => {
@@ -73,7 +82,19 @@ describe('GET /api/v1/owner/today', () => {
       closed: false,
       notesCount: 0,
       needsYou: { requests: 0, unpaid: [], unreadThreads: 0 },
+      menuIssue: null,
     })
+  })
+
+  it('says menuIssue: no_services with nothing active on the menu, so Today can prompt her (#197)', async () => {
+    db.service.findMany.mockResolvedValue([] as never)
+    expect((await (await get()).json()).menuIssue).toBe('no_services')
+    expect(db.service.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { active: true } }))
+  })
+
+  it('says menuIssue: none_fit_hours when every active service is longer than the day (#197)', async () => {
+    db.service.findMany.mockResolvedValue([{ id: 'svc_long', name: 'Long', priceCents: 9000, durationMinutes: 330 }] as never)
+    expect((await (await get()).json()).menuIssue).toBe('none_fit_hours')
   })
 
   it("today's visit with how many private notes she has on that client", async () => {

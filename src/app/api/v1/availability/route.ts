@@ -1,12 +1,16 @@
 import { requireMember } from '@/lib/authz'
-import { datesFor } from '@/lib/availability'
+import { datesFor, menuIssue } from '@/lib/availability'
 import { loadCalendar } from '@/lib/calendar'
 import { isStudioDate } from '@/lib/studioTime'
 
 /**
- * `?from&to&excludeBookingId` → `{dates: [{date, state}]}` for every date from
- * tomorrow to the window end, `from`/`to` clamped to it (ADR 0007, 0067).
- * `state` is bookable, closed or taken; never who holds a day.
+ * `?from&to&excludeBookingId` → `{dates: [{date, state}], menuFits}` for every
+ * date from tomorrow to the window end, `from`/`to` clamped to it (ADR 0007,
+ * 0067). `state` is bookable, closed or taken; never who holds a day.
+ * `menuFits` is false when no active service fits the day, which is why every
+ * date is then closed: the app says Yoyo isn't taking bookings yet, not that
+ * she is fully booked (ADR 0120). Only the flag, never the reason: a client
+ * could work it out from /services and /studio anyway.
  */
 export async function GET(request: Request) {
   const user = await requireMember(request)
@@ -24,7 +28,7 @@ export async function GET(request: Request) {
 
   const calendar = await loadCalendar({ callerId: user.id, excludeBookingId: params.get('excludeBookingId') })
   return Response.json(
-    { dates: datesFor({ ...calendar, from, to }) },
+    { dates: datesFor({ ...calendar, from, to }), menuFits: menuIssue(calendar.services, calendar.settings) === null },
     { headers: { 'cache-control': 'private, no-store' } },
   )
 }

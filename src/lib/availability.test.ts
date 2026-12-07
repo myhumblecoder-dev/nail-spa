@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { datesFor, dayState, startsFor } from './availability'
+import { datesFor, dayState, menuIssue, startsFor } from './availability'
 import { addDays } from './booking'
 
 const settings = { dayStartMinute: 540, dayEndMinute: 840, slotStepMinutes: 30, bookingWindowDays: 28 }
@@ -140,5 +140,27 @@ describe('no dead-end days (ADR 0067)', () => {
   it('stays bookable when just one service fits at just one start', () => {
     const lastOnly = [{ id: 'exact', durationMinutes: 300 }] // 9:00–14:00 exactly
     expect(dayState('2026-12-04', { today, services: lastOnly, closedDays: none, heldDays: none, settings })).toBe('bookable')
+  })
+})
+
+describe('menuIssue: why nothing is bookable, when the menu is the reason (#197)', () => {
+  it('is null when at least one active service fits the day', () => {
+    expect(menuIssue(menu, settings)).toBeNull()
+    expect(menuIssue([{ id: 'exact', durationMinutes: 300 }], settings)).toBeNull()
+  })
+
+  it('is no_services when nothing is on the menu', () => {
+    expect(menuIssue([], settings)).toBe('no_services')
+  })
+
+  it('is none_fit_hours when every service is too long to end by close', () => {
+    expect(menuIssue([{ id: 'long', durationMinutes: 330 }], settings)).toBe('none_fit_hours')
+  })
+
+  it('agrees with datesFor: every day closed exactly when there is an issue', () => {
+    for (const services of [[], [{ id: 'long', durationMinutes: 330 }], menu]) {
+      const allClosed = datesFor({ today, services, closedDays: none, heldDays: none, settings }).every((d) => d.state === 'closed')
+      expect(allClosed).toBe(menuIssue(services, settings) !== null)
+    }
   })
 })
