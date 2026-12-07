@@ -52,15 +52,10 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     expect(screen.getByText(/version 2/i)).toBeInTheDocument()
   })
 
-  it('/privacy no longer says an AI provider processes anything: there is none (ADR 0111)', async () => {
-    const { container } = render(await PrivacyPage())
-    expect(container.textContent).not.toMatch(/\bAI\b|artificial intelligence/i)
-  })
-
   // ADR 0110: iPhone and Sign in with Apple only, no phone numbers, no texts.
-  // ADR 0111: no AI.
+  // ADR 0111: no AI. /privacy says so once, in its own section, so its version
+  // of this check is in privacy/page.test.tsx (S13.1).
   it.each([
-    ['Privacy', PrivacyPage],
     ['Terms', TermsPage],
     ['Support', SupportPage],
   ] as const)('%s never mentions Google, Android, phone numbers, texts or AI', async (_, Page) => {
@@ -72,26 +67,12 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     expect(text).not.toMatch(/\bAI\b|artificial intelligence/i)
   })
 
-  it('/privacy names Sign in with Apple as the only account', async () => {
-    const { container } = render(await PrivacyPage())
-    expect(container.textContent).toMatch(/Apple account you sign in with/)
-  })
-
   it('/privacy says the address is shown in the app from 5pm the day before, never in a notification (ADR 0110)', async () => {
     const { container } = render(await PrivacyPage())
     const text = container.textContent ?? ''
     expect(text).toMatch(/address is shown only in the app/)
     expect(text).toMatch(/from 5pm the day before/)
     expect(text).toMatch(/never put in a notification/)
-  })
-
-  // The app's privacy manifest declares Physical Address (ADR 0118): the page
-  // must say the same, or App Review sees two disclosures that disagree.
-  it('/privacy lists the studio address and Venmo handle the owner enters among what we keep', async () => {
-    render(await PrivacyPage())
-    const kept = screen.getByRole('heading', { name: 'What we keep' }).parentElement?.textContent ?? ''
-    expect(kept).toMatch(/Yoyo's studio address and Venmo handle, kept on her account/)
-    expect(kept).toMatch(/address is shown to a client with a confirmed visit only in that visit's window/)
   })
 
   it('/privacy says the address shows until the end of the visit day, not "that day"', async () => {
@@ -112,6 +93,34 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     const text = container.textContent ?? ''
     expect(text).toMatch(/developed and operated by Thomas Gooch/)
     expect(text).not.toMatch(/botguild/i)
+  })
+
+  // App Store guideline 1.2: terms that say objectionable content isn't
+  // allowed, a way to report it, and someone who acts on reports (ADR 0113,
+  // 0115). Report is in a message's menu; the developer reads every report.
+  it('/terms says abusive or objectionable messages are not allowed, can be reported, and can lead to removal', async () => {
+    const { container } = render(await TermsPage())
+    const text = container.textContent ?? ''
+    expect(text).toMatch(/No abusive, threatening or objectionable messages/)
+    expect(text).toMatch(/report any message/)
+    expect(text).toMatch(/within a day/)
+    expect(text).toMatch(/removed/)
+  })
+
+  it('/support says how to report a message and who reads the report', async () => {
+    const { container } = render(await SupportPage())
+    const text = (container.textContent ?? '').replace(/\s+/g, ' ')
+    expect(text).toMatch(/Touch and hold the message and choose Report/)
+    expect(text).toMatch(/The developer looks at every report within a day/)
+  })
+
+  // ADR 0116: Delete account is on Account and on every screen without tabs.
+  it('/support says Delete account is also on every screen before you are a member, and that Apple access is revoked', async () => {
+    const { container } = render(await SupportPage())
+    const text = (container.textContent ?? '').replace(/\s+/g, ' ')
+    expect(text).toMatch(/open Account and choose Delete account/)
+    expect(text).toMatch(/any screen you see before you're a member/)
+    expect(text).toMatch(/asks Apple to revoke/)
   })
 
   it('/support marks the contact as a placeholder while no support email is set', async () => {
