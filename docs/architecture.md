@@ -1685,9 +1685,22 @@ CI (mirrors Roughly):
   -only-testing:NailSpaTests ... CODE_SIGNING_ALLOWED=NO`); then
   `ios/scripts/check-dev-sources.sh` (and its test), and a Release
   simulator build at `-Onone` checked by `ios/scripts/check-release-build.sh`
-  for no dev-only keys, scheme or `/api/dev/` strings (§14.2). Pointed at a
-  Debug build the check fails, which is how to test it.
-- `ios-cd.yml` (M5) — manual TestFlight upload.
+  for no dev-only keys, scheme or `/api/dev/` strings (§14.2), an icon, a
+  privacy manifest, and an API origin and app domain on real hosts (no
+  reserved names, `.local` or IP literals). `check-release-build.test.sh`
+  proves each rule fails on a throwaway bundle; pointed at a Debug build the
+  check fails too.
+- `.github/workflows/ios-cd.yml` — manual (`workflow_dispatch`) TestFlight
+  upload, run only with the owner's OK. `macos-26`; secrets checked first;
+  `xcodegen generate`; the distribution certificate in a throwaway keychain;
+  the App Store profile fetched or created through the API by
+  `scripts/install-provisioning-profile.mjs` (an App Manager key, no cloud
+  signing), refusing one without an entitlement the app declares; a Release
+  archive with manual signing and `CURRENT_PROJECT_VERSION` = run number;
+  `check-release-build.sh --signed` on the archived app and on the exported
+  `.ipa` (production `aps-environment`, `applinks:<APP_DOMAIN>`, no
+  `get-task-allow`); upload with `altool`. Steps, secrets and owner
+  prerequisites: `ios/RELEASING.md`.
 
 **Definition of Done** (exact commands in `AGENTS.md`):
 
@@ -1831,9 +1844,12 @@ signing). The same phase adds the `nailspa` URL scheme (§14.6). The checked-in
 `ios.yml` builds Release for the simulator and fails if the built `Info.plist`
 contains `NSAppTransportSecurity` or the `nailspa` scheme, or if the bundle
 contains the string `/api/dev/`. The same check refuses a Release
-`NSApiBaseURL` that is not an `https` origin or sits on a reserved name
-(`.invalid`, `.test`, `.example`, `localhost`), such as the `nailspa.invalid`
-placeholder Release carried before the production domain was set.
+`NSApiBaseURL` that is not an `https` origin or sits on a reserved or local
+name (`.invalid`, `.test`, `.example`, `localhost`, `example.com`/`.net`/`.org`,
+`.local`) or an IP literal, such as the `nailspa.invalid` placeholder Release
+carried before the production domain was set; `NailSpaAppDomain` gets the same
+rule. `ios-cd.yml` runs it with `--signed` on the archive it uploads, which
+also checks the signature's `aps-environment` and `applinks` entitlement.
 
 Dev API calls are kept out of Release by the source tree, not only by
 `#if DEBUG`:
