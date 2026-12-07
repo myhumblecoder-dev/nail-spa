@@ -67,6 +67,16 @@ enum Destination: Hashable {
         case .settings: "That page is no longer available."
         }
     }
+
+    /// The banner when the detail fetch answered `404`. For a card opened to
+    /// decide that is not a decision: most often the requester withdrew it
+    /// (ADR 0119), so it must not say "decided". Anything else reads as gone.
+    var notFoundMessage: String {
+        switch self {
+        case .request: "That request is no longer there. They may have withdrawn it."
+        default: goneMessage
+        }
+    }
 }
 
 /// People's two segments (ux-design §3.4, ADR 0065). Kept in the Router

@@ -14,6 +14,15 @@ extension APIClient {
         return reply.stage
     }
 
+    /// Takes the caller's pending request back so they can send a corrected
+    /// one (ADR 0119). No body. `200 {stage: "needs_door"}` whatever had
+    /// happened to the request; `409 request_limit` at the cap and `409
+    /// not_pending` once it was decided, each with a message for them.
+    func withdrawJoinRequest() async throws -> Stage {
+        let reply: JoinRequestReply = try await send("/api/v1/join-request", method: "DELETE")
+        return reply.stage
+    }
+
     // MARK: - Member
 
     /// My unanswered asks on requests still in time, oldest first.

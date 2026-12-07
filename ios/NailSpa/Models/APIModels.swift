@@ -48,6 +48,10 @@ struct Me: Decodable, Equatable {
     /// The caller's own no-show pause. Optional: a server from before S9.7
     /// doesn't send it, and then the app learns it from a refused booking.
     var bookingPaused: Bool? = nil
+    /// At `request_pending`, whether "Request sent" may offer to take the
+    /// request back (ADR 0119). The server's own count decides it; nil from
+    /// a server before 0119, which had no withdraw.
+    var canWithdrawRequest: Bool? = nil
 }
 
 /// `GET /api/health`.

@@ -106,14 +106,18 @@ final class OwnerRequestsAPITests: XCTestCase {
         XCTAssertEqual(result, .gone)
     }
 
-    func testNotFoundGoesBackToTheList() async {
+    /// Not there any more: most often the requester withdrew it (ADR 0119).
+    /// Back to Requests with a line that doesn't claim it was decided.
+    func testNotFoundGoesBackToTheListAsMissing() async {
         let result = await failure(404, #"{"error":"not_found","message":"We couldn't find that request."}"#)
-        XCTAssertEqual(result, .gone)
+        XCTAssertEqual(result, .missing)
     }
 
-    func testNotReadySaysItIsStillConfirming() async {
+    /// The server no longer sends `not_ready` (ADR 0119). Should an older
+    /// one, the card stays with the server's own words.
+    func testNotReadyIsNoLongerSpecial() async {
         let result = await failure(409, #"{"error":"not_ready","message":"server words"}"#)
-        XCTAssertEqual(result, .stays("This request is still waiting on the people they named."))
+        XCTAssertEqual(result, .stays("server words"))
     }
 
     /// The requester joined another way; nobody decided the request. Neutral

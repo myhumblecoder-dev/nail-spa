@@ -22,6 +22,9 @@ final class RequestPendingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Thanks, Priya."].waitForExistence(timeout: UITestApp.timeout))
         XCTAssertTrue(text(containing: "Your request is in.", in: app).exists)
         XCTAssertTrue(app.buttons["signOut"].exists)
+        // Her first request, so she may take it back (ADR 0119); not tapped
+        // here, since the vouch and push tests need her request.
+        XCTAssertTrue(app.buttons["request.withdraw"].exists, "no Withdraw request")
         XCTAssertFalse(app.tabBars.firstMatch.exists)
         XCTAssertFalse(text(containing: "Kara", in: app).exists, "the requester never sees who vouched")
         attachScreenshot("request-pending")

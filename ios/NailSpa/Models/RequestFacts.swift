@@ -145,6 +145,10 @@ struct OwnerRequestSummary: Decodable, Equatable, Identifiable {
     var confirmedCount: Int
     var namedCount: Int
     var warningsCount: Int
+    /// The server's word on whether she may approve or decline now: while
+    /// confirming or with her (ADR 0119). Nil from a server before it, which
+    /// let her decide only a card that was with her.
+    var canDecide: Bool?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -157,10 +161,11 @@ struct OwnerRequestSummary: Decodable, Equatable, Identifiable {
         confirmedCount = try c.decodeIfPresent(Int.self, forKey: .confirmedCount) ?? 0
         namedCount = try c.decodeIfPresent(Int.self, forKey: .namedCount) ?? 0
         warningsCount = try c.decodeIfPresent(Int.self, forKey: .warningsCount) ?? 0
+        canDecide = try? c.decodeIfPresent(Bool.self, forKey: .canDecide)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount
+        case id, name, createdAt, deadlineAt, decidedAt, status, confirmedCount, namedCount, warningsCount, canDecide
     }
 }
 
