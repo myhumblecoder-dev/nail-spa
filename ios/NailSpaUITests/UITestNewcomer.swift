@@ -6,8 +6,8 @@ import XCTest
 /// (S6.3, ADR 0109).
 ///
 /// Every persona is spoken for: Nina (the one newcomer) is taken through her
-/// onboarding and her one join request by OnboardingUITests and
-/// RequestPendingUITests. These tests need people nobody has admitted yet,
+/// onboarding and her join request by OnboardingUITests and
+/// RequestPendingUITests, and Priya's request must stay as seeded. These tests need people nobody has admitted yet,
 /// so they make one per role: an Apple ID token for a random `sub`, signed
 /// with the repo's dev test key, which the local server accepts only through
 /// the dev-only `AUTH_JWKS_OVERRIDE` (ADR 0080, `.env.example`). The app gets
@@ -59,10 +59,26 @@ struct UITestNewcomer {
     /// Terms and the redeem through the API, as the app would do them: for a
     /// test that needs an invite already used.
     func acceptThroughTheAPI(code: String) throws {
+        try acceptTermsThroughTheAPI()
+        try expect(api.call("POST", "/api/v1/invites/redeem", body: ["code": code]), 200, "invites/redeem")
+    }
+
+    /// The terms only: the person is then at the door (needs_door).
+    func acceptTermsThroughTheAPI() throws {
         let terms = try api.call("GET", "/api/v1/terms")
         let version = try XCTUnwrap(terms.json["version"] as? Int, "no terms version in \(terms.json)")
         try expect(api.call("POST", "/api/v1/terms/accept", body: ["version": version]), 200, "terms/accept")
-        try expect(api.call("POST", "/api/v1/invites/redeem", body: ["code": code]), 200, "invites/redeem")
+    }
+
+    /// A join request as the form would send it (ADR 0003), after the
+    /// terms. With the seed's phrase and names that match no member, it is
+    /// a real request that stays CONFIRMING and asks nobody.
+    func requestToJoinThroughTheAPI(phrase: String = "babycakes", knownMembers: [String]) throws {
+        try acceptTermsThroughTheAPI()
+        try expect(
+            api.call("POST", "/api/v1/join-request", body: ["phrase": phrase, "name": name, "knownMembers": knownMembers]),
+            202, "join-request"
+        )
     }
 
     /// Deletes the account (ADR 0040), so test people don't pile up in

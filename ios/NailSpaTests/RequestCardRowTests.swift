@@ -166,13 +166,64 @@ final class RequestCardRowTests: XCTestCase {
         )
     }
 
-    // MARK: - Who may decide (ADR 0003)
+    // MARK: - Who may decide (ADR 0003, 0119)
 
-    func testOnlyAWithOwnerCardHasButtons() {
-        XCTAssertTrue(RequestCard.canDecide(.withOwner))
-        for status in [RequestStatus.confirming, .approved, .declined, .unknown] {
-            XCTAssertFalse(RequestCard.canDecide(status), "\(status)")
+    private func summary(status: String, canDecide: String?) throws -> OwnerRequestSummary {
+        let field = canDecide.map { #","canDecide":\#($0)"# } ?? ""
+        return try decode(#"{"request":{"id":"r","name":"Sam Doe","status":"\#(status)"\#(field)}}"#).card
+    }
+
+    /// The buttons follow the server's `canDecide`, not the app's reading of
+    /// the status (ADR 0119): a confirming card can be decided early.
+    func testTheServersCanDecideDrivesTheButtons() throws {
+        XCTAssertTrue(RequestCard.canDecide(try summary(status: "CONFIRMING", canDecide: "true")))
+        XCTAssertTrue(RequestCard.canDecide(try summary(status: "WITH_OWNER", canDecide: "true")))
+        XCTAssertFalse(RequestCard.canDecide(try summary(status: "WITH_OWNER", canDecide: "false")))
+        XCTAssertFalse(RequestCard.canDecide(try summary(status: "APPROVED", canDecide: "false")))
+        XCTAssertTrue(RequestCard.canDecide(try summary(status: "SOMETHING_NEW", canDecide: "true")))
+    }
+
+    /// The server in production before ADR 0119 sends no `canDecide`: then
+    /// only a card that is with her has buttons, as before (ADR 0003).
+    func testWithNoCanDecideOnlyAWithOwnerCardHasButtons() throws {
+        XCTAssertNil(try summary(status: "WITH_OWNER", canDecide: nil).canDecide)
+        XCTAssertTrue(RequestCard.canDecide(try summary(status: "WITH_OWNER", canDecide: nil)))
+        for status in ["CONFIRMING", "APPROVED", "DECLINED", "SOMETHING_NEW"] {
+            XCTAssertFalse(RequestCard.canDecide(try summary(status: status, canDecide: nil)), status)
         }
+    }
+
+    func testCanDecideDecodesOnListRows() throws {
+        let list = try JSONDecoder.api.decode(OwnerRequestList.self, from: Data("""
+        {"requests":[{"id":"req_priya","name":"Priya Shah","status":"CONFIRMING","canDecide":true}]}
+        """.utf8)).requests
+        XCTAssertEqual(list.first?.canDecide, true)
+    }
+
+    // MARK: - Status line
+
+    /// A confirming card she can decide says so, instead of telling her to wait.
+    func testAConfirmingCardSheCanDecideSaysSo() throws {
+        let card = try summary(status: "CONFIRMING", canDecide: "true")
+        XCTAssertEqual(
+            RequestCard.statusLine(card, day: { _ in "Wed 2 Dec" }),
+            "Waiting on the people they named until Wed 2 Dec. You can decide now, or wait for their answers."
+        )
+    }
+
+    func testAConfirmingCardFromAnOlderServerStillSaysToWait() throws {
+        let card = try summary(status: "CONFIRMING", canDecide: nil)
+        XCTAssertEqual(
+            RequestCard.statusLine(card, day: { _ in "Wed 2 Dec" }),
+            "Waiting on the people they named until Wed 2 Dec. You can decide once they answer."
+        )
+    }
+
+    func testOtherStatusLines() throws {
+        XCTAssertEqual(RequestCard.statusLine(try summary(status: "WITH_OWNER", canDecide: "true"), day: { _ in nil }), "Ready for you")
+        var decided = try summary(status: "APPROVED", canDecide: "false")
+        decided.decidedAt = "2026-12-03T17:00:00.000Z"
+        XCTAssertEqual(RequestCard.statusLine(decided, day: { $0 == nil ? nil : "Thu 3 Dec" }), "Approved · Thu 3 Dec")
     }
 
     /// A card opened to decide (a push, the Ready list) that turns out to be

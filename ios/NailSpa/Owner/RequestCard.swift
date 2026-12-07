@@ -75,8 +75,30 @@ enum RequestCard {
         "Decline \(request.name)? They'll see a polite message in the app. They won't be told why."
     }
 
-    /// Approve and Decline exist only on a card that is with her (ADR 0003).
-    static func canDecide(_ status: RequestStatus) -> Bool { status == .withOwner }
+    /// Approve and Decline show when the server says she may decide: while
+    /// the card is with her, or early while it is still confirming (ADR
+    /// 0119). The flag, not the status, so the rule stays the server's. A
+    /// server from before 0119 sends none and decides only `WITH_OWNER`.
+    static func canDecide(_ request: OwnerRequestSummary) -> Bool {
+        request.canDecide ?? (request.status == .withOwner)
+    }
+
+    /// The line under the name. `day` turns an ISO instant into a studio
+    /// day ("Wed 2 Dec"), or nil.
+    static func statusLine(_ request: OwnerRequestSummary, day: (String?) -> String?) -> String {
+        switch request.status {
+        case .confirming:
+            let due = day(request.deadlineAt).map { " until \($0)" } ?? ""
+            let next = canDecide(request)
+                ? "You can decide now, or wait for their answers."
+                : "You can decide once they answer."
+            return "Waiting on the people they named\(due). \(next)"
+        case .approved, .declined:
+            return [request.status.label, day(request.decidedAt)].compactMap { $0 }.joined(separator: " · ")
+        case .withOwner, .unknown:
+            return request.status.label
+        }
+    }
 
     /// A card opened to be decided (a push, a link, the Ready list) that is
     /// already decided is gone, like a 404 (ux §4.10): the server answers 200
@@ -101,22 +123,26 @@ enum RequestCard {
 
 /// What a refused decision means on screen (ADR 0097).
 enum DecisionFailure: Equatable {
-    /// Decided elsewhere, or no longer there: back to Requests with the
-    /// banner (ux §4.10).
+    /// Decided elsewhere: back to Requests with the banner (ux §4.10).
     case gone
+    /// No longer there (`404`), most often because the requester withdrew
+    /// it (ADR 0119): back to Requests with a line that claims no decision.
+    case missing
     /// The card stays, with this line, and reloads.
     case stays(String)
 
     init(_ error: Error) {
         guard case APIError.server(let status, let code, _) = error else {
-            self = (error as? APIError)?.isNotFound == true ? .gone : .stays(OwnerError.message(for: error))
+            self = (error as? APIError)?.isNotFound == true ? .missing : .stays(OwnerError.message(for: error))
             return
         }
+        // `409 not_ready` is gone with ADR 0119; an older server's would read
+        // as any other refusal.
         switch (status, code) {
-        case (404, _), (409, "already_decided"):
+        case (404, _):
+            self = .missing
+        case (409, "already_decided"):
             self = .gone
-        case (409, "not_ready"):
-            self = .stays("This request is still waiting on the people they named.")
         // The requester got in another way (or left); nobody decided this
         // request, so it must not say it was decided.
         case (409, "requester_unavailable"):

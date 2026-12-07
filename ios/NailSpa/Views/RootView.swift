@@ -60,7 +60,7 @@ struct RootView: View {
                 await appState.finishedTerms()
             }
         case .join: JoinRequestView(name: appState.me?.name)
-        case .requestSent: RequestSentView(name: appState.me?.name)
+        case .requestSent: RequestSentView()
         case .closed: ClosedView()
         case .owner(let tabs): OwnerTabs(tabs: tabs, api: appState.api)
         case .client(let tabs): ClientTabs(tabs: tabs)

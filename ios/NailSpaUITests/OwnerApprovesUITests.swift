@@ -3,7 +3,9 @@ import XCTest
 /// Yoyo's request card against the local stack (epics S7.7, ux-design §4.6).
 ///
 /// The seed has one card ready for her, Jamie Ortiz's (`req_jamie`,
-/// WITH_OWNER, AI summary), and Priya Shah's still confirming (`req_priya`).
+/// WITH_OWNER, AI summary), and Priya Shah's still confirming (`req_priya`),
+/// which she may decide early (ADR 0119). Early decisions are made on
+/// brand-new requesters' requests, so Priya's stays as seeded.
 /// Approving Jamie is the one decision a run can make: the push tests need
 /// Priya's card as seeded, so the decline is exercised up to its
 /// confirmation and cancelled, and the decline call itself is covered by
@@ -102,19 +104,12 @@ final class OwnerApprovesUITests: XCTestCase {
         attachScreenshot("decided-push-banner")
     }
 
-    /// A confirming card is read-only (ADR 0003): rows, no buttons.
-    func testAConfirmingCardIsReadOnly() {
+    /// A confirming card can be decided early (ADR 0119): Priya's seeded
+    /// card shows Approve and Decline. The push tests need it as seeded, so
+    /// the decline goes only as far as its confirmation.
+    func testAConfirmingCardOffersADecision() {
         let app = UITestApp.launch(as: "persona_owner")
-        let people = app.tabBars.buttons["People"]
-        XCTAssertTrue(people.waitForExistence(timeout: timeout))
-        people.tap()
-
-        let requests = app.segmentedControls["people.section"].buttons["Requests"]
-        XCTAssertTrue(requests.waitForExistence(timeout: timeout))
-        requests.tap()
-        let confirming = app.segmentedControls["requests.filter"].buttons["Confirming"]
-        XCTAssertTrue(confirming.waitForExistence(timeout: timeout))
-        confirming.tap()
+        openConfirming(app)
 
         let row = app.buttons["requests.row.req_priya"]
         XCTAssertTrue(row.waitForExistence(timeout: timeout), "Priya is not in Confirming")
@@ -127,12 +122,107 @@ final class OwnerApprovesUITests: XCTestCase {
         XCTAssertEqual(labels, ["Kara Lee: no answer yet.", "No client matched \"Jen S.\"."])
         let statusLine = app.descendants(matching: .any)["request.status"]
         XCTAssertTrue(statusLine.label.hasPrefix("Waiting on the people they named"), statusLine.label)
-        XCTAssertFalse(app.buttons["request.approve"].exists)
-        XCTAssertFalse(app.buttons["request.decline"].exists)
+        XCTAssertTrue(statusLine.label.hasSuffix("You can decide now, or wait for their answers."), statusLine.label)
+        XCTAssertTrue(app.buttons["request.approve"].exists, "no Approve on a confirming card")
         attachScreenshot("confirming-card")
+
+        app.buttons["request.decline"].tap()
+        let declineAlert = app.alerts["Decline Priya Shah? They'll see a polite message in the app. They won't be told why."]
+        XCTAssertTrue(declineAlert.waitForExistence(timeout: timeout), "no decline confirmation")
+        declineAlert.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["request.approve"].waitForExistence(timeout: timeout))
+    }
+
+    /// Smoke: Yoyo approves a request that is still confirming, and it moves
+    /// to Decided. The requester is a brand-new person whose request names
+    /// nobody who is a member, the case ADR 0119 is for.
+    func testOwnerApprovesAConfirmingRequestEarly() throws {
+        let person = try UITestNewcomer.signUp(name: "Robin \(WithdrawRequestUITests.lettersOnlySuffix())")
+        defer { person.delete() }
+        try person.requestToJoinThroughTheAPI(knownMembers: ["Zed Nobody", "Yusuf Nobody"])
+        let id = try confirmingRequestId(named: person.name)
+
+        let app = UITestApp.launch(as: "persona_owner")
+        openConfirming(app)
+        let row = app.buttons["requests.row.\(id)"]
+        XCTAssertTrue(row.waitForExistence(timeout: timeout), "\(person.name) is not in Confirming")
+        row.tap()
+
+        let approve = app.buttons["request.approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: timeout), "no Approve on a confirming card")
+        approve.tap()
+        // Nobody confirmed, so nobody is named as the inviter (ADR 0070).
+        let alert = app.alerts["Approve \(person.name)? They'll join via request and can book right away."]
+        XCTAssertTrue(alert.waitForExistence(timeout: timeout), "no approve confirmation")
+        alert.buttons["Approve"].tap()
+
+        let decided = app.buttons["requests.row.\(id)"]
+        XCTAssertTrue(decided.waitForExistence(timeout: timeout), "\(person.name) is not in Decided")
+        XCTAssertTrue(app.segmentedControls["requests.filter"].buttons["Decided"].isSelected)
+        waitFor(decided, labelContains: "Approved")
+        attachScreenshot("decided-early")
+
+        // The requester is in.
+        let me = try person.api.call("GET", "/api/v1/me")
+        XCTAssertEqual(me.json["stage"] as? String, "active")
+    }
+
+    /// The requester withdrew while Yoyo had the card open: the decision
+    /// answers 404 and she is back on Requests with a calm line, not "already
+    /// decided" (ADR 0119, ux §4.10).
+    func testAWithdrawnRequestLeavesQuietly() throws {
+        let person = try UITestNewcomer.signUp(name: "Sasha \(WithdrawRequestUITests.lettersOnlySuffix())")
+        defer { person.delete() }
+        try person.requestToJoinThroughTheAPI(knownMembers: ["Zed Nobody", "Yusuf Nobody"])
+        let id = try confirmingRequestId(named: person.name)
+
+        let app = UITestApp.launch(as: "persona_owner")
+        openConfirming(app)
+        let row = app.buttons["requests.row.\(id)"]
+        XCTAssertTrue(row.waitForExistence(timeout: timeout), "\(person.name) is not in Confirming")
+        row.tap()
+        let approve = app.buttons["request.approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: timeout))
+
+        let withdrawn = try person.api.call("DELETE", "/api/v1/join-request")
+        XCTAssertEqual(withdrawn.status, 200, "\(withdrawn.json)")
+
+        approve.tap()
+        let alert = app.alerts["Approve \(person.name)? They'll join via request and can book right away."]
+        XCTAssertTrue(alert.waitForExistence(timeout: timeout))
+        alert.buttons["Approve"].tap()
+
+        // The banner shows for 4 seconds.
+        let banner = app.staticTexts["That request is no longer there. They may have withdrawn it."]
+        XCTAssertTrue(banner.waitForExistence(timeout: timeout), "no banner")
+        XCTAssertTrue(app.segmentedControls["requests.filter"].exists, "not on Requests")
+        attachScreenshot("withdrawn-banner")
+        XCTAssertFalse(app.buttons["requests.row.\(id)"].exists, "the withdrawn request is still listed")
     }
 
     // MARK: - Helpers
+
+    private func openConfirming(_ app: XCUIApplication) {
+        let people = app.tabBars.buttons["People"]
+        XCTAssertTrue(people.waitForExistence(timeout: timeout))
+        people.tap()
+        let requests = app.segmentedControls["people.section"].buttons["Requests"]
+        XCTAssertTrue(requests.waitForExistence(timeout: timeout))
+        requests.tap()
+        let confirming = app.segmentedControls["requests.filter"].buttons["Confirming"]
+        XCTAssertTrue(confirming.waitForExistence(timeout: timeout))
+        confirming.tap()
+    }
+
+    /// The id of the confirming request `name` sent, from Yoyo's own list.
+    private func confirmingRequestId(named name: String) throws -> String {
+        let owner = try signIn("persona_owner")
+        let list = try call("GET", "/api/v1/owner/requests?status=confirming", token: owner)
+        let rows = list["requests"] as? [[String: Any]] ?? []
+        let row = rows.first { $0["name"] as? String == name }
+        XCTAssertEqual(row?["canDecide"] as? Bool, true, "the server doesn't offer a decision on \(name)'s request")
+        return try XCTUnwrap(row?["id"] as? String, "\(name)'s request is not confirming: \(rows)")
+    }
 
     private func assertLabel(
         _ app: XCUIApplication, _ identifier: String, _ label: String, file: StaticString = #filePath, line: UInt = #line
