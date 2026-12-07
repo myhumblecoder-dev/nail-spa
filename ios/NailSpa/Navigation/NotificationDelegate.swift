@@ -60,7 +60,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // The scheme Debug alone registers (debug-plist.sh, ADR 0058).
         schemes.insert(DevLinks.scheme)
         #endif
-        return Router(webHosts: Set([AppConfig.apiBaseURL.host].compactMap { $0 }), schemes: schemes)
+        return Router(webHosts: AppConfig.linkHosts, schemes: schemes)
     }()
 
     private lazy var notifications = NotificationDelegate(router: router)

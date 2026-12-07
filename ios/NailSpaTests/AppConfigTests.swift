@@ -23,7 +23,37 @@ final class AppConfigTests: XCTestCase {
         let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
         XCTAssertEqual(schemes.filter { $0 == "nailspa" }.count, 1)
     }
+
+    /// APP_DOMAIN reaches the built plist, and the Router the app builds
+    /// takes https links on it as well as on the API host (S13.2).
+    func testDebugBuildTakesLinksOnTheStudioDomainAndTheAPIHost() {
+        XCTAssertEqual(AppConfig.appDomain, "yocandynails.beauty")
+        XCTAssertEqual(AppConfig.linkHosts, ["yocandynails.beauty", "localhost"])
+    }
     #endif
+
+    // MARK: - Link hosts
+
+    func testLinkHostsAreTheAPIHostAndTheAppDomainLowercased() {
+        XCTAssertEqual(
+            AppConfig.linkHosts(apiBaseURL: URL(string: "https://API.example")!, appDomain: "YoCandyNails.beauty"),
+            ["api.example", "yocandynails.beauty"]
+        )
+        XCTAssertEqual(
+            AppConfig.linkHosts(apiBaseURL: URL(string: "https://yocandynails.beauty")!, appDomain: "yocandynails.beauty"),
+            ["yocandynails.beauty"]
+        )
+    }
+
+    /// A missing build setting leaves `$(APP_DOMAIN)` unexpanded, or nothing.
+    /// Neither is a host: links then fall back to the API host alone, as
+    /// before the domain existed.
+    func testAMissingOrUnexpandedAppDomainIsIgnored() {
+        let api = URL(string: "https://nailspa.invalid")!
+        for value in [nil, "", "  ", "$(APP_DOMAIN)", "https://yocandynails.beauty", "yocandynails.beauty/i"] {
+            XCTAssertEqual(AppConfig.linkHosts(apiBaseURL: api, appDomain: value), ["nailspa.invalid"], "\(value ?? "nil")")
+        }
+    }
 
     // MARK: - Resolution
 

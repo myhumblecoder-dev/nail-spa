@@ -17,6 +17,33 @@ enum AppConfig {
         return url
     }()
 
+    /// The domain the associated-domains entitlement claims (`APP_DOMAIN` in
+    /// project.yml → `NailSpaAppDomain`), or nil if the build has none.
+    static let appDomain: String? = Bundle.main.object(forInfoDictionaryKey: "NailSpaAppDomain") as? String
+
+    /// Hosts whose `https` URLs the Router treats as our links.
+    static let linkHosts: Set<String> = linkHosts(apiBaseURL: apiBaseURL, appDomain: appDomain)
+
+    /// The API host and APP_DOMAIN. Both, because the entitlement claims
+    /// APP_DOMAIN whatever host the API answers on: a Release build whose
+    /// API_BASE_URL is still a placeholder must still route the invite links
+    /// iOS hands it (S13.2). Pure so it can be tested without the bundle.
+    static func linkHosts(apiBaseURL: URL, appDomain: String?) -> Set<String> {
+        var hosts = Set([apiBaseURL.host?.lowercased()].compactMap { $0 })
+        if let domain = appDomain.flatMap(bareHost) { hosts.insert(domain) }
+        return hosts
+    }
+
+    /// A bare host name, or nil for anything else: an unexpanded
+    /// `$(APP_DOMAIN)` (the setting is missing for this configuration), a URL
+    /// or a path. Silently taking those would claim links on a host nobody
+    /// meant.
+    private static func bareHost(_ value: String) -> String? {
+        let host = value.lowercased()
+        guard host.range(of: #"^[a-z0-9-]+(\.[a-z0-9-]+)*$"#, options: .regularExpression) != nil else { return nil }
+        return host
+    }
+
     /// Pure so it can be tested without relaunching the app.
     ///
     /// In Debug, `-APIBaseURL <url>` overrides the plist (UI tests, or a LAN
