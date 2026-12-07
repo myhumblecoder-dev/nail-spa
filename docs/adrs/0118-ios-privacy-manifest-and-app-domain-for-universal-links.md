@@ -3,7 +3,8 @@
 - Status: Accepted
 - Date: 2026-12-06
 - Deciders: orchestrator, ios-engineer
-- Related: [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md), [0111](0111-deterministic-only-no-ai.md), [0091](0091-website-is-a-landing-page-ios-only-client.md), [0058](0058-dev-tools-guarded-dev-only.md), [architecture §10.1](../architecture.md#101-project), [§10.4](../architecture.md#104-links), [§10.5](../architecture.md#105-account-deletion-privacy), issues #53 and #54
+- Amends: [0082](0082-router-held-routes-and-push-tap-ui-test.md) (https links count on APP_DOMAIN as well as the API host)
+- Related: [0082](0082-router-held-routes-and-push-tap-ui-test.md), [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md), [0111](0111-deterministic-only-no-ai.md), [0091](0091-website-is-a-landing-page-ios-only-client.md), [0058](0058-dev-tools-guarded-dev-only.md), [architecture §10.1](../architecture.md#101-project), [§10.4](../architecture.md#104-links), [§10.5](../architecture.md#105-account-deletion-privacy), issues #53 and #54
 
 ## Context
 

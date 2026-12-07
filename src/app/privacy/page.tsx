@@ -31,6 +31,11 @@ export default async function PrivacyPage() {
           <li>A notification token for your iPhone, so the app can send you notifications.</li>
           <li>Your visits, payments marked by {ownerName}, and messages with {ownerName}.</li>
           <li>If you ask to join: the names you give and the answers of the people you name.</li>
+          {/* The app's privacy manifest declares Physical Address for this (ADR 0118). */}
+          <li>
+            {ownerName}&apos;s studio address and Venmo handle, kept on her account. The address is shown to a client
+            with a confirmed visit only in that visit&apos;s window, as described below.
+          </li>
         </ul>
       </section>
       <section className="flex flex-col gap-2">

@@ -85,6 +85,15 @@ describe('/privacy, /terms, /support — public pages Apple requires', () => {
     expect(text).toMatch(/never put in a notification/)
   })
 
+  // The app's privacy manifest declares Physical Address (ADR 0118): the page
+  // must say the same, or App Review sees two disclosures that disagree.
+  it('/privacy lists the studio address and Venmo handle the owner enters among what we keep', async () => {
+    render(await PrivacyPage())
+    const kept = screen.getByRole('heading', { name: 'What we keep' }).parentElement?.textContent ?? ''
+    expect(kept).toMatch(/Yoyo's studio address and Venmo handle, kept on her account/)
+    expect(kept).toMatch(/address is shown to a client with a confirmed visit only in that visit's window/)
+  })
+
   it('/privacy says the address shows until the end of the visit day, not "that day"', async () => {
     const { container } = render(await PrivacyPage())
     const text = container.textContent ?? ''
