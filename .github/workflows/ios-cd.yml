@@ -1,0 +1,246 @@
+name: iOS CD
+
+# Archives a Release build, signs it for the App Store and uploads it to
+# TestFlight. Ported from Roughly's ios-cd.yml (architecture §10.6, ADR 0022).
+#
+# Manual only. A TestFlight build is an outward-facing artifact with a build
+# number that can never be reused, so a routine push must not spend one, and
+# a run needs the owner's OK every time (AGENTS.md › Ask first). How to run it
+# and the secrets it reads: ios/RELEASING.md.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    # macos-26, not macos-15: Apple rejects any upload built with an SDK older
+    # than iOS 26, and macos-15 ships Xcode 16 / iOS 18.5. The failure arrives
+    # at the very last step, after a successful archive and export, so it
+    # costs a full run to discover (Roughly). ios.yml tests on the same image.
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+    env:
+      # Named once for the profile script and ExportOptions.plist. Must match
+      # project.yml's PRODUCT_BUNDLE_IDENTIFIER (ADR 0021).
+      BUNDLE_ID: dev.myhumblecoder.nailspa
+      TEAM_ID: S84D3BXRYL
+    steps:
+      - uses: actions/checkout@v4
+
+      # Recorded in the log, because the SDK an upload was built against is
+      # only visible in App Store Connect's rejection message otherwise.
+      - name: Toolchain
+        # Diagnostic only. `|| true` because a grep that matches nothing exits
+        # 1, and a step that reports the toolchain must never stop the build.
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks 2>/dev/null | grep -i iphoneos || true
+
+      # Fail here, with a list, rather than 20 minutes later inside xcodebuild
+      # with a signing error that blames the wrong thing.
+      - name: Verify required secrets are present
+        env:
+          CERT: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          missing=""
+          for name in CERT CERT_PASSWORD ASC_KEY_ID ASC_ISSUER_ID ASC_PRIVATE_KEY; do
+            [ -z "${!name:-}" ] && missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "Missing required secrets:$missing"
+            echo "See ios/RELEASING.md for how to produce each one."
+            exit 1
+          fi
+          echo "All required secrets present."
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      # The .xcodeproj is generated, not committed (ADR 0020).
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      # The source rule behind ADR 0058, checked again here because a run can
+      # be started on any branch, not only one ios.yml has already passed; and
+      # the release check's own test, since it gates the upload below.
+      # Roughly's appstore-kit "check --static" step is not ported: that kit
+      # is a separate repository not set up for this app. check-release-build.sh
+      # after the archive covers what a store build must carry.
+      - name: Dev paths only in NailSpa/Dev/, and the release check works
+        run: |
+          scripts/check-dev-sources.test.sh
+          scripts/check-dev-sources.sh
+          scripts/check-release-build.test.sh
+
+      # A dedicated keychain, deleted at the end: importing into the login
+      # keychain leaves a distribution certificate on a shared runner.
+      - name: Import the signing certificate
+        env:
+          CERT: ${{ secrets.IOS_DIST_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.IOS_DIST_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          P12="$RUNNER_TEMP/dist.p12"
+          echo "$CERT" | base64 --decode > "$P12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          # No timeout: the default locks the keychain mid-archive and fails as
+          # errSecInternalComponent, hundreds of lines into a log.
+          security set-keychain-settings build.keychain
+          security import "$P12" -k build.keychain -P "$CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          # Without this, codesign raises a UI prompt no one can answer on CI.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" build.keychain
+          rm -f "$P12"
+          security find-identity -v -p codesigning build.keychain
+
+      - name: Install the App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          # altool and install-provisioning-profile.mjs look here by convention.
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_PRIVATE_KEY" | base64 --decode \
+            > ~/".appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+      # Cloud signing (-allowProvisioningUpdates driving automatic signing)
+      # needs an Admin API key. Fetching the profile ourselves avoids it and
+      # keeps the key at App Manager (scripts/install-provisioning-profile.mjs
+      # says how it fails otherwise). Node built-ins only: no pnpm install.
+      - name: Install the provisioning profile
+        id: profile
+        working-directory: ${{ github.workspace }}
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        # No APP_STORE_CONNECT_KEYS_DIR: the script's default is the path the
+        # previous step wrote to.
+        run: node scripts/install-provisioning-profile.mjs
+
+      - name: Archive
+        env:
+          PROFILE_NAME: ${{ steps.profile.outputs.profile_name }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # CURRENT_PROJECT_VERSION comes from the run number: App Store
+          # Connect rejects a build number it has already seen, and
+          # project.yml's "1" works for exactly one upload.
+          #
+          # Manual signing, against the profile and certificate installed
+          # above. Automatic signing here asked Apple for a Development
+          # profile and certificate during a Release archive, and the account
+          # (shared with Roughly) is at its two-certificate limit (Roughly).
+          # No -allowProvisioningUpdates: there is nothing left to fetch.
+          xcodebuild archive \
+            -project NailSpa.xcodeproj \
+            -scheme NailSpa \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/NailSpa.xcarchive" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      # Before spending the build number on an upload: no Debug-only keys,
+      # scheme or dev strings; the app icon and privacy manifest; a real API
+      # host and app domain; and, from the signature, production APNs and the
+      # applinks entitlement (issue #74). ios.yml checks only an unsigned
+      # simulator build. This archive is optimised, so short "/api/dev/"
+      # literals may be inlined past the string check; the source rule above
+      # and ios.yml's -Onone build are the guard for those.
+      - name: Check the archived app
+        run: scripts/check-release-build.sh --signed "$RUNNER_TEMP/NailSpa.xcarchive/Products/Applications/NailSpa.app"
+
+      - name: Export the IPA
+        env:
+          PROFILE_NAME: ${{ steps.profile.outputs.profile_name }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>uploadSymbols</key><true/>
+            <!-- Manual, against the profile installed above. Automatic here
+                 means cloud signing, which this key cannot do. -->
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${BUNDLE_ID}</key>
+              <string>${PROFILE_NAME}</string>
+            </dict>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/NailSpa.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            -authenticationKeyPath ~/".appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+      # The export re-signs the app, so the .ipa is checked too: it, not the
+      # archive, is what App Store Connect receives.
+      - name: Check the exported app
+        run: |
+          set -euo pipefail
+          IPA_DIR="$RUNNER_TEMP/ipa"
+          rm -rf "$IPA_DIR"
+          unzip -q "$RUNNER_TEMP/export/NailSpa.ipa" -d "$IPA_DIR"
+          scripts/check-release-build.sh --signed "$IPA_DIR/Payload/NailSpa.app"
+
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$RUNNER_TEMP/export/NailSpa.ipa" \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"
+
+      # A signing problem is far easier to diagnose from the archive than from
+      # the log, so it is kept on failure as well as success.
+      - name: Keep the archive for diagnosis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcarchive-${{ github.run_number }}
+          path: ${{ runner.temp }}/NailSpa.xcarchive
+          retention-days: 7
+          if-no-files-found: ignore
+
+      # Runners are ephemeral, but a failed job can still leave the keychain
+      # default for later steps. Explicit cleanup costs nothing.
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain build.keychain || true
