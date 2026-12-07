@@ -37,6 +37,11 @@ targets:
         # Tints system controls with the studio's rose rather than iOS blue,
         # in both appearances (the colour set has Any and Dark values).
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: accent
+        # XcodeGen's application preset sets this too; stated here so the icon
+        # does not hang on a preset (Xcode's own default is empty: no icon).
+        # The set is rendered from ios/design/app-icon.svg by
+        # ios/scripts/render-app-icon.sh.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Xcode's default is universal ("1,2"), which makes iPad screenshots a
         # required upload and puts the app in front of a reviewer on a device
         # it was never designed for (ADR 0020).

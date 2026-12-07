@@ -4,7 +4,10 @@
 #   - NSAppTransportSecurity (the localhost exception) in Info.plist;
 #   - the `nailspa` URL scheme in Info.plist;
 #   - the string "/api/dev/" anywhere in the bundle (dev sign-in, dev clock…);
-#   - the persona picker's "Developer: sign in as" heading (epics S4.2).
+#   - the persona picker's "Developer: sign in as" heading (epics S4.2);
+# and fails if it lacks the one thing every release needs that a build happily
+# goes without: the app icon (an empty AppIcon set builds with only a warning,
+# and the home screen shows a blank grid).
 #
 #   ios/scripts/check-release-build.sh path/to/NailSpa.app
 #
@@ -50,5 +53,13 @@ if grep -rla -- "Developer: sign in as" "$APP" >/dev/null; then
   failed=1
 fi
 
+# actool writes CFBundleIconName and the iPhone home-screen PNG only when the
+# AppIcon set has an image (design/app-icon.svg, scripts/render-app-icon.sh).
+icon_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$PLIST" 2>/dev/null || true)"
+if [ "$icon_name" != "AppIcon" ] || [ ! -f "$APP/AppIcon60x60@2x.png" ]; then
+  echo "FAIL: the bundle has no app icon (CFBundleIconName is \"$icon_name\" or AppIcon60x60@2x.png is missing)" >&2
+  failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then exit 1; fi
-echo "OK: $APP carries no Debug-only keys, scheme, /api/dev/ strings or persona picker."
+echo "OK: $APP has its app icon and carries no Debug-only keys, scheme, /api/dev/ strings or persona picker."
