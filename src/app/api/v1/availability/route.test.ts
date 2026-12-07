@@ -133,4 +133,23 @@ describe('GET /api/v1/availability', () => {
     expect(dates.find((d: { date: string }) => d.date === '2026-12-04')).toEqual({ date: '2026-12-04', state: 'closed' })
     expect(dates[0]).toEqual({ date: TOMORROW, state: 'closed' })
   })
+
+  it('says menuFits: true when an active service fits the day, so closed means closed (#197)', async () => {
+    const body = await (await get()).json()
+    expect(body.menuFits).toBe(true)
+    expect(Object.keys(body).sort()).toEqual(['dates', 'menuFits'])
+  })
+
+  it('says menuFits: false with an empty menu, so the app can tell it from fully booked (#197)', async () => {
+    mockPrisma.service.findMany.mockResolvedValue([] as never)
+    const body = await (await get()).json()
+    expect(body.menuFits).toBe(false)
+    // Only a flag: never why, or anything about the services beyond what /services lists.
+    expect(Object.keys(body).sort()).toEqual(['dates', 'menuFits'])
+  })
+
+  it('says menuFits: false when every service is longer than the day (#197)', async () => {
+    mockPrisma.service.findMany.mockResolvedValue([{ id: 'svc_long', name: 'Long', priceCents: 9000, durationMinutes: 330 }] as never)
+    expect((await (await get()).json()).menuFits).toBe(false)
+  })
 })

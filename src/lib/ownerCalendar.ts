@@ -7,11 +7,13 @@
 
 import { prisma } from '@/lib/db'
 import { now } from '@/lib/clock'
-import { getSettings } from '@/lib/settings'
+import { getSettings, type Settings } from '@/lib/settings'
 import { studioDateAndMinute } from '@/lib/studioTime'
 import { addDays } from '@/lib/booking'
 import { lockDay, type Refused } from '@/lib/bookingService'
 import { countUnreadThreads } from '@/lib/messages'
+import { activeServices } from '@/lib/calendar'
+import { menuIssue, type MenuIssue } from '@/lib/availability'
 import { OWNER_BOOKING_SELECT, ownerBookingDto, owesPayment, type OwnerBookingDto, type OwnerBookingRow } from '@/lib/dto'
 
 /** The longest range one calendar read returns: about three months. */
@@ -49,16 +51,29 @@ function dayEntry(date: string, closed: { note: string | null } | undefined, row
   }
 }
 
-export async function studioToday(): Promise<{ today: string; minute: number; windowDays: number }> {
+export async function studioToday(): Promise<{ today: string; minute: number; windowDays: number; settings: Settings }> {
   const settings = await getSettings()
   const at = studioDateAndMinute(now(), settings.timezone)
-  return { today: at.date, minute: at.minute, windowDays: settings.bookingWindowDays }
+  return { today: at.date, minute: at.minute, windowDays: settings.bookingWindowDays, settings }
 }
 
-/** Every date from `from` to `to` inclusive, each with its closed state and visit. Dates must be valid and ordered. */
-export async function ownerCalendar(from: string, to: string): Promise<{ days: CalendarDay[] }> {
+/**
+ * Why clients can't book anything right now, or null (ADR 0120): Yoyo's Today
+ * and Calendar prompt her to fix the menu, since her own calendar looks open.
+ */
+async function currentMenuIssue(settings: Settings): Promise<MenuIssue | null> {
+  return menuIssue(await activeServices(), settings)
+}
+
+/**
+ * Every date from `from` to `to` inclusive, each with its closed state and
+ * visit, and the menu issue that keeps clients from booking any of them.
+ * Dates must be valid and ordered.
+ */
+export async function ownerCalendar(from: string, to: string): Promise<{ days: CalendarDay[]; menuIssue: MenuIssue | null }> {
   const range = { gte: from, lte: to }
-  const [closed, rows] = await Promise.all([
+  const [issue, closed, rows] = await Promise.all([
+    getSettings().then(currentMenuIssue),
     prisma.closedDay.findMany({ where: { date: range } }),
     prisma.booking.findMany({
       where: { date: range, status: { not: 'CANCELLED' }, ...realClient },
@@ -71,7 +86,7 @@ export async function ownerCalendar(from: string, to: string): Promise<{ days: C
   for (let date = from; date <= to; date = addDays(date, 1)) {
     days.push(dayEntry(date, closedByDate.get(date), rows.filter((r) => r.date === date)))
   }
-  return { days }
+  return { days, menuIssue: issue }
 }
 
 export type UnpaidItem = { bookingId: string; clientName: string; priceCents: number; date: string }
@@ -80,11 +95,13 @@ export type TodayDto = CalendarDay & {
   /** Yoyo's private notes on today's client; 0 with no visit. */
   notesCount: number
   needsYou: { requests: number; unpaid: UnpaidItem[]; unreadThreads: number }
+  /** Why clients can't book any day, or null: Today's "add a service" prompt (ADR 0120). */
+  menuIssue: MenuIssue | null
 }
 
 export async function ownerToday(): Promise<TodayDto> {
-  const { today, minute } = await studioToday()
-  const [closed, todays, owed, requests, unreadThreads] = await Promise.all([
+  const { today, minute, settings } = await studioToday()
+  const [closed, todays, owed, requests, unreadThreads, issue] = await Promise.all([
     prisma.closedDay.findUnique({ where: { date: today } }),
     prisma.booking.findMany({
       where: { date: today, status: { not: 'CANCELLED' }, ...realClient },
@@ -101,6 +118,7 @@ export async function ownerToday(): Promise<TodayDto> {
     }),
     prisma.joinRequest.count({ where: { status: 'WITH_OWNER' } }),
     countUnreadThreads(),
+    currentMenuIssue(settings),
   ])
 
   const day = dayEntry(today, closed ?? undefined, todays)
@@ -116,6 +134,7 @@ export async function ownerToday(): Promise<TodayDto> {
     ...day,
     notesCount,
     needsYou: { requests, unpaid, unreadThreads },
+    menuIssue: issue,
   }
 }
 
