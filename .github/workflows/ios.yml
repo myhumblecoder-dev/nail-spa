@@ -69,7 +69,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       # No NSAppTransportSecurity, no nailspa scheme, no "/api/dev/" strings
-      # (architecture §14.2, ADR 0058).
+      # (architecture §14.2, ADR 0058); an icon, a privacy manifest and real
+      # hosts. The test first proves the check fails on bundles that break
+      # each rule. ios-cd.yml runs the same check, --signed, on its archive.
       - name: Release carries no Debug-only keys
         working-directory: ios
-        run: scripts/check-release-build.sh build/Build/Products/Release-iphonesimulator/NailSpa.app
+        run: |
+          scripts/check-release-build.test.sh
+          scripts/check-release-build.sh build/Build/Products/Release-iphonesimulator/NailSpa.app
