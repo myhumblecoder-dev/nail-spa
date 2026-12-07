@@ -27,7 +27,8 @@ struct MenuIssueCard: View {
         .padding(Theme.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.accentWash, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
-        .accessibilityIdentifier("menuIssue")
+        // No identifier here: on a container it replaces the children's,
+        // and the UI test finds the text and buttons by their own.
     }
 
     @ViewBuilder
