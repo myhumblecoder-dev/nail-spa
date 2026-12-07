@@ -1,0 +1,531 @@
+// Nail Spa: invite-only booking for a one-chair home studio.
+// The product rules are in docs/PRD.md; why the schema looks like this is in
+// docs/architecture.md ("Data model").
+//
+// Applied with `prisma db push` (no migrations directory), during the
+// production build only: scripts/vercel-build.mjs. Changes must be additive.
+// Postgres CHECK constraints and partial indexes cannot be expressed here, so
+// every invariant that needs one is either a plain unique index (dayHold) or
+// enforced in src/lib with a test.
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---- People -----------------------------------------------------------------
+
+enum Role {
+  OWNER
+  CLIENT
+}
+
+/// Admission is a combination of this, User.termsVersion and the join request.
+/// `admissionStage()` in src/lib/membership.ts turns them into the one stage
+/// the clients see. There is no phone gate (ADR 0110).
+enum MemberStatus {
+  /// Signed in, not admitted: no redeemed invite, no approved request.
+  PENDING
+  ACTIVE
+  /// Removed by the owner. The row stays so the invite tree and booking
+  /// history stay intact; BlockedIdentity is what keeps them out.
+  REMOVED
+  /// The person deleted their account. Personal data is gone (name, phone,
+  /// email, accounts, sessions, devices, messages, notes); the row survives
+  /// only as a tombstone so `invitedById` on other members and past bookings
+  /// keep pointing at something.
+  DELETED
+}
+
+enum JoinedVia {
+  OWNER_BOOTSTRAP
+  INVITE
+  REQUEST
+}
+
+model User {
+  id     String       @id @default(cuid())
+  role   Role         @default(CLIENT)
+  status MemberStatus @default(PENDING)
+
+  /// What Yoyo calls them. From Apple's fullName (sent only on the first
+  /// authorization), else typed on the terms screen (PATCH /api/v1/me, ADR
+  /// 0110). Null until then, which tells the app to ask.
+  name  String?
+  /// Apple-verified email from the first sign-in, never a key (ADR 0030). Not
+  /// unique: Hide My Email relays differ per app. Also what the owner
+  /// bootstrap matches against OWNER_EMAIL (ADR 0110).
+  email String?
+
+  /// Unused since ADR 0110 (no phone step): nothing writes a phone or
+  /// phoneVerifiedAt any more, and nothing gates on them. Kept because schema
+  /// changes are additive only (ADR 0017); old rows may still hold an E.164
+  /// number, which deletion wipes. Nothing reads it: there are no texts.
+  phone           String?   @unique
+  phoneVerifiedAt DateTime?
+  /// Unused since ADR 0110 (no texts, so no STOP). Kept, additive only.
+  smsOptedOutAt   DateTime?
+
+  /// 0 = owner, 1 = owner's friend, 2 = friend of a friend or approved request.
+  /// Never above 2; only depth < 2 may invite (src/lib/membership.ts).
+  depth       Int?
+  joinedVia   JoinedVia?
+  /// Owner-only. Who vouched for this member: the inviter for an invite; for an
+  /// approved request (joinedVia = REQUEST) the first member who confirmed YES,
+  /// so the tree has no orphans (owner UI: "via request (confirmed by X)").
+  /// The owner tree shows the stored depth, not the nesting level: a requester
+  /// confirmed by a depth-2 member nests three deep but is still depth 2.
+  /// Null for the owner, and for a request Yoyo approved with no YES.
+  /// See docs/adrs/0070.
+  invitedById String?
+  invitedBy   User?      @relation("InviteTree", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitees    User[]     @relation("InviteTree")
+  admittedAt  DateTime?
+  removedAt   DateTime?
+
+  /// Studio terms + platform terms are accepted together. A
+  /// Settings.termsVersion above this one re-asks at next sign-in.
+  termsAcceptedAt DateTime?
+  termsVersion    Int?
+
+  noShowCount   Int     @default(0)
+  /// Set when noShowCount reaches Settings.noShowLimit. Only the owner clears
+  /// it, and clearing resets noShowCount to 0 as well: a fresh start.
+  bookingPaused Boolean @default(false)
+  /// When Yoyo last cleared the pause (clear-pause). Undoing a no-show marked
+  /// before this leaves the count alone: the clear already forgave it
+  /// (booking.missCountsSinceClear, docs/adrs/0088).
+  pauseClearedAt DateTime?
+
+  /// The App Review account. Its bookings never hold a day (dayHold stays
+  /// null), are hidden from the owner's calendar and send no owner alerts.
+  isDemo Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts           Account[]
+  sessions           Session[]
+  deviceTokens       DeviceToken[]
+  bookings           Booking[]
+  messages           Message[]          @relation("ClientThread")
+  notes              ClientNote[]
+  invitesSent        Invite[]           @relation("InvitesSent")
+  inviteUsed         Invite?            @relation("InviteUsed")
+  joinRequest        JoinRequest?
+  confirmationsAsked JoinConfirmation[]
+  contentReports     ContentReport[]
+
+  @@index([status, role])
+}
+
+/// One row per sign-in identity linked to a user: "apple" (ADR 0110; old
+/// "google" rows may remain and can no longer sign in).
+model Account {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          String
+  /// The provider's stable `sub`. Emails change and relay; `sub` does not.
+  providerAccountId String
+  /// The email this provider asserted, if any (Apple: first authorization only).
+  email             String?
+  createdAt         DateTime @default(now())
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+/// One table for both clients: the iOS app sends the token as a bearer header,
+/// the website carries it in an httpOnly cookie. Same expiry, same revocation.
+model Session {
+  id        String   @id @default(cuid())
+  /// sha256 of the token. The token itself exists only on the device or in the
+  /// cookie, so a database read cannot be replayed as a sign-in.
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expires   DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model DeviceToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform  String   @default("ios")
+  /// "sandbox" (Debug build from Xcode) or "production" (TestFlight / App
+  /// Store). Stored per token so one server can push to both: a sandbox token
+  /// sent to the production APNs host is rejected, quietly.
+  apnsEnv   String   @default("production")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+/// Survives account deletion on purpose: a removed client must not get back in
+/// by deleting their account and signing up again.
+///
+/// Identifiers are HMAC-SHA256 under IDENTITY_HMAC_KEY, not plaintext: we keep
+/// the ability to recognise a returning identity without keeping the identity.
+/// A plain sha256 of a phone number is brute-forced in minutes, hence the key.
+model BlockedIdentity {
+  id        String   @id @default(cuid())
+  /// "email" | "apple" (old "phone" and "google" rows are inert, ADR 0110). Hashed by src/lib/blocklist.ts
+  /// (identityHmac); membership.isBlocked compares {kind, valueHmac} pairs.
+  kind      String
+  valueHmac String
+  /// Name at removal, in plaintext, so a later request with a similar name can
+  /// be flagged on the owner's card. Shown to the owner only.
+  name      String?
+  createdAt DateTime @default(now())
+
+  @@unique([kind, valueHmac])
+}
+
+// ---- Getting in ---------------------------------------------------------------
+
+model Invite {
+  id          String    @id @default(cuid())
+  /// sha256 of the code. The code itself only ever exists in the link.
+  codeHash    String    @unique
+  inviterId   String
+  inviter     User      @relation("InvitesSent", fields: [inviterId], references: [id], onDelete: Cascade)
+  inviteeName String
+  /// Always "" since ADR 0110: an invite is a link bound to nothing but its
+  /// code. Kept required because schema changes are additive only.
+  toPhone     String
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  usedAt      DateTime?
+  usedById    String?   @unique
+  usedBy      User?     @relation("InviteUsed", fields: [usedById], references: [id], onDelete: SetNull)
+  /// The App Review demo invite (ADR 0110, Q10), the one reusable code: it is
+  /// never claimed (usedAt and usedById stay null) and its redeemer becomes
+  /// isDemo. Only `pnpm demo:invite` creates one (src/lib/demoInvite.ts).
+  demo        Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+
+  @@index([inviterId])
+}
+
+enum RequestStatus {
+  /// Waiting on one or both named members (or the deadline).
+  CONFIRMING
+  /// Both answered or the deadline passed; the card is with the owner.
+  WITH_OWNER
+  /// Wrong phrase or a blocked identity. Never reaches members or the owner's
+  /// queue; becomes DECLINED at the deadline so the requester sees exactly
+  /// what a real decline looks like, at the same pace.
+  FILTERED
+  APPROVED
+  DECLINED
+}
+
+model JoinRequest {
+  id              String        @id @default(cuid())
+  /// One request per identity, ever. A decline is final for that account; a
+  /// new request needs a new Apple ID (ADR 0110 accepts that).
+  requesterId     String        @unique
+  requester       User          @relation(fields: [requesterId], references: [id], onDelete: Cascade)
+  status          RequestStatus @default(CONFIRMING)
+  nameGiven       String
+  phraseOk        Boolean
+  /// createdAt + Settings.requestTimeoutHours. The cron moves CONFIRMING to
+  /// WITH_OWNER, and FILTERED to DECLINED, once this passes.
+  deadlineAt      DateTime
+  /// Facts computed in code for the card: who confirmed, who said no, who did
+  /// not answer, block-list and similar-name hits. The source of truth.
+  facts           Json?
+  /// The template summary over `facts` (requestCard.templateSummary), also the
+  /// "card stored" mark. Rows from before ADR 0111 may hold model text; the
+  /// owner API renders the summary from `facts` instead of reading this.
+  summary         String?
+  ownerNotifiedAt DateTime?
+  /// When Yoyo approved or declined. Set by her decision only: the cron's
+  /// FILTERED → DECLINED leaves it null, which keeps filtered requests out of
+  /// her Decided list (docs/adrs/0097).
+  decidedAt       DateTime?
+  createdAt       DateTime      @default(now())
+
+  confirmations JoinConfirmation[]
+
+  @@index([status, deadlineAt])
+}
+
+enum ConfirmationAnswer {
+  YES
+  NO
+}
+
+/// One per name the requester gave. `memberId` is null when the name matched
+/// nobody — the requester is never told which.
+model JoinConfirmation {
+  id          String              @id @default(cuid())
+  requestId   String
+  request     JoinRequest         @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  namedAs     String
+  memberId    String?
+  member      User?               @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  answer      ConfirmationAnswer?
+  note        String?
+  respondedAt DateTime?
+  createdAt   DateTime            @default(now())
+
+  /// Two names resolving to the same member must not ask them twice.
+  @@unique([requestId, memberId])
+  @@index([memberId, respondedAt])
+}
+
+// ---- The studio -----------------------------------------------------------------
+
+/// A single row (id = 1) the owner edits in Settings.
+model Settings {
+  id                  Int      @id @default(1)
+  studioName          String   @default("Nail Spa")
+  ownerName           String   @default("Yoyo")
+  /// IANA zone. Every date string and minute-of-day in this schema is in it.
+  timezone            String   @default("America/New_York")
+  /// Compared case- and whitespace-insensitively. Owner-only: never in a
+  /// client response.
+  secretPhrase        String   @default("babycakes")
+  dayStartMinute      Int      @default(540) // 9:00
+  dayEndMinute        Int      @default(840) // 14:00, the service must END by this
+  slotStepMinutes     Int      @default(30)
+  /// Days ahead a client may book, counted from tomorrow: today is never
+  /// bookable and there is no minimum-notice or evening cut-off setting in v1
+  /// (docs/adrs/0007).
+  bookingWindowDays   Int      @default(28)
+  maxUpcoming         Int      @default(1)
+  noShowLimit         Int      @default(2)
+  inviteTtlDays       Int      @default(7)
+  requestTimeoutHours Int      @default(48)
+  /// Bumped automatically whenever studioTerms changes.
+  termsVersion        Int      @default(1)
+  studioTerms         String   @default("")
+  venmoHandle         String?
+  /// Shown to the owner in Settings, and to a client only by
+  /// GET /api/v1/bookings/[id]/address for their own confirmed visit, from
+  /// 17:00 studio time the day before until the visit day ends
+  /// (docs/adrs/0110).
+  /// Never in a push, a calendar entry or any other client response.
+  address             String?
+  addressNote         String?
+  updatedAt           DateTime @updatedAt
+}
+
+model Service {
+  id              String    @id @default(cuid())
+  name            String
+  priceCents      Int
+  durationMinutes Int
+  active          Boolean   @default(true)
+  sortOrder       Int       @default(0)
+  bookings        Booking[]
+}
+
+model ClosedDay {
+  /// Studio-local calendar date, "YYYY-MM-DD".
+  date String  @id
+  note String?
+}
+
+enum BookingStatus {
+  BOOKED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum CancelledBy {
+  CLIENT
+  OWNER
+  /// Removal or account deletion cancelled it.
+  SYSTEM
+}
+
+model Booking {
+  id          String        @id @default(cuid())
+  clientId    String
+  /// Restrict, not Cascade: users are tombstoned, never hard-deleted, and a
+  /// stray delete must not erase the payments log.
+  client      User          @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  serviceId   String
+  service     Service       @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  /// Studio-local calendar date, "YYYY-MM-DD". A string, not a timestamp, so a
+  /// day never shifts with the server's time zone.
+  date        String
+  /// Minutes after local midnight, e.g. 660 = 11:00.
+  startMinute Int
+  status      BookingStatus @default(BOOKED)
+
+  /// Snapshots from the service at booking time, so a later menu edit does not
+  /// rewrite history, a reminder, or what the Venmo link asks for.
+  serviceName     String
+  durationMinutes Int
+  priceCents      Int
+
+  /// One client per day, enforced by the database: equals `date` while the
+  /// booking holds the day (BOOKED, COMPLETED) and null once it is released
+  /// (CANCELLED, NO_SHOW) — and always null for a demo user. Postgres allows
+  /// many nulls under a unique index. Written only by src/lib/booking.ts.
+  dayHold String? @unique
+
+  /// How many times the client has changed this booking. Names each change in
+  /// its Notice key (`booking-change:<id>:<n>`), so every change sends one
+  /// "Booking changed" text and a retried request never sends two.
+  changeCount Int @default(0)
+
+  cancelledAt DateTime?
+  cancelledBy CancelledBy?
+  /// When Yoyo marked it NO_SHOW; compared with User.pauseClearedAt when she
+  /// undoes it (docs/adrs/0088). Null on misses marked before this column.
+  noShowAt    DateTime?
+  paidAt      DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([clientId, status])
+  @@index([date])
+}
+
+/// One thread per client, between them and the owner.
+model Message {
+  id        String    @id @default(cuid())
+  clientId  String
+  client    User      @relation("ClientThread", fields: [clientId], references: [id], onDelete: Cascade)
+  fromOwner Boolean
+  body      String
+  /// When the recipient (the other side from `fromOwner`) read it.
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  /// The in-app record of a notice (ADR 0110): a line notify() writes in the
+  /// client's thread, shown to both sides, never counted unread. Written
+  /// with `fromOwner = true`: the studio is speaking.
+  system    Boolean   @default(false)
+  /// The `Notice` key it records, so a retried notice never writes a second
+  /// line. Null on every message a person wrote.
+  noticeKey String?   @unique
+
+  reports ContentReport[]
+
+  @@index([clientId, createdAt])
+}
+
+/// A person reporting a message someone else wrote in a thread they can see
+/// (App Store guideline 1.2; src/lib/reports.ts, ADR 0113). Only messages can
+/// be reported: there is no generated text (ADR 0111). A client's report
+/// pushes Yoyo, the moderator; hers is a record. Either way it is logged.
+/// Removal is the block. Holds ids only, never the text or a name, so it
+/// goes with the message (an account deletion wipes the messages).
+model ContentReport {
+  id         String   @id @default(cuid())
+  reporterId String
+  reporter   User     @relation(fields: [reporterId], references: [id], onDelete: Cascade)
+  messageId  String
+  message    Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  /// One of REPORT_REASONS ("offensive" | "harassment" | "spam" | "other"),
+  /// or null. A fixed list, not free text: nothing a reporter types is kept.
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  /// One report per person per message: a repeat answers 200 and adds nothing.
+  @@unique([reporterId, messageId])
+  @@index([createdAt])
+}
+
+/// The owner's private notes. Never returned by any client-facing route.
+model ClientNote {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    User     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([clientId])
+}
+
+// ---- Plumbing -------------------------------------------------------------------
+
+/// Idempotency ledger for every scheduled or fan-out send. The key names the
+/// event, not the attempt ("reminder:<bookingId>:<date>", "briefing:2026-12-01"), and
+/// is claimed by insert before anything is sent, so a cron run that overlaps or
+/// retries another cannot notify a client twice.
+model Notice {
+  id        String    @id @default(cuid())
+  key       String    @unique
+  /// "record" | "push" | "record+push", or "email" for the developer's
+  /// report email (ADR 0114). A row from before ADR 0110 may say "sms";
+  /// notify() owes the record line in its place.
+  channel   String
+  /// "claimed" | "sent" | "failed"
+  status    String    @default("claimed")
+  attempts  Int       @default(0)
+  lastError String?
+  sentAt    DateTime?
+  /// What the cron tick resends from (ADR 0117): for a notify() send the
+  /// recipient's user id, the event, the rendered push and the record line;
+  /// for an email its recipient, subject and text. Never the address (no
+  /// push, line or email carries it, ADR 0110). Cleared when the row is
+  /// sent or given up; null on rows from before ADR 0117.
+  payload   Json?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([status])
+}
+
+/// The evening briefing for a studio-local date (src/lib/briefing.ts, ADRs
+/// 0102, 0111). Rebuilt when read from today on, with the owner's notes
+/// always appended as they are now; a past date is frozen.
+model Briefing {
+  date        String   @id
+  /// The summary followed by the owner's notes, verbatim.
+  body        String
+  /// The summary's sentences, one per fact (briefing.factLines).
+  facts       Json?
+  /// The summary alone, without the notes. The name predates ADR 0111.
+  narration   String?
+  /// "template" since ADR 0111. Older rows may say "ai": a past one is shown
+  /// from `facts`, a current one is rebuilt.
+  source      String?
+  /// When `body` last changed.
+  generatedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+}
+
+/// Fixed-window counters for rate limits (phrase attempts, code sends,
+/// sign-ins). Postgres rather than Redis: one fewer service, and the volumes
+/// here are tiny. Old windows are deleted by the hourly cron.
+model RateLimit {
+  key         String
+  windowStart DateTime
+  count       Int      @default(0)
+
+  @@id([key, windowStart])
+}
+
+/// Unused since ADR 0111 (there is no model): nothing reads or writes it. It
+/// stays because schema changes are additive only (ADR 0017); dropping it
+/// needs the owner's OK. Rows are from model calls made before then.
+model AiUsage {
+  id           String   @id @default(cuid())
+  /// "card" | "briefing" (name matching is code, not the model)
+  purpose      String
+  model        String
+  inputTokens  Int?
+  outputTokens Int?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+}

@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  # ios/** is Swift, XcodeGen spec and store copy: running install/lint/build/
+  # typecheck/test against a change no JavaScript can see is pure cost. The iOS
+  # workflow (ios.yml) mirrors this with the inverse filter (ADR 0062).
+  pull_request:
+    branches: [main, develop]
+    paths-ignore:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+  push:
+    branches: [main, develop]
+    paths-ignore:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+
+# A newer push to the same branch/PR makes the in-flight run obsolete; cancel it
+# rather than paying for a result nobody reads.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    # The whole job takes a minute or two; anything past 15 is hung, not slow.
+    timeout-minutes: 15
+    env:
+      # `postinstall: prisma generate` loads prisma.config.ts, which reads
+      # env("DATABASE_URL") at config-load time and throws if it is absent,
+      # even though `generate` never opens a connection. This job has no database:
+      # every test mocks prisma, and *.db.test.ts runs in the db job below.
+      DATABASE_URL: postgresql://user:password@localhost:5432/db
+    steps:
+      - uses: actions/checkout@v4
+      # No `version:` on purpose: package.json's "packageManager" is the single
+      # source of truth. Giving both makes action-setup fail with "Multiple
+      # versions of pnpm specified".
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          # The Node major Vercel runs in production. Testing on a different
+          # major than we ship is how runtime-only breakage hides.
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+      - run: pnpm run build
+      # AFTER build: tsconfig includes .next/types/**, so the generated route
+      # types only exist once the build has run.
+      - run: pnpm run typecheck
+      # `pnpm exec vitest run`, not `pnpm test -- --run`: a filter matching no
+      # tests would still exit 0 and CI would go green having run nothing.
+      - run: pnpm exec vitest run
+
+  # The *.db.test.ts files the job above excludes: booking holds and races,
+  # owner bootstrap, the phone-claim lock, cron jobs, reminders, the briefing.
+  # A mock can't prove a unique index or an advisory lock (ADR 0106).
+  db:
+    runs-on: ubuntu-latest
+    # A clean run is about a minute after install; past 15 is hung.
+    timeout-minutes: 15
+    services:
+      # docker-compose.yml's major version. Throwaway: it lives and dies with
+      # this job, and it is the only database the job can reach.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: nail_spa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nail_spa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Literal localhost: no `secrets.*` or `vars.*` anywhere in this job, so
+      # `prisma db push` can only ever reach the service container above. The
+      # seed and `pnpm test:db` refuse any other host anyway (ADR 0059).
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/nail_spa?schema=public
+      # Dummy, CI-only values: the same role as .env.example's dev ones. The
+      # blocklist hashes with IDENTITY_HMAC_KEY; texts build links from
+      # LINK_BASE/APP_URL.
+      IDENTITY_HMAC_KEY: ci-only-identity-key
+      AUTH_SECRET: ci-only-auth-secret
+      CRON_SECRET: ci-only-cron-secret
+      LINK_BASE: 'nailspa://'
+      APP_URL: http://localhost:3000
+      # The tests move the clock with setNow(), which only devToolsEnabled()
+      # honours. Vitest runs with NODE_ENV=test, never production, and no
+      # server is started here.
+      DEV_AUTH: '1'
+      # Providers default to the fakes outside production: nothing is sent.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # `prisma db push` has no host guard of its own; check before it runs,
+      # with the same rule the seed and the db tests use.
+      - name: DATABASE_URL is localhost
+        run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON -e "import('./src/lib/localDbGuard.ts').then((m) => m.assertLocalDatabase(process.env.DATABASE_URL, 'CI db job'))"
+      - run: pnpm db:push
+      - run: pnpm db:seed
+      - run: pnpm test:db

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Yo Candy Nails app icon: one pink gumdrop on a pale cream-to-blush field.
+  Source of truth for AppIcon.appiconset; render with
+  ios/scripts/render-app-icon.sh. Full square, no text: iOS rounds the corners.
+  The render script swaps the two background stop colours for the dark and
+  tinted variants, so keep them literally #FBF7F5 and #F5DCE5.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- The app's own bg (#FBF7F5) fading to a slightly deeper accentWash. -->
+    <linearGradient id="field" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBF7F5"/>
+      <stop offset="1" stop-color="#F5DCE5"/>
+    </linearGradient>
+    <!-- Lit from the upper left, deepening toward the theme's rose accent. -->
+    <radialGradient id="candy" cx="0.36" cy="0.30" r="0.85">
+      <stop offset="0" stop-color="#F8A9C3"/>
+      <stop offset="0.45" stop-color="#E9608F"/>
+      <stop offset="1" stop-color="#B63A66"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#field)"/>
+
+  <!-- Contact shadow so the flat base sits on something. -->
+  <ellipse cx="512" cy="806" rx="318" ry="38" fill="#A23E62" fill-opacity="0.16"/>
+
+  <!-- The gumdrop: a dome with straight-ish flanks and a flat base. -->
+  <path fill="url(#candy)" d="
+    M 280 796
+    Q 222 796 224 738
+    C 226 440 310 256 512 256
+    C 714 256 798 440 800 738
+    Q 802 796 744 796
+    Z"/>
+
+  <!-- Darker band along the base, where a gumdrop is cut flat. -->
+  <path fill="#9E2F57" fill-opacity="0.28" d="
+    M 230 722
+    Q 512 770 794 722
+    L 800 738
+    Q 802 796 744 796
+    L 280 796
+    Q 222 796 224 738
+    Z"/>
+
+  <!-- Soft gloss on the upper left. -->
+  <ellipse cx="398" cy="420" rx="58" ry="118" transform="rotate(32 398 420)"
+           fill="#FFFFFF" fill-opacity="0.55"/>
+  <circle cx="508" cy="326" r="17" fill="#FFFFFF" fill-opacity="0.7"/>
+
+  <!-- Sugar crystals: few and chunky, so they still read at 60 pt. -->
+  <g fill="#FFFFFF" fill-opacity="0.62">
+    <rect x="590" y="372" width="30" height="30" rx="8" transform="rotate(20 605 387)"/>
+    <rect x="664" y="520" width="26" height="26" rx="7" transform="rotate(-15 677 533)"/>
+    <rect x="536" y="560" width="28" height="28" rx="8" transform="rotate(35 550 574)"/>
+    <rect x="404" y="600" width="26" height="26" rx="7" transform="rotate(-25 417 613)"/>
+    <rect x="308" y="664" width="22" height="22" rx="6" transform="rotate(10 319 675)"/>
+    <rect x="626" y="660" width="22" height="22" rx="6" transform="rotate(40 637 671)"/>
+    <rect x="470" y="452" width="22" height="22" rx="6" transform="rotate(15 481 463)"/>
+  </g>
+</svg>

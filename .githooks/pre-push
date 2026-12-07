@@ -1,0 +1,20 @@
+#!/bin/sh
+# Refuses any push to main, from any tool.
+#
+# There is no branch protection on this repo (private, free plan; ADR 0061),
+# and a push to main deploys to production at once and pushes the schema to
+# the production database. Releases reach main by merging a develop -> main
+# pull request on GitHub, which never runs this hook.
+#
+# Enabled by `pnpm install` (the `prepare` script sets core.hooksPath).
+# There is a way around this hook. It is for the owner alone, by hand, and
+# agents are denied it by .claude/hooks/guard-bash.mjs.
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "pre-push: refusing to push to main, which deploys to production. Open a develop -> main release PR instead (see AGENTS.md)." >&2
+    exit 1
+  fi
+done
+
+exit 0
