@@ -12,6 +12,8 @@
 #     the universal links the associated-domains entitlement claims. (The
 #     entitlement itself is only resolved by a signed build, which CI's
 #     CODE_SIGNING_ALLOWED=NO build is not.)
+#   - the app icon: an empty AppIcon set builds with only a warning, and the
+#     home screen shows a blank grid.
 #
 #   ios/scripts/check-release-build.sh path/to/NailSpa.app
 #
@@ -57,6 +59,14 @@ if grep -rla -- "Developer: sign in as" "$APP" >/dev/null; then
   failed=1
 fi
 
+# actool writes CFBundleIconName and the iPhone home-screen PNG only when the
+# AppIcon set has an image (design/app-icon.svg, scripts/render-app-icon.sh).
+icon_name="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName" "$PLIST" 2>/dev/null || true)"
+if [ "$icon_name" != "AppIcon" ] || [ ! -f "$APP/AppIcon60x60@2x.png" ]; then
+  echo "FAIL: the bundle has no app icon (CFBundleIconName is \"$icon_name\" or AppIcon60x60@2x.png is missing)" >&2
+  failed=1
+fi
+
 if [ ! -f "$APP/PrivacyInfo.xcprivacy" ]; then
   echo "FAIL: the bundle has no PrivacyInfo.xcprivacy" >&2
   failed=1
@@ -70,4 +80,4 @@ fi
 
 if [ "$failed" -ne 0 ]; then exit 1; fi
 echo "OK: $APP carries no Debug-only keys, scheme, /api/dev/ strings or persona picker,"
-echo "    and has its privacy manifest and app domain ($DOMAIN)."
+echo "    and has its app icon, privacy manifest and app domain ($DOMAIN)."
