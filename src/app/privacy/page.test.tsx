@@ -96,8 +96,12 @@ describe('/privacy (S13.1, #53)', () => {
       expect(await pageText()).toMatch(/If you report a message/)
     })
 
-    it('IP addresses, kept up to a day for rate limits', async () => {
-      expect(await pageText()).toMatch(/IP address, for up to a day/)
+    // The hourly cleanup drops windows older than 24 hours, so a row can
+    // last about 25 hours: "up to a day" over-claimed (#187 review).
+    it('IP addresses, kept about a day for rate limits', async () => {
+      const text = await pageText()
+      expect(text).toMatch(/IP address, for about a day/)
+      expect(text).not.toMatch(/up to a day/)
     })
   })
 
@@ -107,6 +111,8 @@ describe('/privacy (S13.1, #53)', () => {
       ['Vercel', /Vercel: hosts/],
       ['Neon', /Neon: hosts the database/],
       ['Resend', /Resend: sends the email a report creates to the developer/],
+      // The support address is a Gmail inbox, so reports and support emails rest with Google (#187 review).
+      ['Google (Gmail)', /Google \(Gmail\), which hosts our support inbox, where reports and support emails arrive/],
     ])('%s', async (_, line) => {
       expect(await pageText()).toMatch(line)
     })
@@ -117,7 +123,7 @@ describe('/privacy (S13.1, #53)', () => {
 
     it('names no AI provider, no SMS provider and no analytics or ad network (ADR 0110, 0111)', async () => {
       const text = await pageText()
-      expect(text).not.toMatch(/anthropic|claude|openai|chatgpt|gemini|twilio|google|firebase|analytics|admob|meta\b|facebook/i)
+      expect(text).not.toMatch(/anthropic|claude|openai|chatgpt|gemini|twilio|firebase|analytics|admob|meta\b|facebook/i)
     })
   })
 
@@ -146,8 +152,13 @@ describe('/privacy (S13.1, #53)', () => {
       expect(text).not.toMatch(/AI provider/i)
     })
 
-    it('never says Google or Android', async () => {
-      expect(await pageText()).not.toMatch(/google|android/i)
+    // Google appears only as the support inbox (Gmail); there is no Google
+    // sign-in and no Android app (ADR 0110).
+    it('never claims Google sign-in or an Android app', async () => {
+      const text = await pageText()
+      expect(text).not.toMatch(/sign(ed|ing)? in with Google|Google (sign-in|sign in|account|login)/i)
+      expect(text).not.toMatch(/android/i)
+      expect(text.match(/Google/g)).toHaveLength(1)
     })
   })
 
@@ -174,6 +185,16 @@ describe('/privacy (S13.1, #53)', () => {
       expect(text).toMatch(/cancels your upcoming visits/)
       expect(text).toMatch(/deletes your name, email/)
       expect(text).toMatch(/with no name attached/)
+    })
+
+    // Deletion doesn't reach Yoyo's briefings or frozen join-request cards
+    // (#188), so the page must not claim it does (#187 review).
+    it("says copies may stay in Yoyo's private records: her daily summaries and join requests you answered", async () => {
+      const text = await pageText()
+      expect(text).toMatch(
+        /Copies may stay in Yoyo's own private studio records \(her daily summaries, and join requests you answered\), which only she can see\./
+      )
+      expect(text).not.toMatch(/deletes your name, email, Apple sign-in, notification tokens, messages, Yoyo's notes about you/)
     })
 
     it('asks Apple to revoke the Sign in with Apple grant', async () => {

@@ -46,7 +46,7 @@ export default async function PrivacyPage() {
           <li>If someone names you when they ask to join: your yes or no, and any note you add.</li>
           <li>Notes {ownerName} writes about your visits, which only she sees.</li>
           <li>If you report a message: which message, the reason you chose, and when.</li>
-          <li>Your IP address, for up to a day, to limit repeated sign-in, invite and join attempts.</li>
+          <li>Your IP address, for about a day, to limit repeated sign-in, invite and join attempts.</li>
         </ul>
       </section>
       <section className="flex flex-col gap-2">
@@ -76,6 +76,7 @@ export default async function PrivacyPage() {
             message was reported, the reason, when, and the first name of whoever reported it; never the message
             itself.
           </li>
+          <li>Google (Gmail), which hosts our support inbox, where reports and support emails arrive.</li>
         </ul>
         <p>These services use it only to do these jobs for us.</p>
       </section>
@@ -92,10 +93,12 @@ export default async function PrivacyPage() {
         <p>
           You can delete your account at any time in the app: under Account, or with Delete account on any screen you
           see before you&apos;re a member. Deleting cancels your upcoming visits and deletes your name, email, Apple
-          sign-in, notification tokens, messages, {ownerName}&apos;s notes about you, your request to join, and any
-          note you added when someone named you. What stays, with no name attached, is the record of past visits and
-          payments, your yes or no on other people&apos;s requests, and your place in who invited whom, so other members&apos; records still add up; the name a member
-          gave an invite they sent you stays on their invite.
+          sign-in, notification tokens, messages, your request to join, {ownerName}&apos;s notes about you, and any
+          note you added when someone named you. Copies may stay in {ownerName}&apos;s own private studio records (her
+          daily summaries, and join requests you answered), which only she can see. What stays, with no name
+          attached, is the record of past visits and payments, your yes or no on other people&apos;s requests, and
+          your place in who invited whom, so other members&apos; records still add up; the name a member gave an
+          invite they sent you stays on their invite.
         </p>
         <p>
           We also ask Apple to revoke the app&apos;s Sign in with Apple access. If that doesn&apos;t go through, you

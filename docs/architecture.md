@@ -105,8 +105,11 @@ but no page reads a session. Public pages, and nothing else:
   email and user ID, the APNs token, visits and payments, messages and
   record lines, the invite tree, join requests and answers, Yoyo's notes,
   reports, IP addresses for the rate limits), the real processors (Apple
-  sign-in and APNs, Vercel, Neon, Resend for the report email) and what
-  deletion removes, keeps and revokes (S13.1). Its one "What we don't do"
+  sign-in and APNs, Vercel, Neon, Resend for the report email, Google's
+  Gmail for the support inbox) and what deletion removes, keeps and revokes
+  (S13.1). Deletion doesn't yet scrub the copies in Yoyo's briefings or in
+  frozen join-request cards (#188), so the page says copies may stay in her
+  private records; change that sentence when #188 lands. Its one "What we don't do"
   section (`src/app/privacy/neverCollected.ts`) is the only place the site
   names phone numbers, texts or AI, and only to deny them; the page test
   checks the rest of the page never does. `/terms` says objectionable
