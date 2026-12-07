@@ -36,6 +36,10 @@ export default async function TermsPage() {
           <li>{studioName} is invite-only. Membership is {ownerName}&apos;s decision.</li>
           <li>You can change or cancel a visit in the app up to the day before.</li>
           <li>You pay {ownerName} directly; the app never takes card details.</li>
+          <li>
+            No abusive, threatening or objectionable messages. You can report any message you receive; the developer
+            looks at every report within a day, and anyone who breaks this rule can be removed.
+          </li>
         </ul>
       </section>
       <section className="flex flex-col gap-2">

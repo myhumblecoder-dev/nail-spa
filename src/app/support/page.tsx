@@ -26,8 +26,18 @@ export default async function SupportPage() {
         </p>
       </section>
       <section className="flex flex-col gap-2">
+        <h2>Reporting a message</h2>
+        <p>
+          Touch and hold the message and choose Report. The developer looks at every report within a day.
+        </p>
+      </section>
+      <section className="flex flex-col gap-2">
         <h2>Deleting your account</h2>
-        <p>In the app, open Account and choose Delete account. Upcoming visits are cancelled.</p>
+        <p>
+          In the app, open Account and choose Delete account. It is also on any screen you see before you&apos;re a
+          member, such as the terms. Upcoming visits are cancelled, and the app asks Apple to revoke its Sign in with
+          Apple access.
+        </p>
       </section>
       <section className="flex flex-col gap-2">
         <h2>Contact</h2>

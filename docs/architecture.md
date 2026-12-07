@@ -101,6 +101,18 @@ but no page reads a session. Public pages, and nothing else:
   until the owner's final wording; `/terms` shows the live studio terms. Each
   names the developer and operator, Thomas Gooch, from `src/lib/contact.ts`
   (`DEVELOPER`); `/support` links `SUPPORT_EMAIL` (launch runbook, §8.5).
+  `/privacy` lists what the server really keeps (Sign in with Apple name,
+  email and user ID, the APNs token, visits and payments, messages and
+  record lines, the invite tree, join requests and answers, Yoyo's notes,
+  reports, IP addresses for the rate limits), the real processors (Apple
+  sign-in and APNs, Vercel, Neon, Resend for the report email) and what
+  deletion removes, keeps and revokes (S13.1). Its one "What we don't do"
+  section (`src/app/privacy/neverCollected.ts`) is the only place the site
+  names phone numbers, texts or AI, and only to deny them; the page test
+  checks the rest of the page never does. `/terms` says objectionable
+  messages aren't allowed and can be reported, and `/support` says how to
+  report and where Delete account is (App Store guideline 1.2, ADR 0116).
+  Change these pages with any change to what is stored or who processes it.
 - `/.well-known/apple-app-site-association`: the AASA file, `/i/*` only,
   for the app ID `<APNS_TEAM_ID>.dev.myhumblecoder.nailspa` (`src/lib/aasa.ts`).
   While `APNS_TEAM_ID` is unset or not a ten-character team ID it answers a
