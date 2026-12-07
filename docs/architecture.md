@@ -1408,7 +1408,12 @@ and text fallback.
   `APS_ENVIRONMENT` build setting, exactly as Roughly does; the app also reports
   `apnsEnv` with its device token (§ schema `DeviceToken.apnsEnv`).
 - Entitlements: `com.apple.developer.applesignin`, `aps-environment`,
-  `com.apple.developer.associated-domains: applinks:<domain>`.
+  `com.apple.developer.associated-domains: applinks:$(APP_DOMAIN)`.
+  `APP_DOMAIN` is a per-configuration build setting, `yocandynails.beauty`
+  in Debug and Release; it also reaches Info.plist as `NailSpaAppDomain` for
+  the Router ([ADR 0118](adrs/0118-ios-privacy-manifest-and-app-domain-for-universal-links.md)).
+  Associated Domains must be enabled on the App ID (an owner action) before a
+  signed build carries the entitlement.
 - Packages: none (per ADR 0110 the `GoogleSignIn-iOS` package, its URL
   scheme and `GIDClientID` are removed).
 
@@ -1492,8 +1497,10 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   picks the tab and stack per role. A route that arrives before stage
   `active` (signed out, onboarding, a cold-launch tap) is held and applied
   once it is; routes for the other role open the landing tab like unknown
-  ones. `https` URLs count only on the API base URL's host; `nailspa://` is
-  handed to the Router only in Debug. `NotificationDelegate` is set in
+  ones. `https` URLs count only on the API base URL's host and on
+  `APP_DOMAIN` (`AppConfig.linkHosts`, ADR 0118), so links route even while
+  Release's API host is a placeholder; `www.` and `http` are not ours.
+  `nailspa://` is handed to the Router only in Debug. `NotificationDelegate` is set in
   `application(_:didFinishLaunchingWithOptions:)` so a tap that launches the
   app is not lost, and shows banners in the foreground. A detail screen's 404
   calls `Router.detailFetchFailed`, which pops to the tab root with the
@@ -1573,12 +1580,20 @@ whichever comes first) and shows a "Notifications are off" banner while they are
   which OpenID Connect Core §3.1.3.7 accepts in place of the signature (tokens
   a client hands us are still verified against Apple's keys, §2). Neither
   `sub` is logged or stored.
-- `PrivacyInfo.xcprivacy`: no tracking; collected, linked, app functionality:
-  name, email, user content (messages), customer support. No phone number
-  (per ADR 0110). Declare
+- `PrivacyInfo.xcprivacy` (`ios/NailSpa/`, copied to the bundle root;
+  [ADR 0118](adrs/0118-ios-privacy-manifest-and-app-domain-for-universal-links.md)):
+  no tracking, no tracking domains; collected, linked, app functionality
+  only: name, email address, physical address (the studio address Yoyo
+  enters), user ID (Apple `sub`), device ID (the APNs token), purchase
+  history (bookings and the paid mark), other user content (messages, join
+  requests, vouch answers, invite labels, owner notes and settings) and
+  customer support (message reports). No phone number (per ADR 0110), no
+  location, no payment info. Declare
   `UserDefaults` (`CA92.1`): it holds the push token last registered, for
-  sign-out to send before APNs answers (#161). Must match App Store Connect's
-  privacy answers and `/privacy` (Roughly).
+  sign-out to send before APNs answers (#161); no other required-reason API
+  is used. `PrivacyManifestTests` pins the set, and
+  `check-release-build.sh` fails a Release build without the file. Must match
+  App Store Connect's privacy answers and `/privacy` (Roughly).
 
 ### 10.6 Distribution and App Review
 
@@ -2016,7 +2031,11 @@ Universal links need a real HTTPS domain serving the AASA file, which
   the Simulator's share sheet opens the app.
 - Universal links themselves are tested on a TestFlight build against the real
   domain, plus a unit test of the AASA route's JSON (`/i/*` only, per ADR
-  0110) and of `Router` parsing both URL forms.
+  0110) and of `Router` parsing both URL forms, including
+  `https://yocandynails.beauty/i/<code>` with Release's link hosts
+  (ADR 0118). In the Simulator, `xcrun simctl openurl booted
+  https://yocandynails.beauty/i/<code>` opens Safari, not the app: nothing
+  has verified the domain for a Debug build.
 
 ### 14.7 Cron, locally
 

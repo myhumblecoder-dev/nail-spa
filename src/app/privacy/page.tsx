@@ -47,6 +47,11 @@ export default async function PrivacyPage() {
           <li>Notes {ownerName} writes about your visits, which only she sees.</li>
           <li>If you report a message: which message, the reason you chose, and when.</li>
           <li>Your IP address, for about a day, to limit repeated sign-in, invite and join attempts.</li>
+          {/* The app's privacy manifest declares Physical Address for this (ADR 0118). */}
+          <li>
+            {ownerName}&apos;s studio address and Venmo handle, kept on her account. The address is shown to a client
+            with a confirmed visit only in that visit&apos;s window, as described below.
+          </li>
         </ul>
       </section>
       <section className="flex flex-col gap-2">
