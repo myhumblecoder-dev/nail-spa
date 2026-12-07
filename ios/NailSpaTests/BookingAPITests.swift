@@ -50,9 +50,28 @@ final class BookingAPITests: XCTestCase {
 
     func testAvailabilityDecodesStatesAndToleratesNewOnes() async throws {
         respond(200, #"{"dates":[{"date":"2026-12-02","state":"taken"},{"date":"2026-12-03","state":"bookable"},{"date":"2026-12-06","state":"closed"},{"date":"2026-12-07","state":"maybe"}]}"#)
-        let days = try await client.availability()
-        XCTAssertEqual(days.map(\.state), [.taken, .bookable, .closed, .unknown])
+        let reply = try await client.availability()
+        XCTAssertEqual(reply.dates.map(\.state), [.taken, .bookable, .closed, .unknown])
         XCTAssertEqual(lastRequest?.url?.absoluteString, "http://localhost:3000/api/v1/availability")
+    }
+
+    /// `menuFits: false` (ADR 0120, #197): every day is closed because no
+    /// service fits, which is not the same as fully booked.
+    func testAvailabilityReadsMenuFits() async throws {
+        respond(200, #"{"dates":[{"date":"2026-12-03","state":"closed"}],"menuFits":false}"#)
+        let empty = try await client.availability()
+        XCTAssertFalse(empty.menuFits)
+        respond(200, #"{"dates":[{"date":"2026-12-03","state":"bookable"}],"menuFits":true}"#)
+        let fits = try await client.availability()
+        XCTAssertTrue(fits.menuFits)
+    }
+
+    /// The server in production before ADR 0120 sends no `menuFits`: closed
+    /// days then keep meaning what they always did.
+    func testAvailabilityWithoutMenuFitsMeansTheMenuFits() async throws {
+        respond(200, #"{"dates":[{"date":"2026-12-03","state":"closed"}]}"#)
+        let reply = try await client.availability()
+        XCTAssertTrue(reply.menuFits)
     }
 
     func testStartsForADate() async throws {

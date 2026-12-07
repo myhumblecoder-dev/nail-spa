@@ -692,6 +692,20 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.ownerPaths[.people], [])
     }
 
+    /// The menu prompt on Today or Calendar (#197) opens that Settings page
+    /// on the Settings tab, over whatever Settings was showing, so Back leads
+    /// to Settings rather than to Today.
+    func testShowSettingsOpensThePageOnTheSettingsTab() {
+        let r = router()
+        r.update(screen: owner)
+        r.ownerTab = .today
+        r.ownerPaths[.settings] = [.settings(.payments)]
+        r.showSettings(.menu)
+
+        XCTAssertEqual(r.ownerTab, .settings)
+        XCTAssertEqual(r.ownerPaths[.settings], [.settings(.menu)])
+    }
+
     /// "The card moves to Decided".
     func testADecisionShowsTheDecidedList() {
         let r = router()

@@ -61,6 +61,45 @@ final class BookFlowModelTests: XCTestCase {
         StubURLProtocol.recorded.filter { $0.url?.path == path && $0.httpMethod == "GET" }.count
     }
 
+    // MARK: - Nothing bookable (#197, ADR 0120)
+
+    private func loadWindow(_ json: String) async {
+        routes["/api/v1/availability"] = (200, json)
+        await model.load()
+    }
+
+    /// No service fits the day: every date is closed, and the sheet says she
+    /// isn't taking bookings, not that she is fully booked.
+    func testMenuThatDoesNotFitSaysNotTakingBookings() async {
+        await loadWindow(#"{"dates":[{"date":"2026-12-03","state":"closed"},{"date":"2026-12-04","state":"closed"}],"menuFits":false}"#)
+        XCTAssertEqual(model.closedWindow, .notTakingBookings)
+        XCTAssertEqual(model.closedWindowText, "Yoyo isn't taking bookings yet.")
+    }
+
+    func testEveryDayClosedOrTakenWithAMenuThatFitsIsFullyBooked() async {
+        await loadWindow(#"{"dates":[{"date":"2026-12-03","state":"taken"},{"date":"2026-12-04","state":"closed"}],"menuFits":true}"#)
+        XCTAssertEqual(model.closedWindow, .fullyBooked)
+        XCTAssertEqual(model.closedWindowText, "Yoyo's fully booked for the next 4 weeks. New days open each morning.")
+    }
+
+    /// The server in production before ADR 0120 sends no flag: as before.
+    func testAnOlderServerWithoutTheFlagStillReadsAsFullyBooked() async {
+        await loadWindow(#"{"dates":[{"date":"2026-12-03","state":"closed"}]}"#)
+        XCTAssertEqual(model.closedWindow, .fullyBooked)
+    }
+
+    func testAnOpenDayMeansNoClosedWindow() {
+        XCTAssertNil(model.closedWindow)
+        XCTAssertNil(model.closedWindowText)
+    }
+
+    /// The flag wins even if a day somehow read bookable: the server says
+    /// nothing on the menu can be booked.
+    func testNotTakingBookingsEvenWithNoDates() async {
+        await loadWindow(#"{"dates":[],"menuFits":false}"#)
+        XCTAssertEqual(model.closedWindow, .notTakingBookings)
+    }
+
     func testTooLongForStartReloadsTheDaysStartsAndDropsWhatNoLongerFits() async {
         routes["POST /api/v1/bookings"] = (400, #"{"error":"too_long_for_start","message":"Too long for a 1:00pm start — try an earlier time."}"#)
         routes["/api/v1/availability/2026-12-04"] = (200, #"{"date":"2026-12-04","starts":[{"minute":780,"serviceIds":["svc_polish"]}]}"#)
