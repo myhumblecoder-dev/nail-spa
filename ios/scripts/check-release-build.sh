@@ -4,10 +4,16 @@
 #   - NSAppTransportSecurity (the localhost exception) in Info.plist;
 #   - the `nailspa` URL scheme in Info.plist;
 #   - the string "/api/dev/" anywhere in the bundle (dev sign-in, dev clock…);
-#   - the persona picker's "Developer: sign in as" heading (epics S4.2);
-# and fails if it lacks the one thing every release needs that a build happily
-# goes without: the app icon (an empty AppIcon set builds with only a warning,
-# and the home screen shows a blank grid).
+#   - the persona picker's "Developer: sign in as" heading (epics S4.2).
+# and that it carries what a store build needs (S13.1, S13.2, ADR 0118):
+#   - PrivacyInfo.xcprivacy at the bundle root, where App Store Connect
+#     looks for it;
+#   - NailSpaAppDomain in Info.plist expanded to a host, so the Router takes
+#     the universal links the associated-domains entitlement claims. (The
+#     entitlement itself is only resolved by a signed build, which CI's
+#     CODE_SIGNING_ALLOWED=NO build is not.)
+#   - the app icon: an empty AppIcon set builds with only a warning, and the
+#     home screen shows a blank grid.
 #
 #   ios/scripts/check-release-build.sh path/to/NailSpa.app
 #
@@ -61,5 +67,17 @@ if [ "$icon_name" != "AppIcon" ] || [ ! -f "$APP/AppIcon60x60@2x.png" ]; then
   failed=1
 fi
 
+if [ ! -f "$APP/PrivacyInfo.xcprivacy" ]; then
+  echo "FAIL: the bundle has no PrivacyInfo.xcprivacy" >&2
+  failed=1
+fi
+
+DOMAIN=$(/usr/libexec/PlistBuddy -c "Print :NailSpaAppDomain" "$PLIST" 2>/dev/null || true)
+if ! printf '%s' "$DOMAIN" | grep -qE '^[a-z0-9-]+(\.[a-z0-9-]+)+$'; then
+  echo "FAIL: Info.plist NailSpaAppDomain is not a host: \"$DOMAIN\" (APP_DOMAIN unset?)" >&2
+  failed=1
+fi
+
 if [ "$failed" -ne 0 ]; then exit 1; fi
-echo "OK: $APP has its app icon and carries no Debug-only keys, scheme, /api/dev/ strings or persona picker."
+echo "OK: $APP carries no Debug-only keys, scheme, /api/dev/ strings or persona picker,"
+echo "    and has its app icon, privacy manifest and app domain ($DOMAIN)."

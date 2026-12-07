@@ -25,6 +25,9 @@ targets:
   NailSpa:
     type: application
     platform: iOS
+    # NailSpa/ includes PrivacyInfo.xcprivacy, which XcodeGen copies as a
+    # resource to the bundle root, where App Store Connect looks for it
+    # (architecture §10.5; check-release-build.sh checks it is there).
     sources:
       - path: NailSpa
     settings:
@@ -56,6 +59,13 @@ targets:
         # Release build cannot.
         Debug:
           API_BASE_URL: "http://localhost:3000"
+          # The domain the associated-domains entitlement claims and the
+          # Router takes https links on (AppConfig.linkHosts). Debug claims it
+          # too, so one entitlements file serves both configurations, as
+          # aps-environment's does. It costs a simulator nothing: Debug's
+          # links there are nailspa://, and CODE_SIGNING_ALLOWED=NO builds
+          # sign no entitlements at all (ADR 0118).
+          APP_DOMAIN: yocandynails.beauty
           # A Release build carrying "development" registers a sandbox token
           # that production APNs rejects, so pushes silently never arrive.
           APS_ENVIRONMENT: development
@@ -77,12 +87,22 @@ targets:
           # before then fails loudly instead of talking to someone else's host.
           API_BASE_URL: "https://nailspa.invalid"
           APS_ENVIRONMENT: production
+          # Must be a host whose /.well-known/apple-app-site-association
+          # names this app (src/app/.well-known/…, APNS_TEAM_ID), with no
+          # redirect, or iOS opens Safari instead. Before the first TestFlight
+          # build the owner enables Associated Domains on the App ID; a
+          # signed build of this entitlement fails without it.
+          APP_DOMAIN: yocandynails.beauty
     entitlements:
       path: NailSpa/NailSpa.entitlements
       properties:
         com.apple.developer.applesignin:
           - Default
         aps-environment: $(APS_ENVIRONMENT)
+        # Universal links on https://<APP_DOMAIN>/i/* (architecture §10.4).
+        # Per configuration through APP_DOMAIN, like aps-environment above.
+        com.apple.developer.associated-domains:
+          - applinks:$(APP_DOMAIN)
     postBuildScripts:
       # Adds the localhost ATS exception and the nailspa:// scheme to the
       # *built* Info.plist, in Debug only. The checked-in Info.plist has

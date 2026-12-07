@@ -96,6 +96,19 @@ describe('/privacy (S13.1, #53)', () => {
       expect(await pageText()).toMatch(/If you report a message/)
     })
 
+    // The app's privacy manifest declares Physical Address for this (ADR
+    // 0118): the page must say the same, or App Review sees two disclosures
+    // that disagree.
+    it("Yoyo's studio address and Venmo handle, kept on her account", async () => {
+      render(await PrivacyPage())
+      const kept = (screen.getByRole('heading', { name: 'What we keep' }).parentElement?.textContent ?? '').replace(
+        /\s+/g,
+        ' '
+      )
+      expect(kept).toMatch(/Yoyo's studio address and Venmo handle, kept on her account/)
+      expect(kept).toMatch(/address is shown to a client with a confirmed visit only in that visit's window/)
+    })
+
     // The hourly cleanup drops windows older than 24 hours, so a row can
     // last about 25 hours: "up to a day" over-claimed (#187 review).
     it('IP addresses, kept about a day for rate limits', async () => {

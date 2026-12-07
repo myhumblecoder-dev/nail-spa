@@ -136,6 +136,48 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(release.parse(url: URL(string: "https://nailspa.example/messages")!), .messages)
     }
 
+    // MARK: - Universal links on the studio domain (S13.2, #54)
+
+    /// The hosts a Release build hands the Router: its API host (still the
+    /// `.invalid` placeholder) and APP_DOMAIN, the domain the
+    /// associated-domains entitlement claims. Links must not depend on the
+    /// two being the same host.
+    private func releaseRouter() -> Router {
+        Router(webHosts: AppConfig.linkHosts(
+            apiBaseURL: URL(string: "https://nailspa.invalid")!, appDomain: "yocandynails.beauty"
+        ))
+    }
+
+    func testInviteLinkOnTheStudioDomainRoutesLikeTheDevScheme() {
+        let https = releaseRouter().parse(url: URL(string: "https://yocandynails.beauty/i/DEVINVITE0000000000000")!)
+        XCTAssertEqual(https, .invite(code: "DEVINVITE0000000000000"))
+        XCTAssertEqual(https, router().parse(url: URL(string: "nailspa://i/DEVINVITE0000000000000")!))
+        // Hosts are case-insensitive; Messages may capitalise a pasted link.
+        XCTAssertEqual(
+            releaseRouter().parse(url: URL(string: "https://YoCandyNails.beauty/i/DEVINVITE0000000000000?utm=x")!),
+            .invite(code: "DEVINVITE0000000000000")
+        )
+    }
+
+    /// `/m/<id>` is gone (ADR 0110) and the AASA no longer lists it, so on
+    /// the studio domain it is ours but unknown, exactly as `nailspa://m/…`
+    /// is: it opens the landing tab rather than another handler.
+    func testOldTextLinkOnTheStudioDomainIsUnknownLikeTheDevScheme() {
+        let https = releaseRouter().parse(url: URL(string: "https://yocandynails.beauty/m/conf_priya_kara")!)
+        XCTAssertEqual(https, .unknown)
+        XCTAssertEqual(https, router().parse(url: URL(string: "nailspa://m/conf_priya_kara")!))
+    }
+
+    /// Only the host the entitlement claims. `www.` is a different host that
+    /// iOS would never hand us as a universal link; plain http is never one.
+    func testOtherHostsAndSchemesOnTheStudioDomainAreNotOurs() {
+        let r = releaseRouter()
+        XCTAssertNil(r.parse(url: URL(string: "https://www.yocandynails.beauty/i/DEVINVITE0000000000000")!))
+        XCTAssertNil(r.parse(url: URL(string: "http://yocandynails.beauty/i/DEVINVITE0000000000000")!))
+        XCTAssertNil(r.parse(url: URL(string: "https://yocandynails.beauty.evil.example/i/X")!))
+        XCTAssertNil(r.parse(url: URL(string: "nailspa://i/DEVINVITE0000000000000")!), "Release has no dev scheme")
+    }
+
     // MARK: - Where each route lands, per role (ux-design §4.10)
 
     func testOwnerTargets() {
