@@ -122,6 +122,7 @@ describe('POST /api/v1/auth/apple', () => {
       isDemo: false,
       bookingPaused: false,
       requestSentOn: null,
+      canWithdrawRequest: false,
     })
     expect(mockSession).not.toHaveBeenCalled()
   })

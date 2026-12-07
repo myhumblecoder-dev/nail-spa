@@ -1,5 +1,5 @@
 import type { Invite, Prisma, Settings } from '@prisma/client'
-import { admissionStage, canInvite, type Stage } from '@/lib/membership'
+import { admissionStage, canInvite, canWithdrawRequest, isDecidable, type Stage } from '@/lib/membership'
 import { canClientChange } from '@/lib/booking'
 import { canShowAddress, DEMO_ADDRESS } from '@/lib/addressWindow'
 import { studioDateAndMinute } from '@/lib/studioTime'
@@ -36,6 +36,8 @@ export const ME_SELECT = {
   // The caller's own request: its status for the stage, and when it was sent
   // for "Sent Mon 30 Nov". Never the names given, the facts or any answer.
   joinRequest: { select: { status: true, createdAt: true } },
+  // Their own count, for canWithdrawRequest; only the yes/no is returned.
+  joinRequestCount: true,
 } satisfies Prisma.UserSelect
 
 export type MeUser = Prisma.UserGetPayload<{ select: typeof ME_SELECT }>
@@ -55,6 +57,13 @@ export type MeDto = {
    * sees the neutral screen, the same as removed and blocked, with no date.
    */
   requestSentOn: string | null
+  /**
+   * Whether the caller may withdraw their pending request and send a new one
+   * (`DELETE /api/v1/join-request`, ADR 0119): at `request_pending` while
+   * they have requests left under the cap, the same whatever the request's
+   * status (ADR 0037). False at every other stage.
+   */
+  canWithdrawRequest: boolean
 }
 
 export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion' | 'timezone'>): MeDto {
@@ -75,6 +84,7 @@ export function meDto(user: MeUser, settings: Pick<Settings, 'termsVersion' | 't
       stage === 'request_pending' && user.joinRequest
         ? studioDateAndMinute(user.joinRequest.createdAt, settings.timezone).date
         : null,
+    canWithdrawRequest: canWithdrawRequest(stage, user.joinRequestCount),
   }
 }
 
@@ -585,6 +595,8 @@ export type OwnerRequestCardDto = {
   namedCount: number
   /** Every warning on the card: said no / no answer / unmatched name, plus each similar name. */
   warningsCount: number
+  /** Whether Yoyo may approve or decline it now: while CONFIRMING or WITH_OWNER (ADR 0119). */
+  canDecide: boolean
 }
 
 /** `GET owner/requests/[id]`, and the answer to a decision. */
@@ -606,6 +618,7 @@ export function ownerRequestCardDto(row: OwnerRequestRow, facts: CardFacts): Own
     confirmedCount: facts.confirmedCount,
     namedCount: facts.namedCount,
     warningsCount: facts.warnings.length + facts.similarNames.length,
+    canDecide: isDecidable(row.status),
   }
 }
 

@@ -193,6 +193,7 @@ The preview says only whether the link is usable, plus the inviter's first name 
 2. Fields: Secret phrase · Your full name (prefilled with the name the server holds, from Apple or the terms screen, §4.2a) · Someone who knows you · Someone else who knows you. One button **Send request**.
 3. On submit, **always** go to "Request sent" — regardless of phrase or name matches, and even over the rate limit. There is no other outcome (no enumeration). Right after submitting, the app asks for notification permission (if not yet asked), so the approval or decline reaches them (per ADR 0110).
 4. Re-opening shows "Request sent" with the date; no status changes are shown until Yoyo decides (approval → welcome; decline → neutral screen).
+5. While `me.canWithdrawRequest` is true, "Request sent" offers a way to take the request back and send a corrected one (`DELETE /api/v1/join-request`, then the join form again; [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)). It looks the same whatever happened to the request. After three requests the option is gone and the last one stays.
 
 ```
 ┌───────────────────────────┐
@@ -343,6 +344,7 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 - **Filtered requests never reach Yoyo.** A wrong phrase or a blocked identity (Apple sign-in or email) is filtered server-side: no card, no count, no "refused" list in v1. The requester gets the same neutral decline, on the same clock, as a real one.
 - **Approve** → confirm "Approve Jamie? They'll join via request (confirmed by Kara Lee) and can book right away." (or "They'll join via request and can book right away." with no YES) Approve joins at depth 2; `invitedBy` = the first member who confirmed YES. Client detail then shows "via request (confirmed by Kara Lee)" (or "via request" if Yoyo approved with no YES).
 - **Decline** → confirm "Decline Jamie? They'll see a polite message in the app. They won't be told why." Declining does **not** block; removing a client does (§4.7). No "block" toggle in v1.
+- **Still confirming** (per [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)): a card in the Confirming list offers Approve and Decline as well (the API's `canDecide`), so Yoyo need not wait 48 hours for a request nobody can vouch for. Deciding closes the members' open asks.
 - After either, the card moves to a "Decided" list (last 30 days), read-only.
 
 ### 4.7 Owner removes a client
