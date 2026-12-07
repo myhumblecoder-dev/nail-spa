@@ -65,6 +65,7 @@ struct AccountView: View {
                 Text("Deletes your details and messages and cancels any upcoming visit.")
             }
         }
+        .scrollDismissesKeyboard(.interactively)
         .navigationTitle("Account")
         .sheet(isPresented: $deleting) { DeleteAccountView(appState: appState) }
     }

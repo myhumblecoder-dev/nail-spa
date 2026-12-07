@@ -6,6 +6,7 @@ import SwiftUI
 struct ThreadView: View {
     @State private var store: ThreadStore
     @State private var draft = ""
+    @FocusState private var composerFocused: Bool
     /// The message the Report sheet is open for.
     @State private var reporting: Message?
     @Environment(Router.self) private var router
@@ -19,6 +20,11 @@ struct ThreadView: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // A tap anywhere on the messages puts the keyboard away (#196),
+            // empty thread included. Simultaneous, so a bubble's long press,
+            // a retry or "Load earlier messages" still gets its tap.
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
             .background(Theme.bg.ignoresSafeArea())
             .safeAreaInset(edge: .bottom) { bottomBar }
             .overlay(alignment: .top) { reportLine }
@@ -145,6 +151,10 @@ struct ThreadView: View {
                 .padding(Theme.gutter)
             }
             .defaultScrollAnchor(.bottom)
+            // Dragging the messages takes the keyboard down with the finger,
+            // as in Messages (#196).
+            .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier("thread.messages")
             .refreshable { await reload() }
             // New messages (a send, a push) scroll into view; paging back
             // prepends, which leaves the last message where it was.
@@ -193,6 +203,7 @@ struct ThreadView: View {
                 }
                 Composer(
                     text: $draft,
+                    focus: $composerFocused,
                     placeholder: isOwner ? "Reply" : "Message \(store.otherName ?? "Yoyo")"
                 ) { body in
                     Task { await store.send(body) }

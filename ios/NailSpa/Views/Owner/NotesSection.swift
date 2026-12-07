@@ -115,6 +115,9 @@ struct NoteEditor: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            // Return is a new line in a note.
+            .keyboardDoneButton()
             .navigationTitle(editing == .new ? "New note" : "Edit note")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -128,7 +131,13 @@ struct NoteEditor: View {
                         .accessibilityIdentifier("note.save")
                 }
             }
-            .onAppear { focused = true }
+            // After the sheet has slid up, not at once: focus taken while it
+            // is still presenting raises the keyboard before the keyboard
+            // toolbar is in place, and Done never shows (#196).
+            .task {
+                try? await Task.sleep(for: .milliseconds(400))
+                focused = true
+            }
         }
     }
 
