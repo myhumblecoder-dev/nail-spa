@@ -24,6 +24,11 @@ final class RemoveClientUITests: XCTestCase {
         let editor = app.textViews["note.editor"]
         XCTAssertTrue(editor.waitForExistence(timeout: UITestApp.timeout), "no note editor")
         editor.typeText("Allergic to acetone")
+        // Return is a new line here, so Done puts the keyboard away (#196).
+        let done = app.buttons["keyboard.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: UITestApp.timeout), "no Done above the keyboard")
+        done.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the keyboard is still up")
         app.buttons["note.save"].tap()
 
         let header = app.descendants(matching: .any)["notes.header"]

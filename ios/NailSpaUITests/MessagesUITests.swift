@@ -103,7 +103,58 @@ final class MessagesUITests: XCTestCase {
         attachScreenshot("thread-reloaded-on-return")
     }
 
+    /// Issue #196: once the composer had the keyboard there was no way to
+    /// put it away. Dragging the messages down takes it away, as in Messages.
+    func testDraggingTheMessagesPutsTheKeyboardAway() {
+        let app = UITestApp.launch(as: "persona_l1")
+        openMessages(app)
+        focusComposer(in: app)
+        // Send keeps the keyboard, ready for the next message.
+        let text = "Keyboard check \(UUID().uuidString.prefix(6))"
+        app.descendants(matching: .any)["composer.field"].typeText(text)
+        app.buttons["composer.send"].tap()
+        waitForBubble(text, in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.exists, "Send put the keyboard away")
+        let list = app.scrollViews["thread.messages"]
+        XCTAssertTrue(list.waitForExistence(timeout: UITestApp.timeout))
+        // Interactive, as in Messages: the keyboard goes once the finger
+        // drags down into it, so the drag runs from the messages (below the
+        // navigation bar; the scroll view runs under it) to the bottom of
+        // the screen.
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        start.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        assertKeyboardGone(in: app)
+        attachScreenshot("keyboard-dragged-away")
+    }
+
+    /// Issue #196: a tap on the messages takes the keyboard away too.
+    func testTappingTheMessagesPutsTheKeyboardAway() {
+        let app = UITestApp.launch(as: "persona_l1")
+        openMessages(app)
+        focusComposer(in: app)
+        let list = app.scrollViews["thread.messages"]
+        XCTAssertTrue(list.waitForExistence(timeout: UITestApp.timeout))
+        list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        assertKeyboardGone(in: app)
+    }
+
     // MARK: -
+
+    private func focusComposer(in app: XCUIApplication) {
+        let field = app.descendants(matching: .any)["composer.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: UITestApp.timeout))
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: UITestApp.timeout), .completed, "the composer never enabled")
+        field.tap()
+        // The on-screen keyboard; a simulator set to use the Mac's keyboard
+        // shows none, and this test would prove nothing there.
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: UITestApp.timeout), "no on-screen keyboard")
+    }
+
+    private func assertKeyboardGone(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, "the keyboard is still up", file: file, line: line)
+    }
 
     /// Kara writes through the API, as if from her own phone.
     /// A thread whose only line is a notice's record (ADR 0110) previews it

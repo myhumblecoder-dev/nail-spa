@@ -25,6 +25,8 @@ struct ConfirmationView: View {
         }
         .background(Theme.bg.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
+        // The note is multi-line: return is a new line there.
+        .keyboardDoneButton()
         .navigationTitle(VouchCopy.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
