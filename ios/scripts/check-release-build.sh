@@ -15,11 +15,22 @@
 #   - the app icon: an empty AppIcon set builds with only a warning, and the
 #     home screen shows a blank grid.
 #   - NSApiBaseURL an https URL on a real host: not the old `nailspa.invalid`
-#     placeholder or any other reserved name (RFC 2606/6761), which never
-#     resolves, so a store build carrying one could not reach the server at
-#     all and every screen would fail.
+#     placeholder or any other reserved name (RFC 2606/6761, .local) or an
+#     IP literal, none of which is the production server, so a store build
+#     carrying one could not reach it and every screen would fail. The app
+#     domain gets the same rule: iOS would claim links on a host no one owns.
+# and, with --signed, what only a signed build has (ios-cd.yml, on the
+# archive and on the .ipa it uploads):
+#   - aps-environment "production": a Release build carrying "development"
+#     registers sandbox tokens that production APNs rejects, so pushes
+#     silently never arrive;
+#   - applinks:<NailSpaAppDomain> in the associated domains, so universal
+#     links open the app rather than Safari;
+#   - no get-task-allow, which only a development signature grants.
 #
-#   ios/scripts/check-release-build.sh path/to/NailSpa.app
+#   ios/scripts/check-release-build.sh [--signed] path/to/NailSpa.app
+#
+# check-release-build.test.sh runs it against throwaway bundles.
 #
 # ios.yml runs it on a Release simulator build made with
 # SWIFT_OPTIMIZATION_LEVEL=-Onone. With optimisation on, string literals of
@@ -31,18 +42,32 @@
 # the check.
 set -euo pipefail
 
-APP="${1:?usage: check-release-build.sh path/to/NailSpa.app}"
+SIGNED=0
+if [ "${1:-}" = "--signed" ]; then SIGNED=1; shift; fi
+APP="${1:?usage: check-release-build.sh [--signed] path/to/NailSpa.app}"
 PLIST="$APP/Info.plist"
 [ -f "$PLIST" ] || { echo "No Info.plist at $PLIST" >&2; exit 1; }
 
 failed=0
+
+# A name that is not, and can never be, the studio's server: reserved for
+# documentation or testing (RFC 2606, 6761), multicast DNS (.local), or an IP
+# literal (a laptop on the LAN, a tunnel). Hosts reach here already lower case
+# and dot-separated; IPv6 literals ("[::1]") never get this far, because the
+# host patterns below have no brackets.
+reserved_host() {
+  grep -qE '(^|\.)(invalid|test|example|localhost|local)$|(^|\.)example\.(com|net|org)$|^[0-9]+(\.[0-9]+)*$' <<< "$1"
+}
 
 if /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity" "$PLIST" >/dev/null 2>&1; then
   echo "FAIL: Info.plist contains NSAppTransportSecurity" >&2
   failed=1
 fi
 
-if /usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$PLIST" 2>/dev/null | grep -qE '^ *nailspa$'; then
+# Here-strings, not pipes, into grep -q throughout: under pipefail, grep -q
+# exiting at its first match can SIGPIPE the writer and turn a match into a
+# failed pipeline, which here would pass a leak.
+if grep -qE '^ *nailspa$' <<< "$(/usr/libexec/PlistBuddy -c "Print :CFBundleURLTypes" "$PLIST" 2>/dev/null || true)"; then
   echo "FAIL: Info.plist registers the nailspa URL scheme" >&2
   failed=1
 fi
@@ -77,8 +102,11 @@ if [ ! -f "$APP/PrivacyInfo.xcprivacy" ]; then
 fi
 
 DOMAIN=$(/usr/libexec/PlistBuddy -c "Print :NailSpaAppDomain" "$PLIST" 2>/dev/null || true)
-if ! printf '%s' "$DOMAIN" | grep -qE '^[a-z0-9-]+(\.[a-z0-9-]+)+$'; then
+if ! grep -qE '^[a-z0-9-]+(\.[a-z0-9-]+)+$' <<< "$DOMAIN"; then
   echo "FAIL: Info.plist NailSpaAppDomain is not a host: \"$DOMAIN\" (APP_DOMAIN unset?)" >&2
+  failed=1
+elif reserved_host "$DOMAIN"; then
+  echo "FAIL: Info.plist NailSpaAppDomain is a reserved or local host: \"$DOMAIN\"" >&2
   failed=1
 fi
 
@@ -90,11 +118,41 @@ API_HOST=$(printf '%s' "$API" | sed -nE 's#^https://([a-z0-9-]+(\.[a-z0-9-]+)+)/
 if [ -z "$API_HOST" ]; then
   echo "FAIL: Info.plist NSApiBaseURL is not an https origin: \"$API\" (API_BASE_URL unset?)" >&2
   failed=1
-elif printf '%s' "$API_HOST" | grep -qE '(^|\.)(invalid|test|example|localhost)$'; then
-  echo "FAIL: Info.plist NSApiBaseURL is on a reserved host that never resolves: \"$API\"" >&2
+elif reserved_host "$API_HOST"; then
+  echo "FAIL: Info.plist NSApiBaseURL is on a reserved or local host, not the production server: \"$API\"" >&2
   failed=1
+fi
+
+if [ "$SIGNED" -eq 1 ]; then
+  if ! codesign --verify "$APP" 2>/dev/null; then
+    echo "FAIL: --signed, but $APP has no valid code signature" >&2
+    failed=1
+  else
+    ENT=$(mktemp)
+    trap 'rm -f "$ENT"' EXIT
+    codesign -d --entitlements - --xml "$APP" > "$ENT" 2>/dev/null || true
+    aps=$(/usr/libexec/PlistBuddy -c "Print :aps-environment" "$ENT" 2>/dev/null || true)
+    if [ "$aps" != "production" ]; then
+      echo "FAIL: the signature's aps-environment is \"$aps\", not \"production\"" >&2
+      failed=1
+    fi
+    domains=$(/usr/libexec/PlistBuddy -c "Print :com.apple.developer.associated-domains" "$ENT" 2>/dev/null || true)
+    # The domain is already a checked host ([a-z0-9-.]), so escaping its
+    # dots is all it takes to match it literally.
+    if ! grep -qxE " *applinks:${DOMAIN//./\\.}" <<< "$domains"; then
+      echo "FAIL: the signature's associated domains do not include applinks:$DOMAIN" >&2
+      failed=1
+    fi
+    if [ "$(/usr/libexec/PlistBuddy -c "Print :get-task-allow" "$ENT" 2>/dev/null || true)" = "true" ]; then
+      echo "FAIL: the signature grants get-task-allow: a development signature, not a distribution one" >&2
+      failed=1
+    fi
+  fi
 fi
 
 if [ "$failed" -ne 0 ]; then exit 1; fi
 echo "OK: $APP carries no Debug-only keys, scheme, /api/dev/ strings or persona picker,"
 echo "    and has its app icon, privacy manifest, app domain ($DOMAIN) and API ($API)."
+if [ "$SIGNED" -eq 1 ]; then
+  echo "    Signed with production APNs, applinks:$DOMAIN and no get-task-allow."
+fi
