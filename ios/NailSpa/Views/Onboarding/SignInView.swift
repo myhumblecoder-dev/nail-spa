@@ -17,7 +17,7 @@ struct SignInView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Nail Spa")
+                        Text("Yo Candy Nails")
                             .font(.largeTitle.bold())
                             .foregroundStyle(Theme.ink)
                         Text("Book with Yoyo — by invitation.")

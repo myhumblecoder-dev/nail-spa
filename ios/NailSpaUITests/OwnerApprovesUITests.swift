@@ -84,7 +84,7 @@ final class OwnerApprovesUITests: XCTestCase {
 
         // A push or link for the decided card lands on Requests with the banner (ux §4.10).
         // The banner shows for 4 seconds, and iOS may or may not ask "Open in
-        // Nail Spa?" first, so one loop answers the question if it comes and
+        // “YoCandy”?" first, so one loop answers the question if it comes and
         // looks for the banner meanwhile (UITestApp.open's 3-second wait for
         // the question would use up most of the banner's time).
         app.open(URL(string: "nailspa://owner/requests/req_jamie")!)
