@@ -214,6 +214,23 @@ describe('createBooking', () => {
     expect(db.booking.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dayHold: null }) }))
   })
 
+  // S13.1 (#53), ADR 0023: "Given the persona_demo user books tomorrow, then
+  // dayHold is null … and Yoyo gets no push." The owner alert is asked for
+  // with the demo client's id, which is what notify() skips on (notify.test.ts
+  // › "skips owner alerts about the demo account"); bookingService.db.test.ts
+  // runs the whole scenario against Postgres.
+  it('persona_demo booking tomorrow holds no day, and its owner alert names the demo client so notify skips it', async () => {
+    db.user.findUniqueOrThrow.mockResolvedValue({ ...kara, id: 'persona_demo', name: 'App Review', isDemo: true } as never)
+    const result = await createBooking('persona_demo', { serviceId: 'svc_gel', date: TOMORROW, startMinute: 630 })
+
+    expect(result).toMatchObject({ ok: true, booking: { date: TOMORROW } })
+    expect(db.booking.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ date: TOMORROW, status: 'BOOKED', dayHold: null }) })
+    )
+    expect(notifyOwner).toHaveBeenCalledTimes(1)
+    expect(notifyOwner).toHaveBeenCalledWith('owner_new_booking', expect.objectContaining({ data: expect.objectContaining({ clientId: 'persona_demo' }) }))
+  })
+
   it('maps a lost race on dayHold (P2002) to 409 day_taken, and sends nothing', async () => {
     db.$transaction.mockRejectedValue(p2002())
     expect(await book()).toEqual({

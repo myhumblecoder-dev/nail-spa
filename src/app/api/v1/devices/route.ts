@@ -14,7 +14,7 @@ const UnregisterBody = z.object({ token: Token })
 
 function invalid() {
   return Response.json(
-    { error: 'invalid_device', message: 'Notifications could not be set up on this phone.' },
+    { error: 'invalid_device', message: 'Notifications could not be set up on this iPhone.' },
     { status: 400, headers: NO_STORE }
   )
 }

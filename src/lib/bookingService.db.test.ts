@@ -10,7 +10,7 @@
  *   (ADR 0005).
  *
  * The database is shared with other work: this file creates its own clients
- * (ids prefixed per run, no phone, so nothing is texted), books only days that
+ * (ids prefixed per run, with no devices, so nothing is pushed to them), books only days that
  * are free, and removes exactly what it made. Needs `pnpm db:seed` (services,
  * settings).
  */
@@ -31,10 +31,14 @@ const { getSettings } = await import('@/lib/settings')
 const { todayInStudio } = await import('@/lib/studioTime')
 const { addDays } = await import('@/lib/booking')
 const { createBooking, changeBooking } = await import('@/lib/bookingService')
+const { ownerCalendar } = await import('@/lib/ownerCalendar')
+const { noticeKey } = await import('@/lib/notices')
 
 const RUN = `dbtest-${process.pid}-${Date.now()}`
 const CLIENTS = 6
 const clientIds = Array.from({ length: CLIENTS }, (_, i) => `${RUN}-c${i}`)
+const DEMO = `${RUN}-demo`
+const OWNER_DEVICE = `${RUN}-owner-device`
 
 let freeDays: string[] = []
 let maxUpcoming = 1
@@ -63,7 +67,7 @@ beforeAll(async () => {
   const settings = await getSettings()
   maxUpcoming = settings.maxUpcoming
   startMinute = settings.dayStartMinute
-  freeDays = await findFreeDays(Math.max(6, maxUpcoming + 3))
+  freeDays = await findFreeDays(Math.max(7, maxUpcoming + 3))
 
   await prisma.user.createMany({
     data: clientIds.map((id, i) => ({
@@ -76,11 +80,23 @@ beforeAll(async () => {
       termsAcceptedAt: new Date(),
     })),
   })
+  await prisma.user.create({
+    data: {
+      id: DEMO,
+      name: 'App Review',
+      role: 'CLIENT',
+      status: 'ACTIVE',
+      depth: 1,
+      isDemo: true,
+      termsVersion: settings.termsVersion,
+      termsAcceptedAt: new Date(),
+    },
+  })
 })
 
 /**
  * Deletes bookings this file made, and first every Notice row that names them
- * (confirmations, owner pushes, change/cancel/paused texts), so a run leaves
+ * (confirmations, owner pushes, change/cancel/paused notices), so a run leaves
  * nothing behind in the shared ledger.
  */
 async function removeBookings(where: { id?: string; clientId?: string | { in: string[] }; date?: string }) {
@@ -93,8 +109,10 @@ async function removeBookings(where: { id?: string; clientId?: string | { in: st
 }
 
 afterAll(async () => {
-  await removeBookings({ clientId: { in: clientIds } })
-  await prisma.user.deleteMany({ where: { id: { in: clientIds } } })
+  await removeBookings({ clientId: { in: [...clientIds, DEMO] } })
+  await prisma.deviceToken.deleteMany({ where: { token: OWNER_DEVICE } })
+  // Messages (the demo's record lines) and devices cascade with the user.
+  await prisma.user.deleteMany({ where: { id: { in: [...clientIds, DEMO] } } })
   await prisma.$disconnect()
 })
 
@@ -166,5 +184,41 @@ describe('changeBooking (Postgres)', () => {
     expect(await prisma.booking.count({ where: { dayHold: target } })).toBe(1)
     const held = await prisma.booking.findMany({ where: { id: { in: [bc.booking.id, bd.booking.id] } }, select: { dayHold: true } })
     expect(held.map((h) => h.dayHold).sort()).toEqual([target, results[0].ok ? dayD : dayC].sort())
+  })
+})
+
+// S13.1 (#53), ADR 0023: "Given the persona_demo user books tomorrow, then
+// dayHold is null, Yoyo's calendar does not list it, and Yoyo gets no push."
+// Run through the real booking, calendar and notify code. The day is a free
+// one rather than tomorrow, which the seed may hold; nothing in the rule
+// depends on which day it is.
+describe('the App Review demo account (Postgres)', () => {
+  it("takes no day: no dayHold, not on Yoyo's calendar, no push to Yoyo, and a real client can still book that day", async () => {
+    const owner = await prisma.user.findFirst({ where: { role: 'OWNER' }, select: { id: true } })
+    if (!owner) throw new Error('no owner: run `pnpm db:seed` first')
+    // Give Yoyo a device, so "no push" means the alert was skipped, not that
+    // there was nowhere to send it.
+    await prisma.deviceToken.create({ data: { token: OWNER_DEVICE, userId: owner.id, apnsEnv: 'sandbox' } })
+    const day = freeDays[6]
+
+    const demo = await book(DEMO, day)
+    if (!demo.ok) throw new Error(`demo booking refused: ${demo.error}`)
+    expect(await prisma.booking.findUniqueOrThrow({ where: { id: demo.booking.id } })).toMatchObject({
+      date: day,
+      status: 'BOOKED',
+      dayHold: null,
+    })
+    expect((await ownerCalendar(day, day)).days).toEqual([{ date: day, closed: false }])
+    expect(await prisma.notice.findUnique({ where: { key: noticeKey.ownerNewBooking(demo.booking.id) } })).toBeNull()
+
+    // The control: a real client's booking of the same day is allowed, holds
+    // it, is on the calendar, and does push Yoyo.
+    const real = await book(clientIds[5], day)
+    if (!real.ok) throw new Error(`real booking refused: ${real.error}`)
+    expect(await prisma.booking.count({ where: { dayHold: day } })).toBe(1)
+    expect((await ownerCalendar(day, day)).days[0].booking).toMatchObject({ id: real.booking.id })
+    expect(await prisma.notice.findUnique({ where: { key: noticeKey.ownerNewBooking(real.booking.id) } })).toMatchObject({
+      channel: 'push',
+    })
   })
 })

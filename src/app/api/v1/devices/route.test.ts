@@ -81,6 +81,16 @@ describe('POST /api/v1/devices', () => {
     expect(mockRegister).not.toHaveBeenCalled()
   })
 
+  // #180: the app is iPhone-only and there are no phone numbers (ADR 0110),
+  // so the words say iPhone, as every other page and line does.
+  it('says the iPhone, not "this phone", in its message', async () => {
+    const res = await call(POST, 'POST', { apnsEnv: 'sandbox' })
+    await expect(res.json()).resolves.toEqual({
+      error: 'invalid_device',
+      message: 'Notifications could not be set up on this iPhone.',
+    })
+  })
+
   it('is 401 signed_out without a session, and registers nothing', async () => {
     mockAuth.mockResolvedValue(null)
 
