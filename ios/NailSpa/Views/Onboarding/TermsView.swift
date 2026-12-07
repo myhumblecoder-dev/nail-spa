@@ -73,6 +73,7 @@ struct TermsView: View {
                 }
                 .padding(Theme.gutter)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .task { await model.load() }
         // A refusal about the name puts the keyboard back in its field.

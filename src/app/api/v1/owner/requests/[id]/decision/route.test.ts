@@ -70,7 +70,6 @@ describe('POST /api/v1/owner/requests/[id]/decision', () => {
 
   it.each([
     [404, 'not_found'],
-    [409, 'not_ready'],
     [409, 'already_decided'],
     [409, 'requester_unavailable'],
   ] as const)('a refusal passes through: %i %s', async (status, error) => {

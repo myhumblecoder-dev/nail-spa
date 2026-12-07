@@ -33,6 +33,7 @@ struct ClientsListView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .background(Theme.bg)
         .refreshable { await reload() }
         // A new search waits for typing to pause, so each keystroke isn't a

@@ -2,13 +2,26 @@ import { Prisma, type User } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '@/lib/db'
 import { getSettings } from '@/lib/settings'
-import { admissionStage, isBlocked, nameTokens, phraseMatches, REQUEST_DEPTH, type Stage } from '@/lib/membership'
+import {
+  admissionStage,
+  canWithdrawRequest,
+  DECIDABLE_STATUSES,
+  isBlocked,
+  isDecidable,
+  JOIN_REQUEST_CAP,
+  nameTokens,
+  PENDING_REQUEST_STATUSES,
+  phraseMatches,
+  REQUEST_DEPTH,
+  type RequestStatus,
+  type Stage,
+} from '@/lib/membership'
 import { candidatesFor, findBlocked } from '@/lib/blocklist'
 import { hit, JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
 import { matchName } from '@/lib/nameMatch'
 import { notify } from '@/lib/notify'
 import { personName } from '@/lib/personName'
-import { lockLiveUser } from '@/lib/liveUser'
+import { lockLiveUser, lockLiveUserForWrite } from '@/lib/liveUser'
 import {
   CONFIRMATION_SELECT,
   confirmationDto,
@@ -33,13 +46,14 @@ import {
 import { emptyTally, noticeKey, owedKeys, tally, type NoticeTally } from '@/lib/notices'
 
 // Door 2: the secret phrase and two members who know the requester (PRD §4.3,
-// architecture §5.4, ADRs 0003, 0037, 0048, 0087).
+// architecture §5.4, ADRs 0003, 0037, 0048, 0087, 0119).
 //
 // Nothing here may tell the caller whether the phrase was right, a name
 // matched, the identity is blocked or the IP is over its limit. Every
 // needs_door submission therefore makes the same queries in the same order
 // and writes one request; only its status and the confirmations' memberIds
-// differ. A wrong phrase, a block or the rate limit makes it FILTERED: no
+// differ. A wrong phrase, a block, the rate limit or a request past the
+// account's cap (JOIN_REQUEST_CAP, ADR 0119) makes it FILTERED: no
 // member is attached, nobody is asked, Yoyo never sees it, and the cron
 // declines it at the same deadline as a real request. Member asks are sent
 // after the response (route.ts, `after`), so a send's latency is not a tell.
@@ -106,8 +120,10 @@ function isRequesterTaken(error: unknown) {
 
 /**
  * Stores the request and returns the member asks to send. A caller not at
- * needs_door (including one who already has a request: one per account, ever)
- * gets its stage back and nothing is written or counted.
+ * needs_door (including one who already has a request: one at a time) gets
+ * its stage back and nothing is written or counted. Each stored request is
+ * counted on the account (`joinRequestCount`), and one past JOIN_REQUEST_CAP
+ * is FILTERED like a wrong phrase (ADR 0119).
  */
 export async function submitJoinRequest(
   user: Requester,
@@ -152,19 +168,28 @@ export async function submitJoinRequest(
 
   try {
     // A deleted requester (a deletion that committed while this ran) stores
-    // nothing: their request would outlive the wipe (lockLiveUser).
+    // nothing: their request would outlive the wipe (lockLiveUserForWrite).
+    // The count is in the same transaction, so a double tap that loses on
+    // requesterId rolls its count back with it.
     const request = await prisma.$transaction(async (tx) => {
-      if (!(await lockLiveUser(tx, user.id))) return null
+      if (!(await lockLiveUserForWrite(tx, user.id))) return null
+      const { joinRequestCount } = await tx.user.update({
+        where: { id: user.id },
+        data: { joinRequestCount: { increment: 1 } },
+        select: { joinRequestCount: true },
+      })
+      // Past the cap: stored and answered like any other, so the cap is no tell.
+      const asFiltered = filtered || joinRequestCount > JOIN_REQUEST_CAP
       return tx.joinRequest.create({
         data: {
           requesterId: user.id,
-          status: filtered ? 'FILTERED' : 'CONFIRMING',
+          status: asFiltered ? 'FILTERED' : 'CONFIRMING',
           nameGiven: body.name,
           phraseOk,
           createdAt: now,
           // Stored, so changing the setting never moves a live request (membership.requestStage).
           deadlineAt: new Date(now.getTime() + settings.requestTimeoutHours * HOUR),
-          confirmations: { create: confirmationRows(body.knownMembers, memberIds, filtered, now) },
+          confirmations: { create: confirmationRows(body.knownMembers, memberIds, asFiltered, now) },
         },
         select: { id: true, confirmations: { select: { id: true, memberId: true } } },
       })
@@ -179,6 +204,74 @@ export async function submitJoinRequest(
     if (isRequesterTaken(error)) return { stage: 'request_pending', asks: [] }
     throw error
   }
+}
+
+// ---- Withdrawing a pending request (ADR 0119) ------------------------------------------
+//
+// A requester who named the wrong people can take the request back and send a
+// corrected one. Every pending status (CONFIRMING, WITH_OWNER, FILTERED) is
+// withdrawn by the same queries with the same answer, so a withdraw says
+// nothing about the phrase (ADR 0037). Deleting the row cascades its
+// confirmations: a member's open ask disappears from her list and its push
+// opens the existing not_found, and Yoyo's card, if she had one, is gone the
+// same way (its push route answers 404, as for a request an invite admitted).
+
+export type WithdrawResult =
+  | { ok: true; stage: 'needs_door' }
+  | { ok: false; status: 409; error: 'request_limit'; message: string }
+  | { ok: false; status: 409; error: 'not_pending'; stage: Stage; message: string }
+  | { ok: false; status: 401; error: 'signed_out' }
+
+const REQUEST_LIMIT: WithdrawResult = {
+  ok: false,
+  status: 409,
+  error: 'request_limit',
+  message: "You've sent as many requests as you can. This one stays with the studio.",
+}
+
+const notPending = (stage: Stage): WithdrawResult => ({
+  ok: false,
+  status: 409,
+  error: 'not_pending',
+  stage,
+  message: "There's no request to take back.",
+})
+
+/**
+ * Deletes the caller's pending request, under the user row's write lock so a
+ * resend, a double tap or an account deletion serialise with it. Refused at
+ * the cap (`request_limit`), and at any stage but request_pending
+ * (`not_pending`: a decline is final). Nothing left to withdraw (a double
+ * tap) is the same success. A decision that lands first wins: the delete is
+ * conditional on a pending status, and the answer then says where they are.
+ */
+export async function withdrawJoinRequest(userId: string): Promise<WithdrawResult> {
+  const settings = await getSettings()
+  return prisma.$transaction(async (tx) => {
+    if (!(await lockLiveUserForWrite(tx, userId))) return { ok: false, status: 401, error: 'signed_out' } as const
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { status: true, termsVersion: true, joinRequestCount: true, joinRequest: { select: { status: true } } },
+    })
+    if (!user) return { ok: false, status: 401, error: 'signed_out' } as const
+
+    const stage = admissionStage(user, user.joinRequest, settings.termsVersion)
+    if (stage === 'needs_door') return { ok: true, stage }
+    if (stage !== 'request_pending') return notPending(stage)
+    if (!canWithdrawRequest(stage, user.joinRequestCount)) return REQUEST_LIMIT
+
+    const { count } = await tx.joinRequest.deleteMany({
+      where: { requesterId: userId, status: { in: [...PENDING_REQUEST_STATUSES] } },
+    })
+    if (count === 0) {
+      // Decided (or declined at its deadline) since it was read.
+      const fresh = await tx.joinRequest.findUnique({ where: { requesterId: userId }, select: { status: true } })
+      return notPending(admissionStage(user, fresh, settings.termsVersion))
+    }
+    // A request sent before the count existed: count it, so the cap holds.
+    await tx.user.updateMany({ where: { id: userId, joinRequestCount: 0 }, data: { joinRequestCount: 1 } })
+    return { ok: true, stage: 'needs_door' }
+  })
 }
 
 /**
@@ -321,8 +414,9 @@ export async function maybeHandToOwner(
 
 // ---- Yoyo's requests and decisions (S7.4, ux §4.6, ADRs 0003, 0070, 0097) ------------
 //
-// Only Yoyo decides, and only a request that is WITH_OWNER. FILTERED requests
-// never reach her (ADR 0003): not in a list, a count or a detail, and the
+// Only Yoyo decides: a request WITH_OWNER, or one still CONFIRMING (ADR 0119:
+// she need not wait out the deadline). FILTERED requests never reach her
+// (ADR 0003, 0037): not in a list, a count, a detail or a decision, and the
 // cron's FILTERED → DECLINED leaves decidedAt null, which is what keeps those
 // out of her Decided list too. decidedAt is set by her decision and nothing else.
 
@@ -444,17 +538,11 @@ export function firstYes(confirmations: Answered[]): string | null {
 
 export type DecisionRefusal =
   | { ok: false; status: 404; error: 'not_found'; message: string }
-  | { ok: false; status: 409; error: 'not_ready' | 'already_decided' | 'requester_unavailable'; message: string }
+  | { ok: false; status: 409; error: 'already_decided' | 'requester_unavailable'; message: string }
 
 export type DecisionResult = { ok: true; request: OwnerRequestDto } | DecisionRefusal
 
 const NOT_FOUND: DecisionRefusal = { ok: false, status: 404, error: 'not_found', message: "We couldn't find that request." }
-const NOT_READY: DecisionRefusal = {
-  ok: false,
-  status: 409,
-  error: 'not_ready',
-  message: 'This request is still waiting on the people they named.',
-}
 const ALREADY_DECIDED: DecisionRefusal = {
   ok: false,
   status: 409,
@@ -468,14 +556,11 @@ const REQUESTER_UNAVAILABLE: DecisionRefusal = {
   message: "This person can't join through this request any more.",
 }
 
-/** Why a request cannot be decided, or null when it can (WITH_OWNER). */
-function refusalFor(row: { status: OwnerRequestRow['status']; decidedAt: Date | null } | null): DecisionRefusal | null {
+/** Why a request cannot be decided, or null when it can (CONFIRMING or WITH_OWNER). */
+function refusalFor(row: { status: RequestStatus; decidedAt: Date | null } | null): DecisionRefusal | null {
   if (!row) return NOT_FOUND
+  if (isDecidable(row.status)) return null
   switch (row.status) {
-    case 'WITH_OWNER':
-      return null
-    case 'CONFIRMING':
-      return NOT_READY
     case 'APPROVED':
     case 'DECLINED':
       // Declined with no decidedAt: a FILTERED request the deadline declined. Not hers to see.
@@ -505,13 +590,21 @@ class NotDecided extends Error {
 }
 
 /**
- * Yoyo's decision (ADRs 0003, 0070, 0090, 0097). Only from WITH_OWNER, by a
- * conditional update, so a double tap or two devices give one decision and
- * one notice.
+ * Yoyo's decision (ADRs 0003, 0070, 0090, 0097, 0119). From WITH_OWNER, or
+ * early from CONFIRMING, by a conditional update, so a double tap or two
+ * devices give one decision and one notice.
+ *
+ * An early decision ends the confirming stage for good: members' open asks
+ * stop counting (they are live only while CONFIRMING, so an answer is
+ * `closed`, the list drops them and the cron resends none), the hand-over and
+ * the deadline cron move only CONFIRMING requests, and the card is built only
+ * for WITH_OWNER, so nothing later cards Yoyo, declines or notifies about it.
+ * Its facts stay computed from the rows, and its summary null: the template's
+ * "didn't answer by the deadline" would not be true.
  *
  * Approve is one transaction that admits the requester only while they are
- * still PENDING, then moves the request WITH_OWNER → APPROVED; if either
- * touches no row, both roll back. The user row is written first, the same
+ * still PENDING, then moves the request (CONFIRMING or WITH_OWNER) →
+ * APPROVED; if either touches no row, both roll back. The user row is written first, the same
  * order as an invite redeem (user, then request), so the two serialise on the
  * user row instead of deadlocking. An invite that admitted the requester first
  * has deleted the request (ADR 0090): the approve then finds nothing and
@@ -543,7 +636,7 @@ export async function decideRequest(id: string, decision: Decision, now: Date): 
         })
         if (admitted.count === 0) throw new NotDecided(true)
         const decided = await tx.joinRequest.updateMany({
-          where: { id, status: 'WITH_OWNER' },
+          where: { id, status: { in: [...DECIDABLE_STATUSES] } },
           data: { status: 'APPROVED', decidedAt: now },
         })
         if (decided.count === 0) throw new NotDecided(false)
@@ -556,7 +649,7 @@ export async function decideRequest(id: string, decision: Decision, now: Date): 
     }
   } else {
     const { count } = await prisma.joinRequest.updateMany({
-      where: { id, status: 'WITH_OWNER' },
+      where: { id, status: { in: [...DECIDABLE_STATUSES] } },
       data: { status: 'DECLINED', decidedAt: now },
     })
     if (count === 0) {

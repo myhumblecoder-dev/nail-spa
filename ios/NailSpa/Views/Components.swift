@@ -101,3 +101,32 @@ struct TabPlaceholder: View {
         .navigationTitle(title)
     }
 }
+
+// MARK: - Putting the keyboard away (#196)
+//
+// Every screen that scrolls lets a drag put the keyboard away
+// (`.scrollDismissesKeyboard(.interactively)`). A screen with a field whose
+// own keys can't close the keyboard (a multi-line field, where return is a
+// new line, or a number pad, which has no return) also gets Done above the
+// keyboard, where a drag is a gesture people have to know about. The thread
+// is the exception: there, as in Messages, a drag or a tap on the messages
+// does it, and the composer keeps all its room.
+
+extension View {
+    /// Done above the keyboard, for whichever field on this screen has it.
+    /// Put it on the screen (its Form or ScrollView), not on a field: one
+    /// per field would show two Dones on a screen with two such fields.
+    func keyboardDoneButton() -> some View {
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") {
+                    // Whichever field is first responder; no screen has to
+                    // thread a focus binding to every field it shows.
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                }
+                .accessibilityIdentifier("keyboard.done")
+            }
+        }
+    }
+}

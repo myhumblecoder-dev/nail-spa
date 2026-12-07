@@ -5,6 +5,10 @@ import SwiftUI
 /// and the counter shows near the limit.
 struct Composer: View {
     @Binding var text: String
+    /// The thread's, so a drag or a tap on the messages can put the
+    /// keyboard away (#196). Send leaves it alone: the field keeps the
+    /// keyboard for the next message, as in Messages.
+    var focus: FocusState<Bool>.Binding
     let placeholder: String
     let onSend: (String) -> Void
 
@@ -15,6 +19,7 @@ struct Composer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(placeholder, text: $text, axis: .vertical)
                     .lineLimit(1...5)
+                    .focused(focus)
                     .padding(.vertical, 10)
                     .padding(.horizontal, 14)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))

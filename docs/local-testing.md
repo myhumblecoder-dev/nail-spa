@@ -294,12 +294,32 @@ H="authorization: Bearer $(signin persona_owner)"
 curl -s localhost:3000/api/v1/owner/requests -H "$H" | jq                  # the seeded WITH_OWNER card (Jamie)
 curl -s "localhost:3000/api/v1/owner/requests?status=confirming" -H "$H" | jq  # Priya, read-only
 curl -s -X POST localhost:3000/api/v1/owner/requests/req_priya/decision -H "$H" \
-  -H 'content-type: application/json' -d '{"decision":"approve"}'          # 409 not_ready until Kara answers
-# As Kara: POST /api/v1/confirmations/conf_priya_kara {"answer":"YES"}; then approve again → 200,
+  -H 'content-type: application/json' -d '{"decision":"approve"}'          # 200 even before Kara answers (ADR 0119)
+# Or let Kara vouch first: POST /api/v1/confirmations/conf_priya_kara {"answer":"YES"}; then approve → 200,
 # Priya's /me stage is "active". She has no device, so the welcome notice
 # (request-approved:req_priya) is only its line in her thread: GET /api/v1/messages as
 # Priya shows "Welcome! You can book your first visit now." with "system": true.
 ```
+
+**Withdraw and send again** (ADR 0119) — as Nina at `needs_door`, send a
+request naming people who aren't members, then take it back and send a
+corrected one:
+
+```bash
+N="authorization: Bearer $(signin persona_newcomer)"
+curl -s -X POST localhost:3000/api/v1/terms/accept -H "$N" -H 'content-type: application/json' -d '{"version":1}' | jq .stage
+curl -s -X POST localhost:3000/api/v1/join-request -H "$N" -H 'content-type: application/json' \
+  -d '{"phrase":"babycakes","name":"Nina Park","knownMembers":["Zed Quorn","Bix Talloway"]}'   # 202 request_pending
+curl -s localhost:3000/api/v1/me -H "$N" | jq .canWithdrawRequest                          # true
+curl -s -X DELETE localhost:3000/api/v1/join-request -H "$N"                                # {"stage":"needs_door"}
+curl -s -X POST localhost:3000/api/v1/join-request -H "$N" -H 'content-type: application/json' \
+  -d '{"phrase":"babycakes","name":"Nina Park","knownMembers":["Kara Lee","Mia Chen"]}'     # 202; Kara and Mia asked (outbox)
+```
+
+A wrong phrase withdraws with the same answer. After the third request the
+withdraw is `409 request_limit` and `canWithdrawRequest` is false. As Yoyo, the
+Confirming list's cards carry `canDecide: true`: decline one early and Kara's
+vouch card for it disappears.
 
 **Booking** — Kara already has her one upcoming visit (one at a time), so
 either Change it from Visit, or cancel it and book again (`pnpm db:reset`

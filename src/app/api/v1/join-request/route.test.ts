@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { after } from 'next/server'
-import { POST } from './route'
+import { DELETE, POST } from './route'
 import { prisma } from '@/lib/db'
-import { lockLiveUser } from '@/lib/liveUser'
+import { lockLiveUserForWrite } from '@/lib/liveUser'
 import { authenticate } from '@/lib/apiAuth'
 import { now } from '@/lib/clock'
 import { notify } from '@/lib/notify'
@@ -14,15 +14,15 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     $transaction: vi.fn(),
     settings: { upsert: vi.fn() },
-    joinRequest: { findUnique: vi.fn(), create: vi.fn() },
-    user: { findMany: vi.fn() },
+    joinRequest: { findUnique: vi.fn(), create: vi.fn(), deleteMany: vi.fn() },
+    user: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     account: { findMany: vi.fn() },
     blockedIdentity: { findMany: vi.fn() },
     rateLimit: { upsert: vi.fn() },
   },
 }))
 // The share-locked liveness check is proven on Postgres (src/lib/deletion.db.test.ts).
-vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn(), lockLiveUserForWrite: vi.fn() }))
 vi.mock('@/lib/apiAuth', () => ({ authenticate: vi.fn() }))
 vi.mock('@/lib/clock', () => ({ now: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
@@ -50,7 +50,8 @@ let deferred: (() => unknown)[] = []
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
-  vi.mocked(lockLiveUser).mockResolvedValue(true)
+  vi.mocked(lockLiveUserForWrite).mockResolvedValue(true)
+  mockPrisma.user.update.mockResolvedValue({ joinRequestCount: 1 } as never)
   vi.stubEnv('IDENTITY_HMAC_KEY', 'test-identity-key')
   rateCount = 1
   deferred = []
@@ -245,5 +246,84 @@ describe('POST /api/v1/join-request', () => {
 
   it('is never cached', async () => {
     expect((await post(RIGHT)).headers.get('cache-control')).toBe('private, no-store')
+  })
+})
+
+describe('DELETE /api/v1/join-request (ADR 0119)', () => {
+  function del(headers: Record<string, string> = {}) {
+    return DELETE(
+      new Request('http://localhost:3000/api/v1/join-request', {
+        method: 'DELETE',
+        headers: { authorization: 'Bearer tok', ...headers },
+      }),
+    )
+  }
+
+  const pendingRow = (status: string | null, joinRequestCount = 1) => ({
+    status: 'PENDING',
+    termsVersion: 1,
+    joinRequestCount,
+    joinRequest: status ? { status } : null,
+  })
+
+  beforeEach(() => {
+    mockPrisma.user.findUnique.mockResolvedValue(pendingRow('CONFIRMING') as never)
+    mockPrisma.joinRequest.deleteMany.mockResolvedValue({ count: 1 } as never)
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 0 } as never)
+  })
+
+  it('withdraws a pending request: 200 {stage: "needs_door"}, never cached', async () => {
+    const res = await del()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ stage: 'needs_door' })
+    expect(res.headers.get('cache-control')).toBe('private, no-store')
+    expect(mockPrisma.joinRequest.deleteMany).toHaveBeenCalledWith({
+      where: { requesterId: nina.id, status: { in: ['CONFIRMING', 'WITH_OWNER', 'FILTERED'] } },
+    })
+  })
+
+  it('CONFIRMING, WITH_OWNER and FILTERED answer byte-for-byte the same (ADR 0037)', async () => {
+    const seen: Awaited<ReturnType<typeof snapshot>>[] = []
+    for (const status of ['CONFIRMING', 'WITH_OWNER', 'FILTERED']) {
+      mockPrisma.user.findUnique.mockResolvedValue(pendingRow(status) as never)
+      seen.push(await snapshot(await del()))
+    }
+    expect(seen[0].body).toBe('{"stage":"needs_door"}')
+    expect(seen[1]).toEqual(seen[0])
+    expect(seen[2]).toEqual(seen[0])
+  })
+
+  it('at the cap the refusal is the same for all three too, and nothing is deleted', async () => {
+    const seen: Awaited<ReturnType<typeof snapshot>>[] = []
+    for (const status of ['CONFIRMING', 'WITH_OWNER', 'FILTERED']) {
+      mockPrisma.user.findUnique.mockResolvedValue(pendingRow(status, 3) as never)
+      seen.push(await snapshot(await del()))
+    }
+    expect(seen[0].status).toBe(409)
+    expect(JSON.parse(seen[0].body)).toEqual({ error: 'request_limit', message: expect.any(String) })
+    expect(seen[1]).toEqual(seen[0])
+    expect(seen[2]).toEqual(seen[0])
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('a declined request is final: 409 not_pending with the stage', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(pendingRow('DECLINED') as never)
+    const res = await del()
+    expect(res.status).toBe(409)
+    expect(await res.json()).toEqual({ error: 'not_pending', stage: 'request_declined', message: expect.any(String) })
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('401 when signed out', async () => {
+    mockAuthenticate.mockResolvedValue(null)
+    expect((await del()).status).toBe(401)
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('401 signed_out for an account deleted while the call was in flight', async () => {
+    vi.mocked(lockLiveUserForWrite).mockResolvedValue(false)
+    const res = await del()
+    expect(res.status).toBe(401)
+    expect(await res.json()).toEqual({ error: 'signed_out' })
   })
 })

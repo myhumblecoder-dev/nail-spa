@@ -50,6 +50,9 @@ struct ServiceEditView: View {
                 }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        // The price's number pad has no return key.
+        .keyboardDoneButton()
         .navigationTitle(service == nil ? "New service" : "Edit service")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -1,6 +1,6 @@
 # 0037. No enumeration anywhere
 
-- Status: Accepted; `phone/start` removed and the address route added, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md)
+- Status: Accepted; `phone/start` removed and the address route added, amended by [0110](0110-iphone-only-apple-sign-in-no-phone-no-sms.md); a pending request may be withdrawn (the same answer for a filtered one) up to three requests per account, and an early decision is an accepted signal, amended by [0119](0119-early-request-decisions-withdraw-and-request-cap.md)
 - Date: 2026-11-30
 - Deciders: Owner (BotGuild AI LLC), orchestrator
 - Related: [architecture §8.2](../architecture.md#82-no-enumeration-anywhere), [architecture §5.4](../architecture.md#54-join-requests), [0003](0003-secret-phrase-request-door.md), [0069](0069-identical-neutral-responses.md)
