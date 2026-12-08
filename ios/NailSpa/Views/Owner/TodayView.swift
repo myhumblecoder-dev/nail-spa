@@ -43,6 +43,11 @@ struct TodayView: View {
             .font(.headline)
             .foregroundStyle(Theme.secondary)
 
+        // Above everything: while it shows, her open days are only open to her.
+        if let issue = today.menuIssue {
+            MenuIssueCard(issue: issue)
+        }
+
         OwnerSection(title: "Today's client") {
             if let booking = today.booking {
                 OwnerBookingCard(booking: booking, today: today.date, notesCount: today.notesCount) { _ in

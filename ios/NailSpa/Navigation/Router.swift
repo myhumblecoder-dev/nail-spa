@@ -257,6 +257,13 @@ final class Router {
         apply(.owner(.people, []))
     }
 
+    /// The menu prompt on Today or Calendar (#197): that Settings page on
+    /// the Settings tab, so Back leads to Settings and the fix is where she
+    /// would look for it next time.
+    func showSettings(_ page: SettingsPage) {
+        apply(.owner(.settings, [.settings(page)]))
+    }
+
     /// After she approves or declines, the card moves to Decided (ux §4.6).
     func requestDecided() {
         requestsFilter = .decided

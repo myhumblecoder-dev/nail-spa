@@ -36,6 +36,21 @@ struct OwnerDay: Decodable, Equatable, Identifiable {
 
 struct OwnerCalendarReply: Decodable {
     let days: [OwnerDay]
+    var menuIssue: MenuIssue? = nil
+}
+
+/// Why no client can book anything, whatever the calendar shows (ADR 0120,
+/// #197): on `owner/today` and `owner/calendar`, nil when clients can book.
+/// A reason this build doesn't know decodes as `.unknown` and still gets a
+/// prompt, so a newer server never fails the screen.
+enum MenuIssue: String, Decodable, Equatable {
+    case noServices = "no_services"
+    case noneFitHours = "none_fit_hours"
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        self = MenuIssue(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
 }
 
 /// A visit that has happened and isn't paid ("Needs you").
@@ -63,6 +78,7 @@ struct OwnerToday: Decodable, Equatable {
     var booking: OwnerBooking? = nil
     let notesCount: Int
     let needsYou: NeedsYou
+    var menuIssue: MenuIssue? = nil
 
     var day: OwnerDay { OwnerDay(date: date, closed: closed, closedNote: closedNote, booking: booking) }
 }

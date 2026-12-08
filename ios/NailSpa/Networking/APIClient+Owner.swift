@@ -9,8 +9,12 @@ extension APIClient {
 
     /// Every date from `from` through `to` (at most 92 days, server rule).
     func ownerCalendar(from: String, to: String) async throws -> [OwnerDay] {
-        let reply: OwnerCalendarReply = try await send("/api/v1/owner/calendar?from=\(from)&to=\(to)")
-        return reply.days
+        try await ownerCalendarReply(from: from, to: to).days
+    }
+
+    /// The days and `menuIssue`, for the Calendar tab's prompt (#197).
+    func ownerCalendarReply(from: String, to: String) async throws -> OwnerCalendarReply {
+        try await send("/api/v1/owner/calendar?from=\(from)&to=\(to)")
     }
 
     /// Repeating what a visit already is answers 200 and changes nothing

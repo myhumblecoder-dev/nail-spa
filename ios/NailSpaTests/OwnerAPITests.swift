@@ -83,6 +83,34 @@ final class OwnerAPITests: XCTestCase {
         XCTAssertNil(days[2].booking)
     }
 
+    /// `menuIssue` (ADR 0120, #197): why no client can book, on Today and
+    /// the calendar. Null, missing (an older server) or a value this build
+    /// doesn't know must all decode.
+    func testTodayDecodesMenuIssue() throws {
+        func today(_ menuIssue: String?) throws -> OwnerToday {
+            let field = menuIssue.map { #","menuIssue":\#($0)"# } ?? ""
+            let json = #"{"date":"2026-12-04","closed":false,"notesCount":0,"needsYou":{"requests":0,"unpaid":[],"unreadThreads":0}\#(field)}"#
+            return try JSONDecoder.api.decode(OwnerToday.self, from: Data(json.utf8))
+        }
+        XCTAssertEqual(try today(#""no_services""#).menuIssue, .noServices)
+        XCTAssertEqual(try today(#""none_fit_hours""#).menuIssue, .noneFitHours)
+        XCTAssertEqual(try today(#""menu_on_fire""#).menuIssue, .unknown)
+        XCTAssertNil(try today("null").menuIssue)
+        XCTAssertNil(try today(nil).menuIssue)
+    }
+
+    func testCalendarReplyDecodesMenuIssue() async throws {
+        respond(200, #"{"days":[{"date":"2026-12-07","closed":false}],"menuIssue":"no_services"}"#)
+        let reply = try await client.ownerCalendarReply(from: "2026-12-01", to: "2026-12-31")
+        XCTAssertEqual(reply.menuIssue, .noServices)
+        XCTAssertEqual(reply.days, [OwnerDay(date: "2026-12-07", closed: false)])
+        XCTAssertEqual(lastRequest?.url?.absoluteString, "http://localhost:3000/api/v1/owner/calendar?from=2026-12-01&to=2026-12-31")
+
+        respond(200, #"{"days":[]}"#)
+        let older = try await client.ownerCalendarReply(from: "2026-12-01", to: "2026-12-31")
+        XCTAssertNil(older.menuIssue)
+    }
+
     /// A status added server-side must not make the calendar undecodable.
     func testAnUnknownBookingStatusDecodesAsUnknown() throws {
         let json = karaJSON.replacingOccurrences(of: "\"BOOKED\"", with: "\"SOMETHING_NEW\"")

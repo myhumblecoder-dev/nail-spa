@@ -431,7 +431,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Screen | Loading | Empty | Error | Blocked / paused |
 |---|---|---|---|---|
 | My appointment | Skeleton card | "No visit booked." + **Book a visit** | "Couldn't load your visit. Pull to refresh." | Paused: "Booking is paused on your account. Message Yoyo and she'll sort it out." + **Message Yoyo** |
-| Book — calendar | Skeleton grid | All days unavailable this window: "Yoyo's fully booked for the next 4 weeks. New days open each morning." + **Message Yoyo** | "Couldn't load open days." + Try again | Already booked: show the existing visit, "You can have one visit booked at a time." + **Change my visit** · Paused: as above |
+| Book — calendar | Skeleton grid | All days unavailable this window: "Yoyo's fully booked for the next 4 weeks. New days open each morning." + **Message Yoyo**. Nothing on the menu fits the day (`menuFits: false`, ADR 0120): "Yoyo isn't taking bookings yet." + **Message Yoyo** | "Couldn't load open days." + Try again | Already booked: show the existing visit, "You can have one visit booked at a time." + **Change my visit** · Paused: as above |
 | Book — closed day (tap) | — | — | — | "Yoyo's closed that day." / "That day's taken." (sheet tooltip, no navigation) |
 | Book — times | Chip placeholders | (only on open days, never empty) | Slot taken on submit: "Someone just booked that day. Pick another?" | — |
 | Messages | Spinner in thread | "Say hi to Yoyo — questions about your visit, colours, anything." | Failed send: message shows "Not sent · Tap to retry" | Removed users can't reach it (signed-out flow) |
@@ -440,6 +440,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Account | Skeleton | — | Save failed: inline under field | New terms: Terms screen stands in front |
 | Declined / removed / blocked | — | "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." + Sign out (this screen is their whole record, per ADR 0110) | — | — |
 | Owner Today | Skeleton | No booking today: "No one booked today. Enjoy the day off." + "Needs you" if any | Banner + retry | Day closed: "You're closed today." |
+| Owner Today and Calendar: no client can book (`menuIssue`, ADR 0120) | — | — | — | A card above the day: no services: "Clients can't book yet." / "Your menu has no services. Add one and your open days can be booked." + **Add a service** (Settings › Menu); none fits the hours: "No service fits your hours, so clients can't book." / "Every service runs past your closing time. Lengthen your hours, or shorten a service." + **Hours & rules**, **Menu**; a reason this build doesn't know: "Clients can't book right now." / "Check your menu and your hours: no service can be booked as they are." + **Menu**, **Hours & rules** |
 | Owner Requests | Skeleton | "No requests waiting." | Banner + retry | — |
 | Owner Calendar | Skeleton grid | (always shows grid) | Banner + retry | — |
 | Owner Clients | Skeleton rows | "No clients yet. Tap + to invite your first friend." | Banner + retry | — |
@@ -504,6 +505,7 @@ Lock-screen privacy: no push ever includes the address; owner message previews f
 | Already have a booking | You can have one visit booked at a time. Change your current one instead? |
 | Booking paused | Booking is paused on your account. Message Yoyo and she'll sort it out. |
 | Fully booked window | Yoyo's fully booked for the next 4 weeks. New days open each morning. |
+| Nothing on the menu can be booked | Yoyo isn't taking bookings yet. |
 | Closed day | Yoyo's closed that day. |
 | Day taken | That day's taken. |
 | Service too long for time | Too long for a {1:30pm} start — try an earlier time. |
