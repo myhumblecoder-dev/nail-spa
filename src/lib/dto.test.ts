@@ -59,6 +59,7 @@ const kara: MeUser = {
   depth: 1,
   isDemo: false,
   bookingPaused: false,
+  joinRequestCount: 0,
   joinRequest: null,
 }
 
@@ -91,6 +92,7 @@ describe('meDto', () => {
       isDemo: false,
       bookingPaused: false,
       requestSentOn: null,
+      canWithdrawRequest: false,
     })
   })
 
@@ -169,6 +171,29 @@ describe('meDto', () => {
     })
   })
 
+  describe('canWithdrawRequest (ADR 0119)', () => {
+    const pending = (status: RequestStatus, joinRequestCount = 1) =>
+      ({ ...kara, status: 'PENDING' as const, depth: null, joinRequestCount, joinRequest: { status, createdAt: sentAt } })
+
+    it('is the same for every request that looks pending, so a filtered one looks like any other (ADR 0037)', () => {
+      for (const status of ['CONFIRMING', 'WITH_OWNER', 'FILTERED'] as const) {
+        expect(meDto(pending(status), settings).canWithdrawRequest).toBe(true)
+        expect(meDto(pending(status, 3), settings).canWithdrawRequest).toBe(false)
+      }
+    })
+
+    it('is false once declined, and at every other stage', () => {
+      expect(meDto(pending('DECLINED'), settings).canWithdrawRequest).toBe(false)
+      expect(meDto(kara, settings).canWithdrawRequest).toBe(false)
+      expect(meDto({ ...kara, status: 'PENDING', depth: null }, settings).canWithdrawRequest).toBe(false)
+      expect(meDto(pending('CONFIRMING'), { ...settings, termsVersion: 2 }).canWithdrawRequest).toBe(false)
+    })
+
+    it('says yes or no only: the count itself is not sent', () => {
+      expect(JSON.stringify(meDto(pending('CONFIRMING', 2), settings))).not.toContain('joinRequestCount')
+    })
+  })
+
   it('has a null name right after a sign-in without one, so the terms screen knows to ask (ADR 0110)', () => {
     const nina = { ...kara, name: null, termsVersion: null, status: 'PENDING' as const, depth: null }
     expect(meDto(nina, settings)).toMatchObject({ name: null, stage: 'needs_terms', canInvite: false })
@@ -199,6 +224,10 @@ describe('ME_SELECT', () => {
     // Only the caller's own request, and only its status and sent date: never
     // the names given, the facts, the summary or anyone's answers.
     expect(ME_SELECT.joinRequest).toEqual({ select: { status: true, createdAt: true } })
+  })
+
+  it('reads the caller\'s own request count, for canWithdrawRequest (ADR 0119)', () => {
+    expect(ME_SELECT).toMatchObject({ joinRequestCount: true })
   })
 
   it('reads bookingPaused but not noShowCount: the yes/no is the client\'s own, the count is Yoyo\'s', () => {
@@ -712,7 +741,16 @@ describe('owner request cards (S7.4, ux §4.6, ADR 0095)', () => {
       namedCount: 2,
       // one warning + two similar names
       warningsCount: 3,
+      canDecide: true,
     })
+  })
+
+  it('canDecide: Yoyo may decide while it is confirming or with her, never once decided (ADR 0119)', () => {
+    const card = (status: string) => ownerRequestCardDto(row({ status }) as never, facts).canDecide
+    expect(card('CONFIRMING')).toBe(true)
+    expect(card('WITH_OWNER')).toBe(true)
+    expect(card('APPROVED')).toBe(false)
+    expect(card('DECLINED')).toBe(false)
   })
 
   it('the detail adds the facts without summarySource, and the summary from the template (ADR 0111)', () => {

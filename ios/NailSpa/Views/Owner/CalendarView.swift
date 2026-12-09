@@ -14,6 +14,8 @@ struct CalendarView: View {
     @State private var days: [String: OwnerDay] = [:]
     @State private var loading = true
     @State private var problem: String?
+    /// Why no client can book any of these days (#197); nil when they can.
+    @State private var menuIssue: MenuIssue?
 
     var body: some View {
         ScrollView {
@@ -22,6 +24,10 @@ struct CalendarView: View {
                     header(month)
                     if let problem {
                         OwnerErrorBanner(message: problem) { Task { await reload() } }
+                    }
+                    // Open days here look bookable; this says they aren't.
+                    if let menuIssue {
+                        MenuIssueCard(issue: menuIssue)
                     }
                     if !typeSize.isAccessibilitySize {
                         grid(month)
@@ -212,10 +218,11 @@ struct CalendarView: View {
             }
             guard let month else { return }
             let range = StudioDates.monthRange(month)
-            let loaded = try await appState.api.ownerCalendar(from: range.first, to: range.last)
+            let loaded = try await appState.api.ownerCalendarReply(from: range.first, to: range.last)
             // A quick month change may have moved on while this loaded.
             guard month == self.month else { return }
-            days = Dictionary(loaded.map { ($0.date, $0) }, uniquingKeysWith: { _, new in new })
+            days = Dictionary(loaded.days.map { ($0.date, $0) }, uniquingKeysWith: { _, new in new })
+            menuIssue = loaded.menuIssue
             problem = nil
         } catch is CancellationError {
             return

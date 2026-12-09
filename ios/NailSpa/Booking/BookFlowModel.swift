@@ -109,6 +109,8 @@ final class BookFlowModel {
     private(set) var studio: Studio?
     private(set) var services: [Service] = []
     private(set) var days: [DayAvailability] = []
+    /// The server's `menuFits` (ADR 0120): false when no service fits the day.
+    private(set) var menuFits = true
     private(set) var draft = BookingDraft()
     private var startsLoad = StartsLoad()
     /// Only the selected day's own request shows (and ends) the spinner.
@@ -166,7 +168,30 @@ final class BookFlowModel {
     var calendar: StudioCalendar { StudioCalendar(timeZone: studio?.timezone ?? StudioCalendar.defaultZone) }
     var ownerName: String { studio?.ownerName ?? "Yoyo" }
     var months: [CalendarMonth] { calendar.months(for: days) }
-    var isFullyBooked: Bool { !days.isEmpty && !days.contains { $0.state == .bookable } }
+    /// Why the window has no day to pick, or nil when it has one (#197).
+    enum ClosedWindow: Equatable {
+        /// Nothing on the menu can be booked: not a busy diary.
+        case notTakingBookings
+        /// Every day is closed or taken.
+        case fullyBooked
+    }
+
+    var closedWindow: ClosedWindow? {
+        if !menuFits { return .notTakingBookings }
+        return !days.isEmpty && !days.contains { $0.state == .bookable } ? .fullyBooked : nil
+    }
+
+    var closedWindowText: String? {
+        switch closedWindow {
+        case .notTakingBookings:
+            return "\(ownerName) isn't taking bookings yet."
+        case .fullyBooked:
+            let weeks = max(1, (studio?.bookingWindowDays ?? 28) / 7)
+            return "\(ownerName)'s fully booked for the next \(weeks) weeks. New days open each morning."
+        case nil:
+            return nil
+        }
+    }
     var selectedService: Service? { services.first { $0.id == draft.serviceId } }
 
     func load() async {
@@ -183,7 +208,7 @@ final class BookFlowModel {
                 let (s, m, d) = try await (studio, services, days)
                 self.studio = s
                 self.services = m
-                self.days = d
+                setWindow(d)
                 screen = .choosing
                 await prefill(from: changing)
                 return
@@ -195,7 +220,7 @@ final class BookFlowModel {
             let (s, m, d, b) = try await (studio, services, days, bookings)
             self.studio = s
             self.services = m
-            self.days = d
+            setWindow(d)
             if let existing = b.upcoming.first {
                 screen = .alreadyBooked(existing)
             } else {
@@ -273,13 +298,18 @@ final class BookFlowModel {
 
     func refreshDays() async {
         do {
-            days = try await fetchDays()
+            setWindow(try await fetchDays())
         } catch {
             Self.log.error("GET availability failed: \(String(describing: error), privacy: .public)")
         }
     }
 
-    private func fetchDays() async throws -> [DayAvailability] {
+    private func setWindow(_ window: AvailabilityDates) {
+        days = window.dates
+        menuFits = window.menuFits
+    }
+
+    private func fetchDays() async throws -> AvailabilityDates {
         if let changing { return try await api.availability(excluding: changing.id) }
         return try await api.availability()
     }

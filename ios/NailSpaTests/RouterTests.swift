@@ -628,7 +628,28 @@ final class RouterTests: XCTestCase {
 
         XCTAssertTrue(r.detailFetchFailed(APIError.server(status: 404, code: "not_found", message: nil), for: .request(id: "r1")))
         XCTAssertEqual(r.ownerPaths[.people] ?? [], [])
-        XCTAssertEqual(r.banner, "That request has already been decided.")
+        // A request's 404 is not a decision: most often the requester took
+        // it back (ADR 0119).
+        XCTAssertEqual(r.banner, "That request is no longer there. They may have withdrawn it.")
+    }
+
+    /// Any other detail's 404 keeps its own words.
+    func testA404ForAnotherDetailKeepsItsBanner() {
+        let r = router()
+        r.update(screen: kara)
+        r.open(path: "/confirmations/c1")
+        XCTAssertTrue(r.detailFetchFailed(APIError.server(status: 404, code: "not_found", message: nil), for: .confirmation(id: "c1")))
+        XCTAssertEqual(r.banner, "That question has already been answered.")
+    }
+
+    func testAMissingRequestCanSayItIsNoLongerThere() {
+        let r = router()
+        r.update(screen: owner)
+        r.open(path: "/owner/requests/r1")
+        r.targetMissing(.request(id: "r1"), notFound: true)
+        XCTAssertEqual(r.ownerTab, .people)
+        XCTAssertEqual(r.peopleSection, .requests)
+        XCTAssertEqual(r.banner, "That request is no longer there. They may have withdrawn it.")
     }
 
     func testOnlyA404MeansTheTargetIsGone() {
@@ -690,6 +711,20 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(r.peopleSection, .requests)
         XCTAssertEqual(r.requestsFilter, .ready)
         XCTAssertEqual(r.ownerPaths[.people], [])
+    }
+
+    /// The menu prompt on Today or Calendar (#197) opens that Settings page
+    /// on the Settings tab, over whatever Settings was showing, so Back leads
+    /// to Settings rather than to Today.
+    func testShowSettingsOpensThePageOnTheSettingsTab() {
+        let r = router()
+        r.update(screen: owner)
+        r.ownerTab = .today
+        r.ownerPaths[.settings] = [.settings(.payments)]
+        r.showSettings(.menu)
+
+        XCTAssertEqual(r.ownerTab, .settings)
+        XCTAssertEqual(r.ownerPaths[.settings], [.settings(.menu)])
     }
 
     /// "The card moves to Decided".

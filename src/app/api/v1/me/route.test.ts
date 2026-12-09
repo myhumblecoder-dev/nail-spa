@@ -36,6 +36,7 @@ const priyaRow = {
   depth: null,
   isDemo: false,
   bookingPaused: false,
+  joinRequestCount: 1,
   joinRequest: { status: 'CONFIRMING', createdAt: new Date('2026-11-30T15:15:00Z') },
 }
 
@@ -76,6 +77,8 @@ describe('GET /api/v1/me', () => {
       isDemo: false,
       bookingPaused: false,
       requestSentOn: '2026-11-30',
+      // Her first request: she may take it back and send a corrected one (ADR 0119).
+      canWithdrawRequest: true,
     })
     expect(mockPrisma.user.findUnique).toHaveBeenCalledWith({
       where: { id: 'persona_requester' },
@@ -177,6 +180,7 @@ describe('PATCH /api/v1/me (change name)', () => {
       isDemo: false,
       bookingPaused: false,
       requestSentOn: null,
+      canWithdrawRequest: false,
     })
     expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
       where: { id: 'persona_l1', status: { not: 'DELETED' } },

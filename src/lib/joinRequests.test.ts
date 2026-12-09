@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/db'
-import { lockLiveUser } from '@/lib/liveUser'
+import { lockLiveUser, lockLiveUserForWrite } from '@/lib/liveUser'
 import { notify } from '@/lib/notify'
 import { identityHmac } from '@/lib/blocklist'
 import { JOIN_REQUEST_LIMIT } from '@/lib/rateLimit'
@@ -23,6 +23,7 @@ import {
   OWNER_VISIBLE,
   runRequestDeadlines,
   resendMemberAsks,
+  withdrawJoinRequest,
   type JoinRequestBody,
 } from './joinRequests'
 import { CONFIRMATION_SELECT } from './dto'
@@ -31,9 +32,9 @@ import { buildRequestCard, computeFacts } from './requestCard'
 vi.mock('@/lib/db', () => ({
   prisma: {
     settings: { upsert: vi.fn() },
-    joinRequest: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+    joinRequest: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
     joinConfirmation: { findMany: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() },
-    user: { findMany: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn() },
+    user: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
     account: { findMany: vi.fn() },
     blockedIdentity: { findMany: vi.fn() },
@@ -42,7 +43,7 @@ vi.mock('@/lib/db', () => ({
   },
 }))
 // The share-locked liveness check is proven on Postgres (src/lib/deletion.db.test.ts).
-vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn() }))
+vi.mock('@/lib/liveUser', () => ({ lockLiveUser: vi.fn(), lockLiveUserForWrite: vi.fn() }))
 vi.mock('@/lib/notify', () => ({ notify: vi.fn() }))
 // Only the builder is replaced: the owner views use the real facts code.
 vi.mock('./requestCard', async (importOriginal) => ({
@@ -85,6 +86,9 @@ beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(prisma.$transaction).mockImplementation((async (fn: (tx: typeof prisma) => unknown) => fn(prisma)) as never)
   vi.mocked(lockLiveUser).mockResolvedValue(true)
+  vi.mocked(lockLiveUserForWrite).mockResolvedValue(true)
+  // Nina's first request: the count after this submission's increment.
+  mockPrisma.user.update.mockResolvedValue({ joinRequestCount: 1 } as never)
   vi.stubEnv('IDENTITY_HMAC_KEY', 'test-identity-key')
   rateCount = 1
   confirmationSeq = 0
@@ -186,10 +190,11 @@ describe('submitJoinRequest: right phrase', () => {
   })
 
   it('stores nothing for a requester deleted meanwhile, checked under the user lock (review of PR #132)', async () => {
-    vi.mocked(lockLiveUser).mockResolvedValue(false)
+    vi.mocked(lockLiveUserForWrite).mockResolvedValue(false)
     await expect(submitJoinRequest(nina, body(), NOW, IP)).resolves.toEqual({ stage: 'removed', asks: [] })
-    expect(lockLiveUser).toHaveBeenCalledWith(prisma, nina.id)
+    expect(lockLiveUserForWrite).toHaveBeenCalledWith(prisma, nina.id)
     expect(mockPrisma.joinRequest.create).not.toHaveBeenCalled()
+    expect(mockPrisma.user.update).not.toHaveBeenCalled()
   })
 
   it('reads the timeout from settings rather than assuming 48', async () => {
@@ -378,6 +383,38 @@ describe('submitJoinRequest: one request per account', () => {
   it('other database errors are not swallowed', async () => {
     mockPrisma.joinRequest.create.mockRejectedValue(new Error('connection lost') as never)
     await expect(submitJoinRequest(nina, body(), NOW, IP)).rejects.toThrow('connection lost')
+  })
+})
+
+describe('submitJoinRequest: at most JOIN_REQUEST_CAP requests per account (ADR 0119)', () => {
+  it('counts the request on the account, in the transaction that stores it, after the user lock', async () => {
+    await submitJoinRequest(nina, body(), NOW, IP)
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: nina.id },
+      data: { joinRequestCount: { increment: 1 } },
+      select: { joinRequestCount: true },
+    })
+    expect(vi.mocked(lockLiveUserForWrite).mock.invocationCallOrder[0]).toBeLessThan(
+      mockPrisma.user.update.mock.invocationCallOrder[0],
+    )
+    expect(mockPrisma.user.update.mock.invocationCallOrder[0]).toBeLessThan(
+      mockPrisma.joinRequest.create.mock.invocationCallOrder[0],
+    )
+  })
+
+  it('the third request is a real one', async () => {
+    mockPrisma.user.update.mockResolvedValue({ joinRequestCount: 3 } as never)
+    const result = await submitJoinRequest(nina, body(), NOW, IP)
+    expect(created().data.status).toBe('CONFIRMING')
+    expect(result.asks).toHaveLength(1)
+  })
+
+  it('past the cap: FILTERED with the right phrase, nobody asked, the same answer (no visible lockout, ADR 0037)', async () => {
+    mockPrisma.user.update.mockResolvedValue({ joinRequestCount: 4 } as never)
+    const result = await submitJoinRequest(nina, body(), NOW, IP)
+    expect(result).toEqual({ stage: 'request_pending', asks: [] })
+    expect(created().data).toMatchObject({ status: 'FILTERED', phraseOk: true })
+    expect(created().data.confirmations.create.every((c) => c.memberId === null)).toBe(true)
   })
 })
 
@@ -862,6 +899,7 @@ describe('listOwnerRequests', () => {
         namedCount: 2,
         // no_answer + one similar name
         warningsCount: 2,
+        canDecide: true,
       },
     ])
     // Every card had stored facts: no live computation, so no name lookups.
@@ -880,6 +918,8 @@ describe('listOwnerRequests', () => {
       namedCount: 2,
       // unmatched_name ("Jen S." matched nobody) + similar to a removed "Priya Shaw"
       warningsCount: 2,
+      // She may decide it before anyone vouches (ADR 0119).
+      canDecide: true,
     })
   })
 
@@ -968,7 +1008,7 @@ describe('decideRequest', () => {
       data: { status: 'ACTIVE', depth: 2, joinedVia: 'REQUEST', invitedById: 'persona_l1', admittedAt: NOW },
     })
     expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: 'req_jamie', status: 'WITH_OWNER' },
+      where: { id: 'req_jamie', status: { in: ['CONFIRMING', 'WITH_OWNER'] } },
       data: { status: 'APPROVED', decidedAt: NOW },
     })
     // The requester row is locked first, as an invite redeem does, so the two cannot deadlock.
@@ -1052,7 +1092,7 @@ describe('decideRequest', () => {
     const result = await decideRequest('req_jamie', 'decline', NOW)
     expect(result).toMatchObject({ ok: true, request: { status: 'DECLINED' } })
     expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: 'req_jamie', status: 'WITH_OWNER' },
+      where: { id: 'req_jamie', status: { in: ['CONFIRMING', 'WITH_OWNER'] } },
       data: { status: 'DECLINED', decidedAt: NOW },
     })
     expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
@@ -1075,11 +1115,64 @@ describe('decideRequest', () => {
     spy.mockRestore()
   })
 
+  describe('early, while CONFIRMING (ADR 0119)', () => {
+    // Nobody named could vouch: one member still to answer, one name matched nobody.
+    const confirming = () =>
+      head({
+        status: 'CONFIRMING',
+        confirmations: [
+          { id: 'conf_kara', memberId: 'persona_l1', answer: null, respondedAt: null },
+          { id: 'conf_nobody', memberId: null, answer: null, respondedAt: null },
+        ],
+      })
+
+    beforeEach(() => {
+      mockPrisma.joinRequest.findUnique.mockResolvedValue(confirming() as never)
+    })
+
+    it('decline: DECLINED with decidedAt by the same conditional update, and the neutral notice', async () => {
+      mockPrisma.joinRequest.findFirst.mockResolvedValue(jamieRow({ status: 'DECLINED', decidedAt: NOW }) as never)
+      expect(await decideRequest('req_jamie', 'decline', NOW)).toMatchObject({ ok: true, request: { status: 'DECLINED' } })
+      expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: 'req_jamie', status: { in: ['CONFIRMING', 'WITH_OWNER'] } },
+        data: { status: 'DECLINED', decidedAt: NOW },
+      })
+      expect(mockNotify).toHaveBeenCalledWith('seed_requester_jamie', 'request_declined', {
+        key: 'request-declined:req_jamie',
+        data: {},
+      })
+    })
+
+    it('approve: admitted with no YES (invitedById null), APPROVED, and the welcome notice', async () => {
+      expect(await decideRequest('req_jamie', 'approve', NOW)).toMatchObject({ ok: true })
+      expect(mockPrisma.user.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ invitedById: null, joinedVia: 'REQUEST', depth: 2 }) }),
+      )
+      expect(mockPrisma.joinRequest.updateMany).toHaveBeenCalledWith({
+        where: { id: 'req_jamie', status: { in: ['CONFIRMING', 'WITH_OWNER'] } },
+        data: { status: 'APPROVED', decidedAt: NOW },
+      })
+      expect(mockNotify).toHaveBeenCalledWith('seed_requester_jamie', 'request_approved', {
+        key: 'request-approved:req_jamie',
+        data: {},
+      })
+    })
+
+    it('a request withdrawn under her: 404, nothing written survives, nobody notified', async () => {
+      mockPrisma.joinRequest.updateMany.mockResolvedValue({ count: 0 } as never)
+      mockPrisma.joinRequest.findUnique.mockResolvedValueOnce(confirming() as never).mockResolvedValueOnce(null as never)
+      for (const decision of ['approve', 'decline'] as const) {
+        expect(await decideRequest('req_jamie', decision, NOW)).toMatchObject({ ok: false, status: 404, error: 'not_found' })
+        mockPrisma.joinRequest.findUnique.mockResolvedValueOnce(confirming() as never).mockResolvedValueOnce(null as never)
+      }
+      expect(mockNotify).not.toHaveBeenCalled()
+    })
+  })
+
   it.each([
     ['missing', 404, 'not_found', null],
     ['FILTERED', 404, 'not_found', head({ status: 'FILTERED' })],
     ['declined at the deadline after being filtered', 404, 'not_found', head({ status: 'DECLINED', decidedAt: null })],
-    ['CONFIRMING', 409, 'not_ready', head({ status: 'CONFIRMING' })],
     ['APPROVED', 409, 'already_decided', head({ status: 'APPROVED', decidedAt: NOW })],
     ['DECLINED', 409, 'already_decided', head({ status: 'DECLINED', decidedAt: NOW })],
   ])('%s → %i %s, nothing written or sent', async (_label, status, error, row) => {
@@ -1335,5 +1428,112 @@ describe('resendMemberAsks (an ask lost with its after() is sent by the cron)', 
     const calls = mockPrisma.joinConfirmation.findMany.mock.calls as unknown as [Record<string, unknown>][]
     expect(calls[0][0]).toMatchObject({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 100 })
     expect(calls[1][0]).toMatchObject({ cursor: { id: 'jc_sent_99' }, skip: 1, take: 100 })
+  })
+})
+
+// ---- The requester withdraws (ADR 0119) ------------------------------------------------
+
+describe('withdrawJoinRequest', () => {
+  const ninaRow = (status: string | null, joinRequestCount = 1, over: Record<string, unknown> = {}) => ({
+    status: 'PENDING',
+    termsVersion: 1,
+    joinRequestCount,
+    joinRequest: status ? { status } : null,
+    ...over,
+  })
+
+  beforeEach(() => {
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow('CONFIRMING') as never)
+    mockPrisma.joinRequest.deleteMany.mockResolvedValue({ count: 1 } as never)
+    mockPrisma.user.updateMany.mockResolvedValue({ count: 0 } as never)
+  })
+
+  it('deletes the pending request (its confirmations cascade) under the user lock: back to needs_door', async () => {
+    expect(await withdrawJoinRequest(nina.id)).toEqual({ ok: true, stage: 'needs_door' })
+    expect(lockLiveUserForWrite).toHaveBeenCalledWith(prisma, nina.id)
+    expect(mockPrisma.joinRequest.deleteMany).toHaveBeenCalledWith({
+      where: { requesterId: nina.id, status: { in: ['CONFIRMING', 'WITH_OWNER', 'FILTERED'] } },
+    })
+    expect(vi.mocked(lockLiveUserForWrite).mock.invocationCallOrder[0]).toBeLessThan(
+      mockPrisma.joinRequest.deleteMany.mock.invocationCallOrder[0],
+    )
+  })
+
+  it('CONFIRMING, WITH_OWNER and FILTERED: the same answer and the same calls, so a filtered request is not told apart (ADR 0037)', async () => {
+    const calls: unknown[] = []
+    for (const status of ['CONFIRMING', 'WITH_OWNER', 'FILTERED']) {
+      vi.clearAllMocks()
+      mockPrisma.user.findUnique.mockResolvedValue(ninaRow(status) as never)
+      const result = await withdrawJoinRequest(nina.id)
+      calls.push({
+        result,
+        deleted: mockPrisma.joinRequest.deleteMany.mock.calls,
+        bumped: mockPrisma.user.updateMany.mock.calls,
+      })
+    }
+    expect(calls[1]).toEqual(calls[0])
+    expect(calls[2]).toEqual(calls[0])
+  })
+
+  it('a request sent before the count existed counts as one, so the cap still holds', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow('CONFIRMING', 0) as never)
+    await withdrawJoinRequest(nina.id)
+    expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: nina.id, joinRequestCount: 0 },
+      data: { joinRequestCount: 1 },
+    })
+  })
+
+  it('after the last request allowed: 409 request_limit, nothing deleted, whatever the status', async () => {
+    for (const status of ['CONFIRMING', 'WITH_OWNER', 'FILTERED']) {
+      mockPrisma.user.findUnique.mockResolvedValue(ninaRow(status, 3) as never)
+      expect(await withdrawJoinRequest(nina.id)).toEqual({
+        ok: false,
+        status: 409,
+        error: 'request_limit',
+        message: expect.any(String),
+      })
+    }
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('a declined request is final: 409 not_pending with the stage, nothing deleted', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow('DECLINED') as never)
+    expect(await withdrawJoinRequest(nina.id)).toEqual({
+      ok: false,
+      status: 409,
+      error: 'not_pending',
+      stage: 'request_declined',
+      message: expect.any(String),
+    })
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['active', ninaRow(null, 1, { status: 'ACTIVE' })],
+    ['needs_terms', ninaRow('CONFIRMING', 1, { termsVersion: null })],
+  ])('%s: 409 not_pending, nothing deleted', async (stage, row) => {
+    mockPrisma.user.findUnique.mockResolvedValue(row as never)
+    expect(await withdrawJoinRequest(nina.id)).toMatchObject({ ok: false, status: 409, error: 'not_pending', stage })
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('nothing to withdraw (a double tap): the same success, nothing deleted', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue(ninaRow(null) as never)
+    expect(await withdrawJoinRequest(nina.id)).toEqual({ ok: true, stage: 'needs_door' })
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it('Yoyo declined it just before: the delete finds nothing, and the answer says declined', async () => {
+    mockPrisma.joinRequest.deleteMany.mockResolvedValue({ count: 0 } as never)
+    mockPrisma.joinRequest.findUnique.mockResolvedValue({ status: 'DECLINED' } as never)
+    expect(await withdrawJoinRequest(nina.id)).toMatchObject({ ok: false, status: 409, error: 'not_pending', stage: 'request_declined' })
+    expect(mockPrisma.user.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('an account deleted meanwhile: signed_out, nothing read or deleted', async () => {
+    vi.mocked(lockLiveUserForWrite).mockResolvedValue(false)
+    expect(await withdrawJoinRequest(nina.id)).toEqual({ ok: false, status: 401, error: 'signed_out' })
+    expect(mockPrisma.joinRequest.deleteMany).not.toHaveBeenCalled()
   })
 })

@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// Yoyo's request card (ux-design §4.6): who the requester named and how
-/// each answered, warnings, the summary, and Approve / Decline on a card that
-/// is with her. Facts are the server's and so is the decision's outcome; the
-/// summary is a template over them (ADR 0111).
+/// each answered, warnings, the summary, and Approve / Decline on a card the
+/// server says she may decide (with her, or still confirming: ADR 0119).
+/// Facts are the server's and so is the decision's outcome; the summary is
+/// a template over them (ADR 0111).
 struct RequestCardView: View {
     /// `.request` (to decide) or `.decidedRequest` (read-only).
     let destination: Destination
@@ -139,8 +140,9 @@ struct RequestCardView: View {
                 .accessibilityIdentifier("request.problem")
         }
 
-        // Only Yoyo decides, and only a card that is with her (ADR 0003, 0004).
-        if RequestCard.canDecide(request.status) {
+        // Only Yoyo decides, and only when the server says she may: with
+        // her, or early while confirming (ADR 0003, 0004, 0119).
+        if RequestCard.canDecide(request.card) {
             HStack(spacing: 12) {
                 Button("Decline") { asking = .decline }
                     .buttonStyle(SecondaryButtonStyle())
@@ -160,16 +162,7 @@ struct RequestCardView: View {
     }
 
     private func statusLine(_ request: OwnerRequest) -> String {
-        let day = { (iso: String?) in iso.map { MessageTime.day($0, in: store.calendar) } }
-        switch request.status {
-        case .confirming:
-            let due = day(request.deadlineAt).map { " until \($0)" } ?? ""
-            return "Waiting on the people they named\(due). You can decide once they answer."
-        case .approved, .declined:
-            return [request.status.label, day(request.decidedAt)].compactMap { $0 }.joined(separator: " · ")
-        case .withOwner, .unknown:
-            return request.status.label
-        }
+        RequestCard.statusLine(request.card) { iso in iso.map { MessageTime.day($0, in: store.calendar) } }
     }
 
     private var skeleton: some View {
@@ -221,16 +214,25 @@ struct RequestCardView: View {
             _ = try await appState.api.decideRequest(id, decision)
             problem = nil
             router.requestDecided()
-            await store.refresh(.ready)
+            await refreshLists()
         } catch {
             switch DecisionFailure(error) {
             case .gone:
                 router.targetMissing(destination)
+            case .missing:
+                router.targetMissing(destination, notFound: true)
             case .stays(let message):
                 problem = message
                 await reload()
             }
-            await store.refresh(.ready)
+            await refreshLists()
         }
+    }
+
+    /// A card decided early, or withdrawn, leaves Confirming as well as
+    /// Ready (ADR 0119), so neither list shows a row that is gone.
+    private func refreshLists() async {
+        await store.refresh(.ready)
+        await store.refresh(.confirming)
     }
 }

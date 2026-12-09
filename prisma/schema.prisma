@@ -106,6 +106,14 @@ model User {
   /// null), are hidden from the owner's calendar and send no owner alerts.
   isDemo Boolean @default(false)
 
+  /// Join requests this account has sent, counted at each submit (ADR 0119).
+  /// A pending request may be withdrawn and sent again, but only while this is
+  /// below JOIN_REQUEST_CAP (src/lib/membership.ts), and a submit past the cap
+  /// is FILTERED, so withdrawing never makes the phrase an unlimited oracle.
+  /// Rows from before the column read 0 while holding one request; the
+  /// withdraw counts that one (joinRequests.withdrawJoinRequest).
+  joinRequestCount Int @default(0)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -233,8 +241,10 @@ enum RequestStatus {
 
 model JoinRequest {
   id              String        @id @default(cuid())
-  /// One request per identity, ever. A decline is final for that account; a
-  /// new request needs a new Apple ID (ADR 0110 accepts that).
+  /// One request per identity at a time. A decline is final for that
+  /// account; a pending one may be withdrawn (the row is deleted, its
+  /// confirmations cascade) and sent again, up to User.joinRequestCount's cap
+  /// (ADR 0119).
   requesterId     String        @unique
   requester       User          @relation(fields: [requesterId], references: [id], onDelete: Cascade)
   status          RequestStatus @default(CONFIRMING)

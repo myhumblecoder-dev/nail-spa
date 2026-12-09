@@ -52,6 +52,10 @@ struct SettingsEditor<Fields: View>: View {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
         }
+        .scrollDismissesKeyboard(.interactively)
+        // Home's address and notes and Legal's terms are multi-line: return
+        // is a new line there. One Done for every editor screen, so they match.
+        .keyboardDoneButton()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

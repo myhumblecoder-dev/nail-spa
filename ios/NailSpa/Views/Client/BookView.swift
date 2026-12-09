@@ -77,8 +77,8 @@ struct BookView: View {
                 // The month heading is pinned: when the later steps scroll the
                 // weeks up, which month they belong to (and its arrows) stays put.
                 LazyVStack(alignment: .leading, spacing: 24, pinnedViews: [.sectionHeaders]) {
-                    if model.isFullyBooked {
-                        fullyBooked
+                    if let text = model.closedWindowText {
+                        closedWindow(text)
                     } else {
                         Section {
                             DayGridView(
@@ -239,14 +239,17 @@ struct BookView: View {
         return "\(day) · \(SlotFormatter.time(minute))"
     }
 
-    private var fullyBooked: some View {
+    /// Fully booked, or not taking bookings at all (#197): either way no day
+    /// to pick, and a way to ask her.
+    private func closedWindow(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            let weeks = max(1, (model.studio?.bookingWindowDays ?? 28) / 7)
-            Text("\(model.ownerName)'s fully booked for the next \(weeks) weeks. New days open each morning.")
+            Text(text)
                 .font(.body)
                 .foregroundStyle(Theme.ink)
+                .accessibilityIdentifier("book.closedWindow")
             Button("Message \(model.ownerName)", action: onMessageYoyo)
                 .buttonStyle(SecondaryButtonStyle())
+                .accessibilityIdentifier("book.messageOwner")
         }
     }
 

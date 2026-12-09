@@ -32,6 +32,7 @@ const card = {
   confirmedCount: 1,
   namedCount: 2,
   warningsCount: 1,
+  canDecide: true,
 }
 
 const get = (query = '') =>

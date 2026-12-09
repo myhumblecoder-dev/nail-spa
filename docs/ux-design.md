@@ -193,6 +193,7 @@ The preview says only whether the link is usable, plus the inviter's first name 
 2. Fields: Secret phrase · Your full name (prefilled with the name the server holds, from Apple or the terms screen, §4.2a) · Someone who knows you · Someone else who knows you. One button **Send request**.
 3. On submit, **always** go to "Request sent" — regardless of phrase or name matches, and even over the rate limit. There is no other outcome (no enumeration). Right after submitting, the app asks for notification permission (if not yet asked), so the approval or decline reaches them (per ADR 0110).
 4. Re-opening shows "Request sent" with the date; no status changes are shown until Yoyo decides (approval → welcome; decline → neutral screen).
+5. While `me.canWithdrawRequest` is true, "Request sent" offers a way to take the request back and send a corrected one (`DELETE /api/v1/join-request`, then the join form again; [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)). It looks the same whatever happened to the request. After three requests the option is gone and the last one stays.
 
 ```
 ┌───────────────────────────┐
@@ -343,6 +344,7 @@ From My appointment card: **Change** (secondary) and **Cancel visit** (text link
 - **Filtered requests never reach Yoyo.** A wrong phrase or a blocked identity (Apple sign-in or email) is filtered server-side: no card, no count, no "refused" list in v1. The requester gets the same neutral decline, on the same clock, as a real one.
 - **Approve** → confirm "Approve Jamie? They'll join via request (confirmed by Kara Lee) and can book right away." (or "They'll join via request and can book right away." with no YES) Approve joins at depth 2; `invitedBy` = the first member who confirmed YES. Client detail then shows "via request (confirmed by Kara Lee)" (or "via request" if Yoyo approved with no YES).
 - **Decline** → confirm "Decline Jamie? They'll see a polite message in the app. They won't be told why." Declining does **not** block; removing a client does (§4.7). No "block" toggle in v1.
+- **Still confirming** (per [ADR 0119](adrs/0119-early-request-decisions-withdraw-and-request-cap.md)): a card in the Confirming list offers Approve and Decline as well (the API's `canDecide`), so Yoyo need not wait 48 hours for a request nobody can vouch for. Deciding closes the members' open asks.
 - After either, the card moves to a "Decided" list (last 30 days), read-only.
 
 ### 4.7 Owner removes a client
@@ -429,7 +431,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Screen | Loading | Empty | Error | Blocked / paused |
 |---|---|---|---|---|
 | My appointment | Skeleton card | "No visit booked." + **Book a visit** | "Couldn't load your visit. Pull to refresh." | Paused: "Booking is paused on your account. Message Yoyo and she'll sort it out." + **Message Yoyo** |
-| Book — calendar | Skeleton grid | All days unavailable this window: "Yoyo's fully booked for the next 4 weeks. New days open each morning." + **Message Yoyo** | "Couldn't load open days." + Try again | Already booked: show the existing visit, "You can have one visit booked at a time." + **Change my visit** · Paused: as above |
+| Book — calendar | Skeleton grid | All days unavailable this window: "Yoyo's fully booked for the next 4 weeks. New days open each morning." + **Message Yoyo**. Nothing on the menu fits the day (`menuFits: false`, ADR 0120): "Yoyo isn't taking bookings yet." + **Message Yoyo** | "Couldn't load open days." + Try again | Already booked: show the existing visit, "You can have one visit booked at a time." + **Change my visit** · Paused: as above |
 | Book — closed day (tap) | — | — | — | "Yoyo's closed that day." / "That day's taken." (sheet tooltip, no navigation) |
 | Book — times | Chip placeholders | (only on open days, never empty) | Slot taken on submit: "Someone just booked that day. Pick another?" | — |
 | Messages | Spinner in thread | "Say hi to Yoyo — questions about your visit, colours, anything." | Failed send: message shows "Not sent · Tap to retry" | Removed users can't reach it (signed-out flow) |
@@ -438,6 +440,7 @@ If the target no longer exists (request decided, booking cancelled), land on the
 | Account | Skeleton | — | Save failed: inline under field | New terms: Terms screen stands in front |
 | Declined / removed / blocked | — | "Thanks for your interest in Yoyo's. She isn't able to take new clients right now." + Sign out (this screen is their whole record, per ADR 0110) | — | — |
 | Owner Today | Skeleton | No booking today: "No one booked today. Enjoy the day off." + "Needs you" if any | Banner + retry | Day closed: "You're closed today." |
+| Owner Today and Calendar: no client can book (`menuIssue`, ADR 0120) | — | — | — | A card above the day: no services: "Clients can't book yet." / "Your menu has no services. Add one and your open days can be booked." + **Add a service** (Settings › Menu); none fits the hours: "No service fits your hours, so clients can't book." / "Every service runs past your closing time. Lengthen your hours, or shorten a service." + **Hours & rules**, **Menu**; a reason this build doesn't know: "Clients can't book right now." / "Check your menu and your hours: no service can be booked as they are." + **Menu**, **Hours & rules** |
 | Owner Requests | Skeleton | "No requests waiting." | Banner + retry | — |
 | Owner Calendar | Skeleton grid | (always shows grid) | Banner + retry | — |
 | Owner Clients | Skeleton rows | "No clients yet. Tap + to invite your first friend." | Banner + retry | — |
@@ -502,6 +505,7 @@ Lock-screen privacy: no push ever includes the address; owner message previews f
 | Already have a booking | You can have one visit booked at a time. Change your current one instead? |
 | Booking paused | Booking is paused on your account. Message Yoyo and she'll sort it out. |
 | Fully booked window | Yoyo's fully booked for the next 4 weeks. New days open each morning. |
+| Nothing on the menu can be booked | Yoyo isn't taking bookings yet. |
 | Closed day | Yoyo's closed that day. |
 | Day taken | That day's taken. |
 | Service too long for time | Too long for a {1:30pm} start — try an earlier time. |

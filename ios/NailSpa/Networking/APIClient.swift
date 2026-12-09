@@ -75,9 +75,8 @@ final class APIClient {
     /// Every date from tomorrow to the window end. No `from`/`to`: the server
     /// clamps them to exactly that range anyway, and leaving them out means
     /// the phone's clock never decides where the window starts.
-    func availability() async throws -> [DayAvailability] {
-        let reply: AvailabilityDates = try await send("/api/v1/availability")
-        return reply.dates
+    func availability() async throws -> AvailabilityDates {
+        try await send("/api/v1/availability")
     }
 
     /// `404 not_bookable` when the day stopped being bookable meanwhile.
@@ -97,9 +96,8 @@ final class APIClient {
 
     /// The window with the visit being moved left out, so its own day shows
     /// bookable (ux §4.5: the current slot counts as open).
-    func availability(excluding bookingId: String) async throws -> [DayAvailability] {
-        let reply: AvailabilityDates = try await send("/api/v1/availability?excludeBookingId=\(Self.encoded(bookingId))")
-        return reply.dates
+    func availability(excluding bookingId: String) async throws -> AvailabilityDates {
+        try await send("/api/v1/availability?excludeBookingId=\(Self.encoded(bookingId))")
     }
 
     func starts(on date: String, excluding bookingId: String) async throws -> [StartTime] {

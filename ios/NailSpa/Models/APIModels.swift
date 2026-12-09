@@ -48,6 +48,10 @@ struct Me: Decodable, Equatable {
     /// The caller's own no-show pause. Optional: a server from before S9.7
     /// doesn't send it, and then the app learns it from a refused booking.
     var bookingPaused: Bool? = nil
+    /// At `request_pending`, whether "Request sent" may offer to take the
+    /// request back (ADR 0119). The server's own count decides it; nil from
+    /// a server before 0119, which had no withdraw.
+    var canWithdrawRequest: Bool? = nil
 }
 
 /// `GET /api/health`.
@@ -132,8 +136,27 @@ struct DayAvailability: Decodable, Equatable {
     let state: DayState
 }
 
-struct AvailabilityDates: Decodable {
+/// `GET /api/v1/availability`. `menuFits` is false when no active service
+/// fits the studio day, which is why every date is then closed: "isn't taking
+/// bookings yet", not "fully booked" (ADR 0120, #197).
+struct AvailabilityDates: Decodable, Equatable {
     let dates: [DayAvailability]
+    let menuFits: Bool
+
+    init(dates: [DayAvailability], menuFits: Bool = true) {
+        self.dates = dates
+        self.menuFits = menuFits
+    }
+
+    private enum CodingKeys: String, CodingKey { case dates, menuFits }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dates = try c.decode([DayAvailability].self, forKey: .dates)
+        // The production server before ADR 0120 doesn't send it; closed days
+        // then mean what they always did.
+        menuFits = try c.decodeIfPresent(Bool.self, forKey: .menuFits) ?? true
+    }
 }
 
 /// One start time and the services that end by close if started then

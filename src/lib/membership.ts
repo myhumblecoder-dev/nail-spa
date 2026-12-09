@@ -74,6 +74,41 @@ export function admissionStage(
   }
 }
 
+// ---- Withdrawing and deciding early (ADR 0119) ---------------------------------
+
+/**
+ * Join requests one account may send, ever. A pending request may be
+ * withdrawn and sent again (a typo in a member's name), but each send is one
+ * more try of the phrase: the cap keeps withdraw-and-resend from becoming an
+ * unlimited phrase oracle, on top of the per-IP limit.
+ */
+export const JOIN_REQUEST_CAP = 3
+
+/**
+ * Whether the caller may withdraw their pending request: only at
+ * request_pending (a decline is final), and only while a new request could
+ * still be sent, so nobody withdraws into a door they can no longer use.
+ * Depends on the caller's own count alone, never on whether the request is
+ * CONFIRMING, WITH_OWNER or FILTERED (ADR 0037). A request sent before the
+ * count existed reads 0 and counts as one.
+ */
+export function canWithdrawRequest(stage: Stage, joinRequestCount: number): boolean {
+  return stage === 'request_pending' && Math.max(joinRequestCount, 1) < JOIN_REQUEST_CAP
+}
+
+/** The statuses a pending request is in; the ones a withdraw deletes. */
+export const PENDING_REQUEST_STATUSES = ['CONFIRMING', 'WITH_OWNER', 'FILTERED'] as const satisfies readonly RequestStatus[]
+
+/**
+ * The statuses Yoyo may decide from: with her, or still confirming (she need
+ * not wait out the deadline). Never FILTERED: she never sees one (ADR 0003, 0037).
+ */
+export const DECIDABLE_STATUSES = ['CONFIRMING', 'WITH_OWNER'] as const satisfies readonly RequestStatus[]
+
+export function isDecidable(status: RequestStatus): boolean {
+  return (DECIDABLE_STATUSES as readonly RequestStatus[]).includes(status)
+}
+
 export type InviteState ='valid' | 'expired' | 'used' | 'revoked'
 
 // Precedence is revoked > used > expired. Revoking is a deliberate act (by the inviter, the

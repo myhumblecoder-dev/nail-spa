@@ -257,6 +257,13 @@ final class Router {
         apply(.owner(.people, []))
     }
 
+    /// The menu prompt on Today or Calendar (#197): that Settings page on
+    /// the Settings tab, so Back leads to Settings and the fix is where she
+    /// would look for it next time.
+    func showSettings(_ page: SettingsPage) {
+        apply(.owner(.settings, [.settings(page)]))
+    }
+
     /// After she approves or declines, the card moves to Decided (ux §4.6).
     func requestDecided() {
         requestsFilter = .decided
@@ -331,8 +338,9 @@ final class Router {
 
     /// The detail fetch for `destination` got a 404: back to the tab root
     /// with a one-line banner (ux-design §4.10). Ignored if the user has
-    /// already moved on from it.
-    func targetMissing(_ destination: Destination) {
+    /// already moved on from it. `notFound`: the server answered `404`,
+    /// rather than the target turning out to be decided or answered.
+    func targetMissing(_ destination: Destination, notFound: Bool = false) {
         if let tab = ownerPaths.first(where: { $0.value.last == destination })?.key {
             ownerPaths[tab] = []
             // A gone card lands on Requests, with its banner, not on Clients.
@@ -342,7 +350,7 @@ final class Router {
         } else {
             return
         }
-        banner = destination.goneMessage
+        banner = notFound ? destination.notFoundMessage : destination.goneMessage
     }
 
     /// What a routed-to detail screen calls when its fetch fails. A 404 means
@@ -352,7 +360,7 @@ final class Router {
     @discardableResult
     func detailFetchFailed(_ error: Error, for destination: Destination) -> Bool {
         guard let error = error as? APIError, error.isNotFound else { return false }
-        targetMissing(destination)
+        targetMissing(destination, notFound: true)
         return true
     }
 

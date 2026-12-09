@@ -9,8 +9,12 @@ extension APIClient {
 
     /// Every date from `from` through `to` (at most 92 days, server rule).
     func ownerCalendar(from: String, to: String) async throws -> [OwnerDay] {
-        let reply: OwnerCalendarReply = try await send("/api/v1/owner/calendar?from=\(from)&to=\(to)")
-        return reply.days
+        try await ownerCalendarReply(from: from, to: to).days
+    }
+
+    /// The days and `menuIssue`, for the Calendar tab's prompt (#197).
+    func ownerCalendarReply(from: String, to: String) async throws -> OwnerCalendarReply {
+        try await send("/api/v1/owner/calendar?from=\(from)&to=\(to)")
     }
 
     /// Repeating what a visit already is answers 200 and changes nothing
@@ -46,8 +50,9 @@ extension APIClient {
         return reply.request
     }
 
-    /// Only from `WITH_OWNER`; a double tap gets `409 already_decided`
-    /// and sends no second text. Refusals: `DecisionFailure`.
+    /// From `WITH_OWNER`, or early from `CONFIRMING` (ADR 0119); a double
+    /// tap gets `409 already_decided` and sends no second push, and a
+    /// withdrawn request `404 not_found`. Refusals: `DecisionFailure`.
     func decideRequest(_ id: String, _ decision: RequestDecision) async throws -> OwnerRequest {
         let reply: OwnerRequestReply = try await send(
             "/api/v1/owner/requests/\(Self.encoded(id))/decision", method: "POST", body: DecisionBody(decision: decision)

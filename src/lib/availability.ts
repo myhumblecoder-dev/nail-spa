@@ -32,8 +32,7 @@ export function datesFor(
   opts: DayCalendar & { from?: string; to?: string },
 ): { date: string; state: DayState }[] {
   const { today, from, to, closedDays, heldDays, services, settings } = opts
-  // Hours are the same every day, so whether anything fits is one answer for the whole window.
-  const nothingFits = startsFor(services, settings).length === 0
+  const nothingFits = menuIssue(services, settings) !== null
   // With nothing closed or held, bookableDates is exactly the window.
   const window = bookableDates({ today, windowDays: settings.bookingWindowDays, closedDays: new Set(), heldDays: new Set() })
   return window
@@ -42,6 +41,23 @@ export function datesFor(
       date,
       state: nothingFits || closedDays.has(date) ? 'closed' : heldDays.has(date) ? 'taken' : 'bookable',
     }))
+}
+
+/**
+ * Why no day can be booked whatever the calendar says (#197): nothing active
+ * on the menu, or no active service ends by close from any start. Null when
+ * something fits. Hours are the same every day, so it is one answer for the
+ * whole window; datesFor marks every day closed exactly when this is non-null.
+ * Clients get only whether it is null (ADR 0120); the reason is for Yoyo.
+ */
+export type MenuIssue = 'no_services' | 'none_fit_hours'
+
+export function menuIssue(
+  services: readonly Fittable[],
+  settings: Pick<Settings, 'dayStartMinute' | 'dayEndMinute' | 'slotStepMinutes'>,
+): MenuIssue | null {
+  if (services.length === 0) return 'no_services'
+  return startsFor(services, settings).length === 0 ? 'none_fit_hours' : null
 }
 
 /** The state of one date, or null if it is outside the window (today, the past, too far ahead). */

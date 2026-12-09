@@ -15,6 +15,9 @@ import {
   matchMember,
   bestMember,
   admissionStage,
+  JOIN_REQUEST_CAP,
+  canWithdrawRequest,
+  isDecidable,
 } from './membership'
 
 describe('canInvite', () => {
@@ -343,5 +346,45 @@ describe('nameDistance', () => {
     expect(nameDistance('Priya Shah', 'Priya Shaw')).toBe(1)
     expect(nameDistance('Jamie Ortiz', 'Jamie Ortez')).toBe(1)
     expect(nameDistance('Priya Shah', 'Priyanka Sharma')).toBeGreaterThan(2)
+  })
+})
+
+describe('JOIN_REQUEST_CAP and canWithdrawRequest (ADR 0119)', () => {
+  it('is three requests per account, ever', () => {
+    expect(JOIN_REQUEST_CAP).toBe(3)
+  })
+
+  it('a pending requester may withdraw while they have requests left to send', () => {
+    expect(canWithdrawRequest('request_pending', 1)).toBe(true)
+    expect(canWithdrawRequest('request_pending', 2)).toBe(true)
+  })
+
+  it('not once the last request has been sent: withdrawing would leave them at the door with none left', () => {
+    expect(canWithdrawRequest('request_pending', 3)).toBe(false)
+    expect(canWithdrawRequest('request_pending', 4)).toBe(false)
+  })
+
+  it('a request sent before the count existed (0) counts as one', () => {
+    expect(canWithdrawRequest('request_pending', 0)).toBe(true)
+  })
+
+  it.each(['needs_terms', 'needs_door', 'request_declined', 'active', 'removed'] as const)(
+    'never at %s: a decline is final, and there is nothing else to withdraw',
+    (stage) => {
+      expect(canWithdrawRequest(stage, 1)).toBe(false)
+    },
+  )
+})
+
+describe('isDecidable (ADR 0119)', () => {
+  it('Yoyo may decide a request while it is confirming or with her', () => {
+    expect(isDecidable('CONFIRMING')).toBe(true)
+    expect(isDecidable('WITH_OWNER')).toBe(true)
+  })
+
+  it('never a filtered one (ADR 0037), nor one already decided', () => {
+    expect(isDecidable('FILTERED')).toBe(false)
+    expect(isDecidable('APPROVED')).toBe(false)
+    expect(isDecidable('DECLINED')).toBe(false)
   })
 })

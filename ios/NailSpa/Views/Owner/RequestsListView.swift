@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// People › Requests (ux-design §4.6, §5): cards ready for Yoyo, those still
-/// waiting on the people named (read-only, ADR 0003), and her decisions of
-/// the last 30 days. Lists come in the server's order.
+/// waiting on the people named (which she may decide early, ADR 0119), and
+/// her decisions of the last 30 days. Lists come in the server's order.
 struct RequestsListView: View {
     @Environment(Router.self) private var router
     @Environment(RequestsStore.self) private var store
